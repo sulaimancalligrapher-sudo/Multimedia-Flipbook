@@ -105,22 +105,44 @@ export default function LibraryView({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {books.map((book) => (
               <article
                 key={book.id}
                 onClick={() => onOpenBook(book.id)}
-                className="group bg-white rounded-2xl border border-slate-200 p-6 flex flex-col justify-between gap-5 hover:border-sky-300 hover:shadow-md transition-all cursor-pointer"
+                className="group bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col justify-between hover:border-sky-300 hover:shadow-md transition-all cursor-pointer"
               >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-200/80 px-2.5 py-1 rounded-lg">
+                <div>
+                  <div className="relative aspect-[4/3] w-full bg-slate-100 border-b border-slate-100 overflow-hidden">
+                    {book.coverUrl ? (
+                      <ResilientImage
+                        src={book.coverUrl}
+                        alt={book.title}
+                        compactFallback
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-sky-950 p-5 flex flex-col justify-between text-white">
+                        <div className="flex items-center justify-between text-sky-300/90">
+                          <BookOpen className="w-5 h-5" />
+                          <span className="text-[11px] font-semibold">
+                            {book.direction === 'rtl' ? 'عربي' : 'إنجليزي'}
+                          </span>
+                        </div>
+                        <div
+                          className="text-lg font-bold line-clamp-2 leading-snug"
+                          style={{ fontFamily: 'var(--font-display)' }}
+                        >
+                          {book.title}
+                        </div>
+                      </div>
+                    )}
+                    <span className="absolute top-3 left-3 text-[11px] font-semibold text-slate-800 bg-white/95 border border-slate-200/80 px-2.5 py-0.5 rounded-lg shadow-2xs">
                       {book.direction === 'rtl' ? 'تصفح عربي' : 'تصفح إنجليزي'}
                     </span>
-                    <BookOpen className="w-4 h-4 text-slate-400 group-hover:text-sky-600 transition-colors" />
                   </div>
 
-                  <div className="space-y-1">
+                  <div className="p-5 pb-3 space-y-1.5">
                     <h3
                       className="text-xl font-bold text-slate-900 group-hover:text-sky-700 transition-colors line-clamp-2"
                       style={{ fontFamily: 'var(--font-display)' }}
@@ -130,26 +152,27 @@ export default function LibraryView({
                     {book.author && (
                       <p className="text-xs font-medium text-slate-500">{book.author}</p>
                     )}
+                    {book.subtitle && (
+                      <p className="text-sm text-slate-600 leading-relaxed line-clamp-2">
+                        {book.subtitle}
+                      </p>
+                    )}
                   </div>
-
-                  {book.subtitle && (
-                    <p className="text-sm text-slate-600 leading-relaxed line-clamp-2">
-                      {book.subtitle}
-                    </p>
-                  )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenBook(book.id);
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold group-hover:bg-sky-600 transition-colors cursor-pointer"
-                >
-                  <span>فتح الكتاب</span>
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
+                <div className="px-5 pb-5 pt-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenBook(book.id);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold group-hover:bg-sky-600 transition-colors cursor-pointer"
+                  >
+                    <span>فتح الكتاب</span>
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                </div>
               </article>
             ))}
           </div>

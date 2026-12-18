@@ -20,6 +20,14 @@ function getSocialBrandClasses(iconKey: SocialIconKey) {
         hover: 'hover:bg-sky-500 hover:text-white hover:border-sky-500',
         label: 'تيليجرام',
       };
+    case 'line':
+      return {
+        bg: 'bg-green-50',
+        text: 'text-[#06C755]',
+        border: 'border-green-200',
+        hover: 'hover:bg-[#06C755] hover:text-white hover:border-[#06C755]',
+        label: 'لاين',
+      };
     case 'youtube':
       return {
         bg: 'bg-red-50',
@@ -93,6 +101,12 @@ function renderSocialSvg(iconKey: SocialIconKey) {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5">
           <path d="M22 2L11 13" />
           <path d="M22 2L15 22l-4-9-9-4 20-7z" />
+        </svg>
+      );
+    case 'line':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
+          <path d="M12 3C6.48 3 2 6.66 2 11.17c0 4.04 3.58 7.42 8.42 8.06.33.07.78.22.89.5.1.26.07.66.03.92l-.14.86c-.04.26-.2 1.02.9.55 1.1-.46 5.93-3.49 8.09-5.98C21.37 14.79 22 13.06 22 11.17 22 6.66 17.52 3 12 3zm-4.15 9.95H6.2a.45.45 0 0 1-.45-.45V9.16a.45.45 0 1 1 .9 0v2.89h1.2a.45.45 0 1 1 0 .9zm1.73-.45a.45.45 0 1 1-.9 0V9.16a.45.45 0 1 1 .9 0v3.34zm3.94 0a.45.45 0 0 1-.31.43.43.43 0 0 1-.14.02.45.45 0 0 1-.36-.18l-1.57-2.12v1.85a.45.45 0 1 1-.9 0V9.16a.45.45 0 0 1 .31-.43.45.45 0 0 1 .5.16l1.57 2.13V9.16a.45.45 0 1 1 .9 0v3.34zm3.26-2.06a.45.45 0 0 1 0 .9h-1.2v.71h1.2a.45.45 0 1 1 0 .9h-1.65a.45.45 0 0 1-.45-.45V9.16a.45.45 0 0 1 .45-.45h1.65a.45.45 0 1 1 0 .9h-1.2v.83h1.2z" />
         </svg>
       );
     case 'youtube':

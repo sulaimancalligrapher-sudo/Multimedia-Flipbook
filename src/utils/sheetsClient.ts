@@ -207,7 +207,7 @@ export async function saveSettingsToSheets(
 export async function checkMediaLink(
   token: string,
   url: string,
-  kind: 'pdf' | 'image' | 'audio'
+  kind: 'pdf' | 'image' | 'audio' | 'model3d'
 ): Promise<{
   ok: boolean;
   message?: string;

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import HTMLFlipBook from 'react-pageflip';
 import {
+  Box,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -30,6 +31,8 @@ function getKindIcon(kind: HotspotKind) {
       return <Headphones className="w-3.5 h-3.5 shrink-0" />;
     case 'image':
       return <ImageIcon className="w-3.5 h-3.5 shrink-0" />;
+    case 'model3d':
+      return <Box className="w-3.5 h-3.5 shrink-0" />;
     case 'exercise':
       return <ExternalLink className="w-3.5 h-3.5 shrink-0" />;
     default:
@@ -263,13 +266,13 @@ export default function FlipbookStage({
     return grouped;
   }, [hotspots]);
 
-  // Trigger clean animation for single-page mobile/tablet mode
+  // Trigger clean 3D page-turn animation for single-page mobile/tablet mode
   const goMobilePage = (targetPage: number, anim: 'next' | 'prev') => {
     const clamped = Math.max(1, Math.min(numPages, targetPage));
     if (clamped === currentPage) return;
     setMobileAnimDir(anim);
     onPageChange(clamped);
-    window.setTimeout(() => setMobileAnimDir(null), 260);
+    window.setTimeout(() => setMobileAnimDir(null), 350);
   };
 
   const handleNext = () => {
@@ -359,23 +362,40 @@ export default function FlipbookStage({
       }
     };
 
+    const mobileFlipAnimClass =
+      mobileAnimDir === 'next'
+        ? direction === 'rtl'
+          ? 'animate-mobile-flip-next-rtl'
+          : 'animate-mobile-flip-next-ltr'
+        : mobileAnimDir === 'prev'
+          ? direction === 'rtl'
+            ? 'animate-mobile-flip-prev-rtl'
+            : 'animate-mobile-flip-prev-ltr'
+          : '';
+
+    const canGoLeft = direction === 'rtl' ? currentPage < numPages : currentPage > 1;
+    const canGoRight = direction === 'rtl' ? currentPage > 1 : currentPage < numPages;
+    const handleLeftEdgeTap = () => {
+      if (direction === 'rtl') handleNext();
+      else handlePrev();
+    };
+    const handleRightEdgeTap = () => {
+      if (direction === 'rtl') handlePrev();
+      else handleNext();
+    };
+
     return (
       <div
         ref={stageContainerRef}
         className="relative w-full flex flex-col items-center justify-center py-2 px-1 sm:py-4 sm:px-3 flipbook-stage-surface rounded-xl sm:rounded-2xl border border-slate-200"
       >
-        <div className="w-full overflow-x-auto py-0.5">
+        <div className="w-full overflow-x-auto py-0.5 mobile-flip-perspective">
           <div
+            key={`mobile-card-${currentPage}`}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             style={{ width: pageWidth, height: pageHeight }}
-            className={`mx-auto relative bg-white rounded-md shadow-xl border border-slate-200/80 overflow-hidden transition-all duration-250 ease-out ${
-              mobileAnimDir === 'next'
-                ? 'opacity-90 scale-[0.985]'
-                : mobileAnimDir === 'prev'
-                  ? 'opacity-90 scale-[0.985]'
-                  : 'opacity-100 scale-100'
-            }`}
+            className={`mx-auto relative bg-white rounded-md shadow-xl border border-slate-200/80 overflow-hidden touch-pan-y ${mobileFlipAnimClass}`}
           >
             {pageImg ? (
               <img
@@ -391,7 +411,40 @@ export default function FlipbookStage({
               </div>
             )}
 
-            {/* Independent Hotspots Overlay Layer */}
+            {/* Edge-Only Tap Zones (12% left/right edges; center stays inert so hotspots never conflict) */}
+            {canGoLeft && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleLeftEdgeTap();
+                }}
+                aria-label={direction === 'rtl' ? 'الصفحة التالية' : 'الصفحة السابقة'}
+                className="absolute inset-y-0 left-0 w-[12%] z-20 flex items-end justify-start p-1.5 bg-gradient-to-r from-slate-900/[0.04] to-transparent active:from-slate-900/10 cursor-pointer group"
+              >
+                <span className="w-5 h-5 rounded-full bg-white/75 border border-slate-200/80 text-slate-600 flex items-center justify-center shadow-2xs opacity-70 group-active:opacity-100">
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            )}
+
+            {canGoRight && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleRightEdgeTap();
+                }}
+                aria-label={direction === 'rtl' ? 'الصفحة السابقة' : 'الصفحة التالية'}
+                className="absolute inset-y-0 right-0 w-[12%] z-20 flex items-end justify-end p-1.5 bg-gradient-to-l from-slate-900/[0.04] to-transparent active:from-slate-900/10 cursor-pointer group"
+              >
+                <span className="w-5 h-5 rounded-full bg-white/75 border border-slate-200/80 text-slate-600 flex items-center justify-center shadow-2xs opacity-70 group-active:opacity-100">
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            )}
+
+            {/* Independent Hotspots Overlay Layer (z-30, always above edge tap zones) */}
             <HotspotButtonsLayer
               hotspots={pageSpots}
               showHotspots={showHotspots}

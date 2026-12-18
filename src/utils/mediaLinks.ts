@@ -153,3 +153,53 @@ export function resolveVideoSource(rawUrl: string | undefined): ResolvedVideoSou
     provider: 'direct',
   };
 }
+
+export interface ResolvedModel3dSource {
+  mode: 'glb' | 'iframe';
+  src: string;
+  provider: 'drive' | 'sketchfab' | 'direct';
+}
+
+export function resolveModel3dSource(rawUrl: string | undefined): ResolvedModel3dSource | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  // Sketchfab model link: sketchfab.com/3d-models/<slug>-<32hex> or sketchfab.com/models/<32hex>
+  const sketchfabMatch = trimmed.match(
+    /sketchfab\.com\/(?:3d-models\/(?:[^/?#]+-)?|models\/)([a-f0-9]{16,})/i
+  );
+  if (sketchfabMatch?.[1]) {
+    return {
+      mode: 'iframe',
+      src: `https://sketchfab.com/models/${sketchfabMatch[1]}/embed?autostart=0&ui_theme=dark`,
+      provider: 'sketchfab',
+    };
+  }
+
+  if (trimmed.startsWith('/') || trimmed.startsWith('blob:') || trimmed.startsWith('data:')) {
+    return {
+      mode: 'glb',
+      src: trimmed,
+      provider: 'direct',
+    };
+  }
+
+  const driveId = extractDriveFileId(trimmed);
+  if (driveId) {
+    return {
+      mode: 'glb',
+      src: `/api/proxy-media?id=${encodeURIComponent(driveId)}&type=model3d`,
+      provider: 'drive',
+    };
+  }
+
+  if (!isSafeUrlScheme(trimmed)) return null;
+
+  return {
+    mode: 'glb',
+    src: `/api/proxy-media?url=${encodeURIComponent(trimmed)}&type=model3d`,
+    provider: 'direct',
+  };
+}
+

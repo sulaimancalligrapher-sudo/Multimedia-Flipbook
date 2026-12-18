@@ -423,21 +423,20 @@ export default function App() {
 
           {/* Left Zone: Index Popover + Spread/Single + Zoom */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Page Index Popover Button */}
+            {/* Page Index Popover Button (Icon + Page Count only) */}
             <div ref={indexPopoverRef} className="relative">
               <button
                 type="button"
                 disabled={numPages === 0}
                 onClick={() => setIndexOpen((o) => !o)}
+                aria-label="فهرس الصفحات"
+                title="فهرس الصفحات"
                 className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ListOrdered className="w-3.5 h-3.5" />
-                <span>الفهرس</span>
-                {numPages > 0 && (
-                  <span className="font-mono tabular-nums text-[11px] text-slate-300">
-                    ({currentPage}/{numPages})
-                  </span>
-                )}
+                <ListOrdered className="w-4 h-4" />
+                <span className="font-mono tabular-nums text-xs">
+                  {numPages > 0 ? `${currentPage}/${numPages}` : '1/1'}
+                </span>
               </button>
 
               {indexOpen && numPages > 0 && (

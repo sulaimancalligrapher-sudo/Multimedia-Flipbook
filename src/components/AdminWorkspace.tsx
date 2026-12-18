@@ -162,6 +162,8 @@ export default function AdminWorkspace({
   const [bookTitleInput, setBookTitleInput] = useState('');
   const [bookSubtitleInput, setBookSubtitleInput] = useState('');
   const [bookAuthorInput, setBookAuthorInput] = useState('');
+  const [bookCoverUrlInput, setBookCoverUrlInput] = useState('');
+  const [coverUploading, setCoverUploading] = useState(false);
   const [bookPdfUrlInput, setBookPdfUrlInput] = useState('');
   const [bookDirectionInput, setBookDirectionInput] = useState<ReadingDirection>('rtl');
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
@@ -291,6 +293,7 @@ export default function AdminWorkspace({
     setBookTitleInput('');
     setBookSubtitleInput('');
     setBookAuthorInput('');
+    setBookCoverUrlInput('');
     setBookPdfUrlInput('');
     setBookDirectionInput('rtl');
     setBookPublishedInput(true);
@@ -303,6 +306,7 @@ export default function AdminWorkspace({
     setBookTitleInput(book.title);
     setBookSubtitleInput(book.subtitle || '');
     setBookAuthorInput(book.author || '');
+    setBookCoverUrlInput(book.coverUrl || '');
     setBookPdfUrlInput(book.pdfUrl || '');
     setBookDirectionInput(book.direction || 'rtl');
     setBookPublishedInput(book.published);
@@ -355,6 +359,7 @@ export default function AdminWorkspace({
       title: cleanTitle,
       subtitle: bookSubtitleInput.trim(),
       author: bookAuthorInput.trim(),
+      coverUrl: bookCoverUrlInput.trim(),
       pdfUrl: bookPdfUrlInput.trim(),
       direction: bookDirectionInput,
       published: bookPublishedInput,
@@ -439,6 +444,7 @@ export default function AdminWorkspace({
           title: book.title,
           subtitle: book.subtitle,
           author: book.author,
+          coverUrl: book.coverUrl,
           direction: book.direction,
           pdfSourceType: 'url',
           pdfUrl: pdfLink,
@@ -615,7 +621,7 @@ export default function AdminWorkspace({
 
   const handleCheckMediaFromEditor = async (
     url: string,
-    kind: 'image' | 'audio'
+    kind: 'image' | 'audio' | 'model3d'
   ): Promise<{ ok: boolean; message: string }> => {
     if (!adminToken) return { ok: false, message: 'يرجى تسجيل الدخول أولاً' };
     const res = await checkMediaLink(adminToken, url, kind);
@@ -1022,6 +1028,64 @@ export default function AdminWorkspace({
                     {pdfCheckResult.text}
                   </div>
                 )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-700">
+                    صورة غلاف الكتاب (تظهر في مكتبة الكتب — اختياري)
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{coverUploading ? 'جارٍ الرفع...' : 'رفع غلاف لـ Drive'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={coverUploading}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setCoverUploading(true);
+                        try {
+                          const res = await handleUploadMediaFromEditor(file);
+                          if (res.url) {
+                            setBookCoverUrlInput(res.url);
+                            setStatusBanner({
+                              type: 'success',
+                              text: 'تم رفع صورة غلاف الكتاب إلى Google Drive.',
+                            });
+                          } else if (res.error) {
+                            setStatusBanner({ type: 'error', text: res.error });
+                          }
+                        } finally {
+                          setCoverUploading(false);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  {bookCoverUrlInput && (
+                    <div className="w-11 h-11 rounded-lg border border-slate-200 bg-slate-50 overflow-hidden shrink-0">
+                      <ResilientImage
+                        src={bookCoverUrlInput}
+                        alt="معاينة الغلاف"
+                        compactFallback
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={bookCoverUrlInput}
+                    onChange={(e) => setBookCoverUrlInput(e.target.value)}
+                    placeholder="https://drive.google.com/file/d/.../view"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1597,6 +1661,7 @@ export default function AdminWorkspace({
                       >
                         <option value="whatsapp">واتساب</option>
                         <option value="telegram">تيليجرام</option>
+                        <option value="line">لاين (LINE)</option>
                         <option value="youtube">يوتيوب</option>
                         <option value="instagram">إنستغرام</option>
                         <option value="twitter">إكس (تويتر)</option>

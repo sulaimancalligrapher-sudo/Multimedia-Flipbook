@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  Box,
   ExternalLink,
   Headphones,
   Image as ImageIcon,
@@ -9,7 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import type { HotspotItem } from '../types/flipbook';
-import { resolveAudioUrl, resolveVideoSource } from '../utils/mediaLinks';
+import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
+import Model3DViewer from './Model3DViewer';
 import ResilientImage from './ResilientImage';
 
 interface HotspotModalProps {
@@ -33,12 +35,26 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
   const [audioError, setAudioError] = useState(false);
   const [exerciseToast, setExerciseToast] = useState<string | null>(null);
 
+  // Prevent mobile pull-to-refresh / background page scroll while modal is open
+  useEffect(() => {
+    if (!hotspot) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverscroll = document.documentElement.style.overscrollBehaviorY;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overscrollBehaviorY = 'contain';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overscrollBehaviorY = prevHtmlOverscroll;
+    };
+  }, [hotspot]);
+
   if (!hotspot) return null;
 
   const images = hotspot.images || [];
   const activeImg = images[selectedImageIdx];
   const resolvedVideo = resolveVideoSource(hotspot.videoUrl);
   const resolvedAudio = resolveAudioUrl(hotspot.audioUrl);
+  const resolvedModel3d = resolveModel3dSource(hotspot.model3dUrl);
 
   const handleExerciseClick = () => {
     const typeLabel =
@@ -50,14 +66,14 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-4 backdrop-blur-[2px] overscroll-contain touch-pan-y"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="hotspot-modal-title"
     >
       <div
-        className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-2xl"
+        className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto overscroll-contain rounded-2xl bg-white border border-slate-200 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         dir="rtl"
       >
@@ -213,6 +229,41 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
                   </p>
                 )}
               </div>
+            </section>
+          )}
+
+          {resolvedModel3d && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <Box className="w-4 h-4 text-sky-600" />
+                  <span>نموذج ثلاثي الأبعاد (3D)</span>
+                </h3>
+                {resolvedModel3d.provider === 'drive' && hotspot.model3dUrl && (
+                  <a
+                    href={hotspot.model3dUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-900"
+                  >
+                    <span>فتح الملف</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+              {resolvedModel3d.mode === 'iframe' ? (
+                <div className="aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+                  <iframe
+                    src={resolvedModel3d.src}
+                    title={hotspot.title}
+                    allow="autoplay; fullscreen; xr-spatial-tracking"
+                    allowFullScreen
+                    className="w-full h-full border-0"
+                  />
+                </div>
+              ) : (
+                <Model3DViewer src={resolvedModel3d.src} title={hotspot.title} />
+              )}
             </section>
           )}
 

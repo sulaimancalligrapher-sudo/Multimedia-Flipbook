@@ -31,7 +31,7 @@ interface HotspotEditorProps {
   onUploadMedia?: (file: File) => Promise<{ url: string | null; error?: string }>;
   onCheckMedia?: (
     url: string,
-    kind: 'image' | 'audio'
+    kind: 'image' | 'audio' | 'model3d'
   ) => Promise<{ ok: boolean; message: string }>;
 }
 
@@ -93,6 +93,7 @@ export default function HotspotEditor({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [uploading3d, setUploading3d] = useState(false);
   const [mediaNotice, setMediaNotice] = useState<{
     ok: boolean;
     text: string;
@@ -154,6 +155,7 @@ export default function HotspotEditor({
       images: [],
       videoUrl: '',
       audioUrl: '',
+      model3dUrl: '',
     };
     onAddHotspot(newHotspot);
     setSelectedId(newHotspot.id);
@@ -231,7 +233,26 @@ export default function HotspotEditor({
     }
   };
 
-  const handleCheckUrl = async (url: string, kind: 'image' | 'audio') => {
+  const handleUpload3dFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedHotspot || !onUploadMedia) return;
+    setUploading3d(true);
+    setMediaNotice(null);
+    try {
+      const res = await onUploadMedia(file);
+      if (res.url) {
+        updateSelected({ model3dUrl: res.url });
+        setMediaNotice({ ok: true, text: 'تم رفع الملف ثلاثي الأبعاد إلى Google Drive وربطه.' });
+      } else {
+        setMediaNotice({ ok: false, text: res.error || 'تعذر رفع ملف 3D إلى Drive' });
+      }
+    } finally {
+      setUploading3d(false);
+    }
+  };
+
+  const handleCheckUrl = async (url: string, kind: 'image' | 'audio' | 'model3d') => {
     if (!url.trim() || !onCheckMedia) return;
     setMediaNotice(null);
     const res = await onCheckMedia(url.trim(), kind);
@@ -465,10 +486,11 @@ export default function HotspotEditor({
                   onChange={(e) => updateSelected({ kind: e.target.value as HotspotKind })}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:outline-none focus:border-sky-600"
                 >
-                  <option value="rich">بطاقة شاملة (صور + صوت + فيديو)</option>
+                  <option value="rich">بطاقة شاملة (صور + صوت + فيديو + 3D)</option>
                   <option value="image">تكبير / صور شرح</option>
                   <option value="video">تشغيل فيديو</option>
                   <option value="audio">تشغيل صوت</option>
+                  <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
                   <option value="exercise">انتقال إلى تمرين</option>
                 </select>
               </div>
@@ -662,6 +684,47 @@ export default function HotspotEditor({
                   value={selectedHotspot.audioUrl || ''}
                   onChange={(e) => updateSelected({ audioUrl: e.target.value })}
                   placeholder="https://drive.google.com/file/d/.../view"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    ملف ثلاثي الأبعاد (GLB / GLTF من Drive أو Sketchfab)
+                  </label>
+                  <div className="flex items-center gap-3">
+                    {onUploadMedia && (
+                      <label className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploading3d ? 'جارٍ الرفع...' : 'رفع 3D لـ Drive'}</span>
+                        <input
+                          type="file"
+                          accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                          disabled={uploading3d}
+                          onChange={handleUpload3dFile}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                    {onCheckMedia && selectedHotspot.model3dUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCheckUrl(selectedHotspot.model3dUrl || '', 'model3d')}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>فحص</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={selectedHotspot.model3dUrl || ''}
+                  onChange={(e) => updateSelected({ model3dUrl: e.target.value })}
+                  placeholder="https://drive.google.com/file/d/.../view أو رابط Sketchfab"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
                 />
               </div>

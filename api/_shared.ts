@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbwZtCHWZevvP11_7-VJXHOsbP8BpDaAK5SmGW_DaT2h67wEZKO-2kLpjw8piJ09pzw/exec';
+  'https://script.google.com/macros/s/AKfycby-FT1jOXD0bYA0davtPJQMHLsDo_NBgHRQkvogcSAPVuYKZQlTw0UXr9NgPqMxtknl/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -317,7 +317,11 @@ function extractDriveId(input: string): string | null {
   return null;
 }
 
-function buildTargetUrl(rawUrl: string, rawId: string, kind: 'pdf' | 'image' | 'audio'): string | null {
+function buildTargetUrl(
+  rawUrl: string,
+  rawId: string,
+  kind: 'pdf' | 'image' | 'audio' | 'model3d'
+): string | null {
   const driveId = rawId ? extractDriveId(rawId) : extractDriveId(rawUrl);
   if (driveId) {
     if (kind === 'image') {
@@ -431,18 +435,21 @@ export async function handleProxyMedia(req: ApiRequest, res: ApiResponse): Promi
   try {
     const rawUrl = getQueryParam(req, 'url');
     const rawId = getQueryParam(req, 'id');
-    const kind = getQueryParam(req, 'type') === 'audio' ? 'audio' : 'image';
+    const rawType = getQueryParam(req, 'type');
+    const kind: 'image' | 'audio' | 'model3d' =
+      rawType === 'audio' ? 'audio' : rawType === 'model3d' ? 'model3d' : 'image';
     const targetUrl = buildTargetUrl(rawUrl, rawId, kind);
     if (!targetUrl) {
       res.status(400).json({ error: 'رابط الوسائط أو معرّف Google Drive غير صالح' });
       return;
     }
-    await pipeUpstream(
-      targetUrl,
-      req,
-      res,
-      kind === 'audio' ? 'audio/mpeg' : 'image/jpeg'
-    );
+    const fallbackMime =
+      kind === 'audio'
+        ? 'audio/mpeg'
+        : kind === 'model3d'
+          ? 'model/gltf-binary'
+          : 'image/jpeg';
+    await pipeUpstream(targetUrl, req, res, fallbackMime);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'تعذر جلب ملف الوسائط';
     if (!res.headersSent) res.status(502).json({ error: message });
@@ -463,8 +470,24 @@ export async function handleCheckMedia(req: ApiRequest, res: ApiResponse): Promi
     const body = (req.method || 'GET').toUpperCase() === 'POST' ? await readJsonBody(req) : {};
     const rawUrl = String(body.url || getQueryParam(req, 'url') || '').trim();
     const rawKind = String(body.kind || getQueryParam(req, 'kind') || 'pdf').trim();
-    const kind: 'pdf' | 'image' | 'audio' =
-      rawKind === 'image' ? 'image' : rawKind === 'audio' ? 'audio' : 'pdf';
+    const kind: 'pdf' | 'image' | 'audio' | 'model3d' =
+      rawKind === 'image'
+        ? 'image'
+        : rawKind === 'audio'
+          ? 'audio'
+          : rawKind === 'model3d'
+            ? 'model3d'
+            : 'pdf';
+
+    if (kind === 'model3d' && /sketchfab\.com\//i.test(rawUrl)) {
+      const sfOk = /sketchfab\.com\/(?:3d-models\/(?:[^/?#]+-)?|models\/)([a-f0-9]{16,})/i.test(rawUrl);
+      res.status(200).json({
+        ok: sfOk,
+        message: sfOk ? 'رابط Sketchfab صالح وجاهز للعرض ثلاثي الأبعاد.' : 'رابط Sketchfab غير مكتمل.',
+        error: sfOk ? undefined : 'تأكد من نسخ رابط النموذج كاملاً من Sketchfab.',
+      });
+      return;
+    }
 
     const targetUrl = buildTargetUrl(rawUrl, '', kind);
     if (!targetUrl) {
@@ -578,6 +601,8 @@ const ALLOWED_UPLOAD_MIME_TYPES = new Set([
   'audio/mp4',
   'audio/aac',
   'audio/webm',
+  'model/gltf-binary',
+  'model/gltf+json',
 ]);
 
 export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Promise<void> {
@@ -668,12 +693,18 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
     }
 
     if (body.action === 'uploadMedia') {
+      const fileName = String(body.fileName || '').toLowerCase().trim();
       const mimeType = String(body.mimeType || '').toLowerCase().trim();
       const base64Data = String(body.base64Data || '').trim();
-      if (!ALLOWED_UPLOAD_MIME_TYPES.has(mimeType)) {
+      const is3dExtension = fileName.endsWith('.glb') || fileName.endsWith('.gltf');
+      const isAllowedMime =
+        ALLOWED_UPLOAD_MIME_TYPES.has(mimeType) ||
+        (is3dExtension && (mimeType === '' || mimeType === 'application/octet-stream' || mimeType === 'application/json'));
+      if (!isAllowedMime) {
         res.status(400).json({
           success: false,
-          error: 'نوع الملف غير مدعوم. يُسمح فقط بالصور (JPG/PNG/WebP) والصوتيات (MP3/WAV/OGG/M4A).',
+          error:
+            'نوع الملف غير مدعوم. يُسمح بالصور (JPG/PNG/WebP)، الصوتيات (MP3/WAV/OGG/M4A)، والملفات ثلاثية الأبعاد (GLB/GLTF).',
         });
         return;
       }

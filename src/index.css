@@ -7,8 +7,10 @@
 }
 
 @layer base {
-  html {
+  html,
+  body {
     font-family: "Cairo", ui-sans-serif, system-ui, sans-serif;
+    overscroll-behavior-y: contain;
   }
 
   body {
@@ -35,6 +37,84 @@
 
 .flipbook-spine-shadow-right {
   background: linear-gradient(270deg, rgba(15, 23, 42, 0.14) 0%, rgba(15, 23, 42, 0.04) 45%, transparent 100%);
+}
+
+/* Mobile 3D realistic single-page turn animations */
+.mobile-flip-perspective {
+  perspective: 1400px;
+}
+
+@keyframes mobilePageTurnNextRtl {
+  0% {
+    transform-origin: right center;
+    transform: rotateY(-58deg) scale(0.96);
+    opacity: 0.75;
+    box-shadow: -18px 10px 30px rgba(15, 23, 42, 0.22);
+  }
+  100% {
+    transform-origin: right center;
+    transform: rotateY(0deg) scale(1);
+    opacity: 1;
+    box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.1);
+  }
+}
+
+@keyframes mobilePageTurnPrevRtl {
+  0% {
+    transform-origin: left center;
+    transform: rotateY(58deg) scale(0.96);
+    opacity: 0.75;
+    box-shadow: 18px 10px 30px rgba(15, 23, 42, 0.22);
+  }
+  100% {
+    transform-origin: left center;
+    transform: rotateY(0deg) scale(1);
+    opacity: 1;
+    box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.1);
+  }
+}
+
+@keyframes mobilePageTurnNextLtr {
+  0% {
+    transform-origin: left center;
+    transform: rotateY(58deg) scale(0.96);
+    opacity: 0.75;
+    box-shadow: 18px 10px 30px rgba(15, 23, 42, 0.22);
+  }
+  100% {
+    transform-origin: left center;
+    transform: rotateY(0deg) scale(1);
+    opacity: 1;
+    box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.1);
+  }
+}
+
+@keyframes mobilePageTurnPrevLtr {
+  0% {
+    transform-origin: right center;
+    transform: rotateY(-58deg) scale(0.96);
+    opacity: 0.75;
+    box-shadow: -18px 10px 30px rgba(15, 23, 42, 0.22);
+  }
+  100% {
+    transform-origin: right center;
+    transform: rotateY(0deg) scale(1);
+    opacity: 1;
+    box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.1);
+  }
+}
+
+.animate-mobile-flip-next-rtl {
+  animation: mobilePageTurnNextRtl 340ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.animate-mobile-flip-prev-rtl {
+  animation: mobilePageTurnPrevRtl 340ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.animate-mobile-flip-next-ltr {
+  animation: mobilePageTurnNextLtr 340ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.animate-mobile-flip-prev-ltr {
+  animation: mobilePageTurnPrevLtr 340ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

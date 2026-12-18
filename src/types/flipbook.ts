@@ -1,6 +1,6 @@
 export type ReadingDirection = 'rtl' | 'ltr';
 
-export type HotspotKind = 'rich' | 'image' | 'video' | 'audio' | 'exercise';
+export type HotspotKind = 'rich' | 'image' | 'video' | 'audio' | 'model3d' | 'exercise';
 
 export type HotspotIndicatorStyle = 'badge' | 'subtle' | 'invisible';
 
@@ -31,6 +31,7 @@ export interface HotspotItem {
   images?: HotspotImage[];
   videoUrl?: string;
   audioUrl?: string;
+  model3dUrl?: string;
   exercise?: SpokeExerciseLink;
 }
 
@@ -39,6 +40,7 @@ export interface FlipbookConfig {
   title: string;
   subtitle?: string;
   author?: string;
+  coverUrl?: string;
   direction: ReadingDirection;
   pdfSourceType: 'sample' | 'url' | 'local';
   pdfUrl?: string;
@@ -53,6 +55,7 @@ export interface BookSummary {
   title: string;
   subtitle?: string;
   author?: string;
+  coverUrl?: string;
   pdfUrl: string;
   direction: ReadingDirection;
   published: boolean;
@@ -62,6 +65,7 @@ export interface BookSummary {
 export type SocialIconKey =
   | 'whatsapp'
   | 'telegram'
+  | 'line'
   | 'youtube'
   | 'instagram'
   | 'twitter'

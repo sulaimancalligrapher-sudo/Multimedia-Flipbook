@@ -18,31 +18,15 @@ const BOOKS_HEADERS = [
   'title',
   'subtitle',
   'author',
+  'coverUrl',
   'pdfUrl',
   'direction',
   'published',
   'updatedAt'
 ];
 
-const HOTSPOTS_HEADERS = [
-  'id',
-  'bookId',
-  'pageNumber',
-  'x',
-  'y',
-  'width',
-  'height',
-  'title',
-  'badgeLabel',
-  'kind',
-  'indicatorStyle',
-  'description',
-  'imagesJson',
-  'videoUrl',
-  'audioUrl',
-  'exerciseJson',
-  'updatedAt'
-];
+// الهيكل الأفقي الجديد: صف واحد لكل صفحة في الكتاب، والنقاط تُضاف أفقياً hotspot_1, hotspot_2, ...
+const HOTSPOTS_BASE_HEADERS = ['bookId', 'pageNumber', 'updatedAt'];
 
 function jsonResponse(obj) {
   return ContentService
@@ -58,6 +42,13 @@ function ensureSheet(ss, name, headers) {
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
+  } else {
+    const lastCol = Math.max(1, sheet.getLastColumn());
+    const existing = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+    const missing = headers.filter(function (h) { return existing.indexOf(h) === -1; });
+    if (missing.length > 0 && name !== HOTSPOTS_SHEET) {
+      sheet.getRange(1, existing.length + 1, 1, missing.length).setValues([missing]);
+    }
   }
   return sheet;
 }
@@ -69,7 +60,7 @@ function readSheetObjects(sheet) {
   const rows = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    if (!row[0]) continue;
+    if (!row[0] && !row[1]) continue;
     const item = {};
     for (let c = 0; c < headers.length; c++) {
       item[headers[c]] = row[c];
@@ -85,6 +76,109 @@ function parseJsonSafe(str, fallback) {
     return JSON.parse(String(str));
   } catch (err) {
     return fallback;
+  }
+}
+
+function isLegacyVerticalHotspotsSheet(sheet) {
+  if (!sheet || sheet.getLastRow() === 0) return false;
+  const h0 = String(sheet.getRange(1, 1).getValue() || '').trim();
+  const h1 = String(sheet.getRange(1, 2).getValue() || '').trim();
+  return h0 === 'id' && h1 === 'bookId';
+}
+
+function parseAllHotspotsMap(sheet) {
+  const byBook = {};
+  if (!sheet || sheet.getLastRow() <= 1) return byBook;
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map(String);
+  const legacy = headers[0] === 'id' && headers[1] === 'bookId';
+
+  for (let r = 1; r < data.length; r++) {
+    const row = data[r];
+    if (legacy) {
+      const bId = String(row[1] || '').trim();
+      if (!bId) continue;
+      const item = {};
+      for (let c = 0; c < headers.length; c++) item[headers[c]] = row[c];
+      const spot = {
+        id: String(item.id || ('hs-' + r)),
+        pageNumber: Number(item.pageNumber) || 1,
+        x: Number(item.x) || 0,
+        y: Number(item.y) || 0,
+        width: Number(item.width) || 10,
+        height: Number(item.height) || 10,
+        title: String(item.title || ''),
+        badgeLabel: String(item.badgeLabel || ''),
+        kind: String(item.kind || 'rich'),
+        indicatorStyle: String(item.indicatorStyle || 'badge'),
+        description: String(item.description || ''),
+        images: parseJsonSafe(item.imagesJson, []),
+        videoUrl: String(item.videoUrl || ''),
+        audioUrl: String(item.audioUrl || ''),
+        model3dUrl: String(item.model3dUrl || '')
+      };
+      const ex = parseJsonSafe(item.exerciseJson, null);
+      if (ex) spot.exercise = ex;
+      if (!byBook[bId]) byBook[bId] = [];
+      byBook[bId].push(spot);
+    } else {
+      const bId = String(row[0] || '').trim();
+      if (!bId) continue;
+      const pageNum = Number(row[1]) || 1;
+      if (!byBook[bId]) byBook[bId] = [];
+      for (let c = 3; c < row.length; c++) {
+        const cellVal = row[c];
+        if (!cellVal) continue;
+        const parsed = parseJsonSafe(cellVal, null);
+        if (parsed && typeof parsed === 'object') {
+          parsed.pageNumber = Number(parsed.pageNumber) || pageNum;
+          byBook[bId].push(parsed);
+        }
+      }
+    }
+  }
+  return byBook;
+}
+
+function writeAllHorizontalHotspots(sheet, byBook) {
+  const rows = [];
+  let maxSpotsInPage = 1;
+  const now = new Date().toISOString();
+
+  Object.keys(byBook).forEach(function (bId) {
+    const spots = byBook[bId] || [];
+    const byPage = {};
+    spots.forEach(function (s) {
+      const p = Number(s.pageNumber) || 1;
+      if (!byPage[p]) byPage[p] = [];
+      byPage[p].push(s);
+    });
+    const pageNums = Object.keys(byPage).map(Number).sort(function (a, b) { return a - b; });
+    pageNums.forEach(function (p) {
+      const pageSpots = byPage[p];
+      if (pageSpots.length > maxSpotsInPage) maxSpotsInPage = pageSpots.length;
+      rows.push({ bookId: bId, pageNumber: p, updatedAt: now, spots: pageSpots });
+    });
+  });
+
+  const headers = HOTSPOTS_BASE_HEADERS.slice();
+  for (let i = 1; i <= maxSpotsInPage; i++) {
+    headers.push('hotspot_' + i);
+  }
+
+  sheet.clearContents();
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  sheet.setFrozenRows(1);
+
+  if (rows.length > 0) {
+    const grid = rows.map(function (entry) {
+      const line = [entry.bookId, entry.pageNumber, entry.updatedAt];
+      for (let i = 0; i < maxSpotsInPage; i++) {
+        line.push(entry.spots[i] ? JSON.stringify(entry.spots[i]) : '');
+      }
+      return line;
+    });
+    sheet.getRange(2, 1, grid.length, headers.length).setValues(grid);
   }
 }
 
@@ -140,6 +234,7 @@ function doGet(e) {
           title: String(b.title || ''),
           subtitle: String(b.subtitle || ''),
           author: String(b.author || ''),
+          coverUrl: String(b.coverUrl || ''),
           pdfUrl: String(b.pdfUrl || ''),
           direction: String(b.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
           published: b.published === true || String(b.published).toLowerCase() === 'true',
@@ -154,7 +249,7 @@ function doGet(e) {
       if (!bookId) return jsonResponse({ success: false, error: 'Missing bookId' });
 
       const booksSheet = ensureSheet(ss, BOOKS_SHEET, BOOKS_HEADERS);
-      const hotspotsSheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_HEADERS);
+      const hotspotsSheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_BASE_HEADERS.concat(['hotspot_1']));
 
       const allBooks = readSheetObjects(booksSheet);
       const found = allBooks.find(function (b) { return String(b.id) === bookId; });
@@ -162,31 +257,8 @@ function doGet(e) {
         return jsonResponse({ success: false, error: 'الكتاب غير موجود في Google Sheets' });
       }
 
-      const rawSpots = readSheetObjects(hotspotsSheet).filter(function (h) {
-        return String(h.bookId) === bookId;
-      });
-
-      const hotspots = rawSpots.map(function (h) {
-        const spot = {
-          id: String(h.id),
-          pageNumber: Number(h.pageNumber) || 1,
-          x: Number(h.x) || 0,
-          y: Number(h.y) || 0,
-          width: Number(h.width) || 10,
-          height: Number(h.height) || 10,
-          title: String(h.title || ''),
-          badgeLabel: String(h.badgeLabel || ''),
-          kind: String(h.kind || 'rich'),
-          indicatorStyle: String(h.indicatorStyle || 'badge'),
-          description: String(h.description || ''),
-          images: parseJsonSafe(h.imagesJson, []),
-          videoUrl: String(h.videoUrl || ''),
-          audioUrl: String(h.audioUrl || '')
-        };
-        const ex = parseJsonSafe(h.exerciseJson, null);
-        if (ex) spot.exercise = ex;
-        return spot;
-      });
+      const hotspotsMap = parseAllHotspotsMap(hotspotsSheet);
+      const hotspots = hotspotsMap[bookId] || [];
 
       return jsonResponse({
         success: true,
@@ -196,6 +268,7 @@ function doGet(e) {
           title: String(found.title || ''),
           subtitle: String(found.subtitle || ''),
           author: String(found.author || ''),
+          coverUrl: String(found.coverUrl || ''),
           pdfUrl: String(found.pdfUrl || ''),
           direction: String(found.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
           published: found.published === true || String(found.published).toLowerCase() === 'true',
@@ -223,9 +296,13 @@ function doPost(e) {
 
     if (action === 'initSheets') {
       ensureSheet(ss, BOOKS_SHEET, BOOKS_HEADERS);
-      ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_HEADERS);
+      const hsSheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_BASE_HEADERS.concat(['hotspot_1']));
+      if (isLegacyVerticalHotspotsSheet(hsSheet)) {
+        const migrated = parseAllHotspotsMap(hsSheet);
+        writeAllHorizontalHotspots(hsSheet, migrated);
+      }
       ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
-      return jsonResponse({ success: true, message: 'تم تجهيز أوراق Books و Hotspots و Settings بنجاح' });
+      return jsonResponse({ success: true, message: 'تم تجهيز أوراق Books و Hotspots (الأفقية) و Settings بنجاح' });
     }
 
     if (action === 'saveSettings') {
@@ -253,27 +330,34 @@ function doPost(e) {
       if (!id) return jsonResponse({ success: false, error: 'معرّف الكتاب مطلوب' });
 
       const sheet = ensureSheet(ss, BOOKS_SHEET, BOOKS_HEADERS);
-      const rowValues = [
-        id,
-        String(book.title || ''),
-        String(book.subtitle || ''),
-        String(book.author || ''),
-        String(book.pdfUrl || ''),
-        String(book.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
-        Boolean(book.published),
-        new Date().toISOString()
-      ];
+      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
+      const now = new Date().toISOString();
+      const valueByHeader = {
+        id: id,
+        title: String(book.title || ''),
+        subtitle: String(book.subtitle || ''),
+        author: String(book.author || ''),
+        coverUrl: String(book.coverUrl || ''),
+        pdfUrl: String(book.pdfUrl || ''),
+        direction: String(book.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
+        published: Boolean(book.published),
+        updatedAt: now
+      };
+      const rowValues = headers.map(function (h) {
+        return valueByHeader[h] !== undefined ? valueByHeader[h] : '';
+      });
 
       const data = sheet.getDataRange().getValues();
+      const idCol = Math.max(0, headers.indexOf('id'));
       let targetRow = -1;
       for (let i = 1; i < data.length; i++) {
-        if (String(data[i][0]) === id) {
+        if (String(data[i][idCol]) === id) {
           targetRow = i + 1;
           break;
         }
       }
       if (targetRow > 0) {
-        sheet.getRange(targetRow, 1, 1, BOOKS_HEADERS.length).setValues([rowValues]);
+        sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
       } else {
         sheet.appendRow(rowValues);
       }
@@ -292,13 +376,10 @@ function doPost(e) {
         }
       }
 
-      const hotspotsSheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_HEADERS);
-      const hData = hotspotsSheet.getDataRange().getValues();
-      for (let i = hData.length - 1; i >= 1; i--) {
-        if (String(hData[i][1]) === bookId) {
-          hotspotsSheet.deleteRow(i + 1);
-        }
-      }
+      const hotspotsSheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_BASE_HEADERS.concat(['hotspot_1']));
+      const allMap = parseAllHotspotsMap(hotspotsSheet);
+      delete allMap[bookId];
+      writeAllHorizontalHotspots(hotspotsSheet, allMap);
       return jsonResponse({ success: true });
     }
 
@@ -307,49 +388,23 @@ function doPost(e) {
       const hotspots = Array.isArray(body.hotspots) ? body.hotspots : [];
       if (!bookId) return jsonResponse({ success: false, error: 'معرّف الكتاب مطلوب' });
 
-      const sheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_HEADERS);
-      const data = sheet.getDataRange().getValues();
-      for (let i = data.length - 1; i >= 1; i--) {
-        if (String(data[i][1]) === bookId) {
-          sheet.deleteRow(i + 1);
-        }
-      }
-
-      const now = new Date().toISOString();
-      if (hotspots.length > 0) {
-        const rows = hotspots.map(function (h) {
-          return [
-            String(h.id || ''),
-            bookId,
-            Number(h.pageNumber) || 1,
-            Number(h.x) || 0,
-            Number(h.y) || 0,
-            Number(h.width) || 10,
-            Number(h.height) || 10,
-            String(h.title || ''),
-            String(h.badgeLabel || ''),
-            String(h.kind || 'rich'),
-            String(h.indicatorStyle || 'badge'),
-            String(h.description || ''),
-            JSON.stringify(h.images || []),
-            String(h.videoUrl || ''),
-            String(h.audioUrl || ''),
-            h.exercise ? JSON.stringify(h.exercise) : '',
-            now
-          ];
-        });
-        sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, HOTSPOTS_HEADERS.length).setValues(rows);
-      }
+      const sheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_BASE_HEADERS.concat(['hotspot_1']));
+      const allMap = parseAllHotspotsMap(sheet);
+      allMap[bookId] = hotspots;
+      writeAllHorizontalHotspots(sheet, allMap);
 
       return jsonResponse({ success: true, savedCount: hotspots.length });
     }
 
     if (action === 'uploadMedia') {
-      const fileName = String(body.fileName || ('media-' + Date.now())).replace(/[\\/:*?"<>|]/g, '_');
+      const rawName = String(body.fileName || ('media-' + Date.now()));
+      const fileName = rawName.replace(/[\\/:*?"<>|]/g, '_');
       const mimeType = String(body.mimeType || '').toLowerCase();
       const base64Data = String(body.base64Data || '');
-      if (!base64Data || (mimeType.indexOf('image/') !== 0 && mimeType.indexOf('audio/') !== 0)) {
-        return jsonResponse({ success: false, error: 'يُسمح برفع الصور والصوتيات فقط' });
+      const lowerName = fileName.toLowerCase();
+      const is3d = lowerName.endsWith('.glb') || lowerName.endsWith('.gltf') || mimeType.indexOf('model/gltf') === 0;
+      if (!base64Data || (mimeType.indexOf('image/') !== 0 && mimeType.indexOf('audio/') !== 0 && !is3d)) {
+        return jsonResponse({ success: false, error: 'يُسمح برفع الصور والصوتيات وملفات GLB/GLTF فقط' });
       }
 
       const folderName = String(body.folderName || 'Flipbook_Media');
@@ -357,7 +412,10 @@ function doPost(e) {
       const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
 
       const bytes = Utilities.base64Decode(base64Data);
-      const blob = Utilities.newBlob(bytes, mimeType, fileName);
+      const effectiveMime = is3d && (!mimeType || mimeType === 'application/octet-stream')
+        ? (lowerName.endsWith('.gltf') ? 'model/gltf+json' : 'model/gltf-binary')
+        : mimeType;
+      const blob = Utilities.newBlob(bytes, effectiveMime, fileName);
       const file = folder.createFile(blob);
       file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
       const fileId = file.getId();
