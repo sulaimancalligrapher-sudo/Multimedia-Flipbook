@@ -2,21 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   ArrowLeftRight,
-  BookOpen,
   Columns2,
-  Download,
   Eye,
   EyeOff,
   FileText,
-  Pencil,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import AdminWorkspace from './components/AdminWorkspace';
 import FlipbookStage from './components/FlipbookStage';
-import HotspotEditor from './components/HotspotEditor';
 import HotspotModal from './components/HotspotModal';
-import LoadPdfModal from './components/LoadPdfModal';
-import type { FlipbookConfig, HotspotItem } from './types/flipbook';
+import type { BookSummary, FlipbookConfig, HotspotItem } from './types/flipbook';
 import { resolvePdfFetchUrl } from './utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from './utils/pdfEngine';
 import {
@@ -24,12 +20,24 @@ import {
   createSampleAudioBlobUrl,
   generateSamplePdfBytes,
 } from './utils/sampleBook';
+import { fetchBookByIdFromSheets, fetchBooksFromSheets } from './utils/sheetsClient';
 
-const STORAGE_KEY = 'multimedia_flipbook_config_v1';
+function parseRouteFromLocation(): { view: 'admin' | 'reader'; bookId: string | null } {
+  const path = window.location.pathname.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  if (path.startsWith('/admin') || params.get('admin') === '1') {
+    return { view: 'admin', bookId: params.get('book') };
+  }
+  return { view: 'reader', bookId: params.get('book') };
+}
 
 export default function App() {
-  const [mode, setMode] = useState<'reader' | 'editor'>('reader');
+  const [route, setRoute] = useState(parseRouteFromLocation);
+  // Bearer token stays strictly in React memory (never persisted to localStorage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+
   const [config, setConfig] = useState<FlipbookConfig | null>(null);
+  const [publishedBooks, setPublishedBooks] = useState<BookSummary[]>([]);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
   const [aspectRatio, setAspectRatio] = useState<number>(0.714);
@@ -39,16 +47,26 @@ export default function App() {
   const [showHotspots, setShowHotspots] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(1);
   const [activeHotspot, setActiveHotspot] = useState<HotspotItem | null>(null);
-  const [isLoadModalOpen, setIsLoadModalOpen] = useState<boolean>(false);
   const [loadingStatus, setLoadingStatus] = useState<string>('جارٍ تجهيز الكتاب التفاعلي...');
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const renderingQueueRef = useRef<Set<number>>(new Set());
   const sampleAudioUrlsRef = useRef<{ warm: string; cadence: string } | null>(null);
 
-  const initSampleBook = useCallback(async (preserveSavedHotspots = false) => {
+  useEffect(() => {
+    const onPopState = () => setRoute(parseRouteFromLocation());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback((toPath: string) => {
+    window.history.pushState({}, '', toPath);
+    setRoute(parseRouteFromLocation());
+  }, []);
+
+  const loadSampleBook = useCallback(async () => {
     setLoadError(null);
-    setLoadingStatus('جارٍ إنشاء نموذج الكتاب التعليمي (PDF)...');
+    setLoadingStatus('جارٍ تحميل الكتاب التعليمي التفاعلي...');
     try {
       if (!sampleAudioUrlsRef.current) {
         sampleAudioUrlsRef.current = {
@@ -64,57 +82,100 @@ export default function App() {
       setNumPages(loaded.numPages);
       setAspectRatio(loaded.aspectRatio);
       setCurrentPage(1);
-
-      const defaultSample = buildSampleBookConfig(
-        sampleAudioUrlsRef.current.warm,
-        sampleAudioUrlsRef.current.cadence
+      setConfig(
+        buildSampleBookConfig(
+          sampleAudioUrlsRef.current.warm,
+          sampleAudioUrlsRef.current.cadence
+        )
       );
-
-      if (preserveSavedHotspots) {
-        try {
-          const savedRaw = localStorage.getItem(STORAGE_KEY);
-          if (savedRaw) {
-            const parsed = JSON.parse(savedRaw) as FlipbookConfig;
-            if (parsed.id === defaultSample.id && Array.isArray(parsed.hotspots)) {
-              setConfig({ ...defaultSample, ...parsed, hotspots: parsed.hotspots });
-              return;
-            }
-          }
-        } catch {
-          // ignore malformed storage
-        }
-      }
-      setConfig(defaultSample);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'تعذر تجهيز الكتاب التجريبي');
+      setLoadError(err instanceof Error ? err.message : 'تعذر تجهيز الكتاب');
     } finally {
       setLoadingStatus('');
     }
   }, []);
 
-  useEffect(() => {
-    initSampleBook(true);
-  }, [initSampleBook]);
-
-  // Persist config changes locally
-  useEffect(() => {
-    if (!config) return;
+  const loadRemoteBookFromSheets = useCallback(async (bookId: string) => {
+    setLoadError(null);
+    setLoadingStatus('جارٍ جلب بيانات الكتاب من Google Sheets...');
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-    } catch {
-      // ignore quota errors
+      const res = await fetchBookByIdFromSheets(bookId);
+      if (!res.success || !res.book) {
+        throw new Error(res.error || 'تعذر العثور على الكتاب المطلوب');
+      }
+      if (!res.book.pdfUrl) {
+        throw new Error('لم يتم تحديد رابط PDF لهذا الكتاب في الإعدادات');
+      }
+      setLoadingStatus('جارٍ فتح صفحات الكتاب...');
+      const pdfFetchUrl = resolvePdfFetchUrl(res.book.pdfUrl);
+      const pdfResp = await fetch(pdfFetchUrl);
+      if (!pdfResp.ok) {
+        throw new Error('تعذر جلب ملف PDF للكتاب');
+      }
+      const buf = await pdfResp.arrayBuffer();
+      const loaded = await loadPdfFromBytes(new Uint8Array(buf));
+      setRenderedPages({});
+      renderingQueueRef.current.clear();
+      setPdfDoc(loaded.doc);
+      setNumPages(loaded.numPages);
+      setAspectRatio(loaded.aspectRatio);
+      setCurrentPage(1);
+      setConfig({
+        ...res.book,
+        pdfSourceType: 'url',
+        updatedAt: res.book.updatedAt || new Date().toISOString(),
+      });
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'تعذر فتح الكتاب');
+    } finally {
+      setLoadingStatus('');
     }
-  }, [config]);
+  }, []);
 
-  // Lazy render current page + nearby pages for smooth flipping
+  // Initial load & when ?book= changes in Reader mode
   useEffect(() => {
-    if (!pdfDoc || numPages === 0) return;
+    let active = true;
+
+    async function bootstrap() {
+      if (route.bookId) {
+        await loadRemoteBookFromSheets(route.bookId);
+        return;
+      }
+
+      // Check if Google Sheets is configured with published books
+      try {
+        const listRes = await fetchBooksFromSheets();
+        if (!active) return;
+        if (listRes.success && Array.isArray(listRes.books)) {
+          const pub = listRes.books.filter((b) => b.published && b.pdfUrl);
+          setPublishedBooks(pub);
+          if (pub.length > 0 && route.view === 'reader' && !config) {
+            await loadRemoteBookFromSheets(pub[0].id);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to sample book
+      }
+
+      if (active && !config) {
+        await loadSampleBook();
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      active = false;
+    };
+  }, [route.bookId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Lazy render current spread pages
+  useEffect(() => {
+    if (!pdfDoc || numPages === 0 || route.view !== 'reader') return;
 
     let cancelled = false;
     const priorityOrder: number[] = [];
-    const windowRadius = mode === 'editor' ? 2 : 3;
-
-    for (let offset = 0; offset <= windowRadius; offset++) {
+    for (let offset = 0; offset <= 3; offset++) {
       if (currentPage + offset <= numPages) priorityOrder.push(currentPage + offset);
       if (offset > 0 && currentPage - offset >= 1) priorityOrder.push(currentPage - offset);
     }
@@ -133,223 +194,117 @@ export default function App() {
             setRenderedPages((prev) => ({ ...prev, [pageNum]: dataUrl }));
           }
         } catch {
-          // skip failed page
+          // skip
         } finally {
           renderingQueueRef.current.delete(pageNum);
         }
       }
     };
 
-    renderMissing();
+    void renderMissing();
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, numPages, currentPage, mode, renderedPages]);
+  }, [pdfDoc, numPages, currentPage, route.view, renderedPages]);
 
-  const handleLoadPdfFile = async (file: File) => {
-    setLoadError(null);
-    setLoadingStatus(`جارٍ قراءة "${file.name}"...`);
-    try {
-      const buffer = await file.arrayBuffer();
-      const loaded = await loadPdfFromBytes(new Uint8Array(buffer));
-      setRenderedPages({});
-      renderingQueueRef.current.clear();
-      setPdfDoc(loaded.doc);
-      setNumPages(loaded.numPages);
-      setAspectRatio(loaded.aspectRatio);
-      setCurrentPage(1);
-      setConfig({
-        id: `local-${file.name}-${file.size}`,
-        title: file.name.replace(/\.pdf$/i, ''),
-        subtitle: 'كتاب PDF مرفوع محلياً',
-        direction: config?.direction || 'rtl',
-        pdfSourceType: 'local',
-        pdfFileName: file.name,
-        hotspots: [],
-        updatedAt: new Date().toISOString(),
-      });
-    } finally {
-      setLoadingStatus('');
-    }
+  const handleActivateFromAdmin = (
+    nextConfig: FlipbookConfig,
+    nextPdfDoc: PDFDocumentProxy,
+    nextNumPages: number,
+    nextRatio: number
+  ) => {
+    setRenderedPages({});
+    renderingQueueRef.current.clear();
+    setConfig(nextConfig);
+    setPdfDoc(nextPdfDoc);
+    setNumPages(nextNumPages);
+    setAspectRatio(nextRatio);
+    setCurrentPage(1);
   };
 
-  const handleLoadPdfUrl = async (rawUrl: string) => {
-    setLoadError(null);
-    setLoadingStatus('جارٍ جلب ملف PDF عبر الوسيط...');
-    try {
-      const fetchUrl = resolvePdfFetchUrl(rawUrl);
-      const res = await fetch(fetchUrl);
-      if (!res.ok) {
-        let msg = `فشل التحميل (${res.status})`;
-        try {
-          const body = await res.json();
-          if (body?.error) msg = body.error;
-        } catch {
-          // ignore
+  if (route.view === 'admin') {
+    return (
+      <AdminWorkspace
+        adminToken={adminToken}
+        onSetAdminToken={setAdminToken}
+        activeConfig={config}
+        activePdfDoc={pdfDoc}
+        activeNumPages={numPages}
+        activeRenderedPages={renderedPages}
+        onActivateBook={handleActivateFromAdmin}
+        onUpdateHotspots={(hotspots) =>
+          setConfig((prev) =>
+            prev ? { ...prev, hotspots, updatedAt: new Date().toISOString() } : prev
+          )
         }
-        throw new Error(msg);
-      }
-      const buffer = await res.arrayBuffer();
-      const loaded = await loadPdfFromBytes(new Uint8Array(buffer));
-      setRenderedPages({});
-      renderingQueueRef.current.clear();
-      setPdfDoc(loaded.doc);
-      setNumPages(loaded.numPages);
-      setAspectRatio(loaded.aspectRatio);
-      setCurrentPage(1);
-      setConfig({
-        id: `url-${btoa(unescape(encodeURIComponent(rawUrl))).slice(0, 16)}`,
-        title: 'كتاب PDF خارجي',
-        subtitle: 'محمّل من رابط مباشر / Google Drive',
-        direction: config?.direction || 'rtl',
-        pdfSourceType: 'url',
-        pdfUrl: rawUrl,
-        hotspots: [],
-        updatedAt: new Date().toISOString(),
-      });
-    } finally {
-      setLoadingStatus('');
-    }
-  };
-
-  const handleImportJson = async (file: File) => {
-    const text = await file.text();
-    const parsed = JSON.parse(text) as FlipbookConfig;
-    if (!parsed || !Array.isArray(parsed.hotspots)) {
-      throw new Error('صيغة ملف JSON لا تطابق إعدادات الكتاب التفاعلي');
-    }
-    setConfig((prev) => ({
-      ...(prev || parsed),
-      ...parsed,
-      hotspots: parsed.hotspots,
-      updatedAt: new Date().toISOString(),
-    }));
-  };
-
-  const handleExportJson = () => {
-    if (!config) return;
-    const blob = new Blob([JSON.stringify(config, null, 2)], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${config.id || 'flipbook-config'}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleAddHotspot = (spot: HotspotItem) => {
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            hotspots: [...prev.hotspots, spot],
-            updatedAt: new Date().toISOString(),
+        onNavigateReader={(bookId) => {
+          if (bookId && bookId !== 'sample-arabic-calligraphy-book') {
+            navigate(`/read?book=${encodeURIComponent(bookId)}`);
+          } else {
+            navigate('/read');
           }
-        : prev
+        }}
+      />
     );
-  };
-
-  const handleUpdateHotspot = (updated: HotspotItem) => {
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            hotspots: prev.hotspots.map((h) => (h.id === updated.id ? updated : h)),
-            updatedAt: new Date().toISOString(),
-          }
-        : prev
-    );
-  };
-
-  const handleDeleteHotspot = (id: string) => {
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            hotspots: prev.hotspots.filter((h) => h.id !== id),
-            updatedAt: new Date().toISOString(),
-          }
-        : prev
-    );
-  };
-
-  const toggleDirection = () => {
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            direction: prev.direction === 'rtl' ? 'ltr' : 'rtl',
-            updatedAt: new Date().toISOString(),
-          }
-        : prev
-    );
-  };
+  }
 
   const direction = config?.direction || 'rtl';
 
   return (
     <div dir="rtl" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
+      {/* Clean Subscriber Reader Top Bar (3 zones) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="#flipbook-stage"
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            المكتبة التفاعلية
-          </a>
+          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            الكتاب التفاعلي
+          </span>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
             <a
-              href="#flipbook-stage"
+              href="#reader-stage"
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
-              الكتاب التفاعلي
+              صفحات الكتاب
             </a>
-            <a
-              href="#how-it-works"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              كيف يعمل
-            </a>
-            <a
-              href="#media-links"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              تجهيز الروابط
-            </a>
-            <a
-              href="#spoke-integration"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              الربط مع المنصة
-            </a>
+            {publishedBooks.length > 1 &&
+              publishedBooks.slice(0, 3).map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => navigate(`/read?book=${encodeURIComponent(b.id)}`)}
+                  className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {b.title}
+                </button>
+              ))}
           </nav>
 
           <div className="flex items-center shrink-0">
             <button
               type="button"
-              onClick={() => setIsLoadModalOpen(true)}
-              className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => setShowHotspots((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              فتح ملف PDF
+              {showHotspots ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+              <span>{showHotspots ? 'إخفاء العلامات' : 'إظهار العلامات'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-8">
-        {/* Book Title + Quiet Unboxed Metadata */}
-        <section id="flipbook-stage" className="space-y-4">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+        <section id="reader-stage" className="space-y-4">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="space-y-1">
               <h1
                 className="text-2xl sm:text-3xl font-bold text-slate-900"
                 style={{ fontFamily: 'var(--font-display)' }}
               >
-                {config?.title || 'أصول الخط العربي التفاعلي'}
+                {config?.title || 'الكتاب التعليمي التفاعلي'}
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span className="font-mono tabular-nums">
@@ -361,128 +316,84 @@ export default function App() {
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  {direction === 'rtl'
-                    ? 'اتجاه الفتح: عربي (يمين ← يسار)'
-                    : 'اتجاه الفتح: إنجليزي (يسار ← يمين)'}
+                  {direction === 'rtl' ? 'تصفح عربي (يمين ← يسار)' : 'تصفح إنجليزي (يسار ← يمين)'}
                 </span>
               </div>
             </div>
 
-            {/* Workspace Toolbar */}
+            {/* Clean Reader Display Controls only */}
             <div className="flex flex-wrap items-center gap-2">
-              {/* Segmented Reader / Editor Switch */}
-              <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setMode('reader')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    mode === 'reader'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>وضع القارئ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('editor')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    mode === 'editor'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>وضع المحرر</span>
-                </button>
-              </div>
-
-              {/* Reading Direction Toggle */}
               <button
                 type="button"
-                onClick={toggleDirection}
+                onClick={() =>
+                  setConfig((prev) =>
+                    prev
+                      ? { ...prev, direction: prev.direction === 'rtl' ? 'ltr' : 'rtl' }
+                      : prev
+                  )
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5 text-sky-600" />
                 <span>{direction === 'rtl' ? 'عربي (RTL)' : 'إنجليزي (LTR)'}</span>
               </button>
 
-              {mode === 'reader' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setSinglePageMode((v) => !v)}
-                    className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {singlePageMode ? (
-                      <FileText className="w-3.5 h-3.5 text-sky-600" />
-                    ) : (
-                      <Columns2 className="w-3.5 h-3.5 text-sky-600" />
-                    )}
-                    <span>{singlePageMode ? 'صفحة واحدة' : 'صفحتان'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowHotspots((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {showHotspots ? (
-                      <Eye className="w-3.5 h-3.5 text-sky-600" />
-                    ) : (
-                      <EyeOff className="w-3.5 h-3.5 text-slate-400" />
-                    )}
-                    <span>{showHotspots ? 'إخفاء النقاط' : 'إظهار النقاط'}</span>
-                  </button>
-
-                  <div className="hidden sm:inline-flex items-center rounded-xl bg-white border border-slate-200 overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
-                      aria-label="تصغير"
-                      className="px-2.5 py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <ZoomOut className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="px-2 text-xs font-mono tabular-nums text-slate-700">
-                      {Math.round(zoom * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setZoom((z) => Math.min(1.35, Number((z + 0.1).toFixed(2))))}
-                      aria-label="تكبير"
-                      className="px-2.5 py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </>
-              )}
-
               <button
                 type="button"
-                onClick={handleExportJson}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => setSinglePageMode((v) => !v)}
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>تصدير JSON</span>
+                {singlePageMode ? (
+                  <FileText className="w-3.5 h-3.5 text-sky-600" />
+                ) : (
+                  <Columns2 className="w-3.5 h-3.5 text-sky-600" />
+                )}
+                <span>{singlePageMode ? 'صفحة واحدة' : 'صفحتان'}</span>
               </button>
+
+              <div className="hidden sm:inline-flex items-center rounded-xl bg-white border border-slate-200 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
+                  aria-label="تصغير"
+                  className="px-2.5 py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-2 text-xs font-mono tabular-nums text-slate-700">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.35, Number((z + 0.1).toFixed(2))))}
+                  aria-label="تكبير"
+                  className="px-2.5 py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
 
           {loadError && (
-            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
-              {loadError}
+            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-4">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void loadSampleBook()}
+                className="text-xs font-semibold underline shrink-0 cursor-pointer"
+              >
+                عرض الكتاب التجريبي
+              </button>
             </div>
           )}
 
           {loadingStatus || !pdfDoc || !config ? (
-            <div className="h-[520px] rounded-2xl border border-slate-200 bg-white flex flex-col items-center justify-center gap-3 text-slate-500">
+            <div className="h-[540px] rounded-2xl border border-slate-200 bg-white flex flex-col items-center justify-center gap-3 text-slate-500">
               <div className="w-8 h-8 rounded-full border-2 border-slate-200 border-t-sky-600 animate-spin" />
               <span className="text-sm font-medium">{loadingStatus || 'جارٍ التحميل...'}</span>
             </div>
-          ) : mode === 'reader' ? (
+          ) : (
             <FlipbookStage
               bookId={config.id}
               numPages={numPages}
@@ -497,64 +408,19 @@ export default function App() {
               onPageChange={setCurrentPage}
               onSelectHotspot={setActiveHotspot}
             />
-          ) : (
-            <HotspotEditor
-              numPages={numPages}
-              currentPage={currentPage}
-              renderedPages={renderedPages}
-              hotspots={config.hotspots}
-              onPageChange={setCurrentPage}
-              onAddHotspot={handleAddHotspot}
-              onUpdateHotspot={handleUpdateHotspot}
-              onDeleteHotspot={handleDeleteHotspot}
-              onPreviewHotspot={setActiveHotspot}
-            />
           )}
-        </section>
-
-        {/* Step-by-step Workflow & Integration Guide */}
-        <section
-          id="how-it-works"
-          className="pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-6"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-2">
-            <h2 className="text-base font-bold text-slate-900">01. ارفع كتابك الجاهز (PDF)</h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              من زر "فتح ملف PDF" يمكنك تجربة أي ملف من جهازك أو عبر رابط Google Drive، والتحكم في فتح الكتاب يميناً للعربية أو يساراً للإنجليزية.
-            </p>
-          </div>
-
-          <div
-            id="media-links"
-            className="bg-white rounded-2xl border border-slate-200 p-6 space-y-2"
-          >
-            <h2 className="text-base font-bold text-slate-900">02. ارسم النقاط وألصق الروابط</h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              انتقل إلى "وضع المحرر"، اسحب بالماوس فوق أي صورة لتحديدها، ثم أضف روابط صور الشرح أو الصوت من Google Drive أو الفيديو من YouTube.
-            </p>
-          </div>
-
-          <div
-            id="spoke-integration"
-            className="bg-white rounded-2xl border border-slate-200 p-6 space-y-2"
-          >
-            <h2 className="text-base font-bold text-slate-900">03. صدّر JSON واربطه بـ spoke-2</h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              احفظ إعدادات الصفحات بملف JSON واحد خفيف، وعند الضم داخل منصتك spoke-2 ستنتقل أزرار التمارين مباشرة إلى شاشات التطبيق للمشتركين فقط.
-            </p>
-          </div>
         </section>
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>المكتبة التفاعلية — نموذج تفاعلي لتحويل ملفات PDF إلى كتب وسائط متعددة</span>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
+          <span>انقر على أي منطقة تفاعلية داخل صفحات الكتاب لعرض الشرح والوسائط</span>
           <button
             type="button"
-            onClick={() => initSampleBook(false)}
-            className="text-sky-700 hover:text-sky-900 font-medium cursor-pointer"
+            onClick={() => navigate('/admin')}
+            className="text-slate-600 hover:text-slate-900 font-medium cursor-pointer"
           >
-            إعادة ضبط النموذج التجريبي
+            إعدادات المشرف (/admin)
           </button>
         </div>
       </footer>
@@ -563,15 +429,6 @@ export default function App() {
         key={activeHotspot?.id || 'closed'}
         hotspot={activeHotspot}
         onClose={() => setActiveHotspot(null)}
-      />
-
-      <LoadPdfModal
-        isOpen={isLoadModalOpen}
-        onClose={() => setIsLoadModalOpen(false)}
-        onLoadFile={handleLoadPdfFile}
-        onLoadUrl={handleLoadPdfUrl}
-        onImportJson={handleImportJson}
-        onResetSample={() => initSampleBook(false)}
       />
     </div>
   );

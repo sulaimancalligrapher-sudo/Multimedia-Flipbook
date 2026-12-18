@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Crop,
   Eye,
   Plus,
   Trash2,
@@ -12,6 +13,7 @@ import type {
   HotspotKind,
   SpokeExerciseLink,
 } from '../types/flipbook';
+import ResilientImage from './ResilientImage';
 
 interface HotspotEditorProps {
   numPages: number;
@@ -30,6 +32,34 @@ interface DraftRect {
   startY: number;
   currX: number;
   currY: number;
+}
+
+async function cropHotspotFromPageImage(
+  pageDataUrl: string,
+  spot: Pick<HotspotItem, 'x' | 'y' | 'width' | 'height'>
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const sx = Math.max(0, Math.round((spot.x / 100) * img.width));
+      const sy = Math.max(0, Math.round((spot.y / 100) * img.height));
+      const sw = Math.max(20, Math.round((spot.width / 100) * img.width));
+      const sh = Math.max(20, Math.round((spot.height / 100) * img.height));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = sw;
+      canvas.height = sh;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      resolve(canvas.toDataURL('image/jpeg', 0.9));
+    };
+    img.onerror = () => resolve(null);
+    img.src = pageDataUrl;
+  });
 }
 
 export default function HotspotEditor({
@@ -119,6 +149,17 @@ export default function HotspotEditor({
     updateSelected({ images: next });
   };
 
+  const handleCropFromPdf = async () => {
+    if (!selectedHotspot || !renderedPages[currentPage]) return;
+    const cropped = await cropHotspotFromPageImage(renderedPages[currentPage], selectedHotspot);
+    if (!cropped) return;
+    const next = [
+      ...(selectedHotspot.images || []),
+      { url: cropped, caption: 'تكبير مباشر من صفحة الكتاب' },
+    ];
+    updateSelected({ images: next });
+  };
+
   const updateImageRow = (index: number, field: 'url' | 'caption', value: string) => {
     if (!selectedHotspot) return;
     const next = (selectedHotspot.images || []).map((img, i) =>
@@ -166,7 +207,6 @@ export default function HotspotEditor({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left / Main Interactive Page Canvas (7 cols) */}
       <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -202,7 +242,6 @@ export default function HotspotEditor({
           </div>
         </div>
 
-        {/* Drawing Surface */}
         <div className="flex justify-center bg-slate-100 rounded-xl p-3 sm:p-4 border border-slate-200">
           <div
             ref={canvasBoxRef}
@@ -225,7 +264,6 @@ export default function HotspotEditor({
               </div>
             )}
 
-            {/* Existing Hotspots on this Page */}
             {pageHotspots.map((spot) => {
               const isSelected = selectedHotspot?.id === spot.id;
               return (
@@ -261,7 +299,6 @@ export default function HotspotEditor({
               );
             })}
 
-            {/* Live Drawing Preview Box */}
             {draftRect && (
               <div
                 style={{
@@ -277,16 +314,13 @@ export default function HotspotEditor({
         </div>
       </div>
 
-      {/* Right Configuration Deck (5 cols) */}
       <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
               تفاعلات الصفحة ({pageHotspots.length})
             </h3>
-            <p className="text-xs text-slate-500">
-              اختر نقطة لتعديل محتواها أو احذفها
-            </p>
+            <p className="text-xs text-slate-500">اختر نقطة لتعديل محتواها أو احذفها</p>
           </div>
           {selectedHotspot && (
             <button
@@ -300,7 +334,6 @@ export default function HotspotEditor({
           )}
         </div>
 
-        {/* Selector Strip for hotspots on current page */}
         {pageHotspots.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {pageHotspots.map((spot, idx) => (
@@ -400,28 +433,54 @@ export default function HotspotEditor({
               />
             </div>
 
-            {/* Extra Explanation Images */}
             <div className="space-y-2 pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-700">
-                  صور شرح إضافية (روابط Google Drive أو رابط مباشر)
+                  صور الشرح (Google Drive أو رابط أو قص من الصفحة)
                 </label>
-                <button
-                  type="button"
-                  onClick={addImageRow}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-900 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>إضافة صورة</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleCropFromPdf}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+                  >
+                    <Crop className="w-3.5 h-3.5 text-sky-600" />
+                    <span>قص من الصفحة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addImageRow}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-900 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>رابط صورة</span>
+                  </button>
+                </div>
               </div>
+
               {(selectedHotspot.images || []).map((img, idx) => (
-                <div key={idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="flex gap-2">
+                <div
+                  key={idx}
+                  className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="w-11 h-11 rounded-lg overflow-hidden border border-slate-200 bg-white shrink-0">
+                      {img.url ? (
+                        <ResilientImage
+                          src={img.url}
+                          alt={img.caption || `معاينة ${idx + 1}`}
+                          compactFallback
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-slate-100" />
+                      )}
+                    </div>
                     <input
                       type="text"
                       dir="ltr"
-                      value={img.url}
+                      value={img.url.startsWith('data:image/') ? '[صورة مقصوصة من الصفحة]' : img.url}
+                      readOnly={img.url.startsWith('data:image/')}
                       onChange={(e) => updateImageRow(idx, 'url', e.target.value)}
                       placeholder="https://drive.google.com/file/d/.../view"
                       className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-sky-600"
@@ -446,7 +505,6 @@ export default function HotspotEditor({
               ))}
             </div>
 
-            {/* Video & Audio URLs */}
             <div className="grid grid-cols-1 gap-3 pt-2 border-t border-slate-100">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -476,7 +534,6 @@ export default function HotspotEditor({
               </div>
             </div>
 
-            {/* Future spoke-2 Exercise Link */}
             <div className="pt-2 border-t border-slate-100 space-y-2.5">
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                 <input
@@ -536,7 +593,6 @@ export default function HotspotEditor({
               )}
             </div>
 
-            {/* Footer Coordinates + Delete */}
             <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
               <span className="text-[11px] font-mono tabular-nums text-slate-500">
                 x:{selectedHotspot.x}% · y:{selectedHotspot.y}% · {selectedHotspot.width}×{selectedHotspot.height}%

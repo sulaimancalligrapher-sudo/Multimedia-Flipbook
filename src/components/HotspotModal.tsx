@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  AlertCircle,
   ExternalLink,
   Headphones,
   Image as ImageIcon,
@@ -10,7 +9,8 @@ import {
   X,
 } from 'lucide-react';
 import type { HotspotItem } from '../types/flipbook';
-import { resolveAudioUrl, resolveImageUrl, resolveVideoSource } from '../utils/mediaLinks';
+import { resolveAudioUrl, resolveVideoSource } from '../utils/mediaLinks';
+import ResilientImage from './ResilientImage';
 
 interface HotspotModalProps {
   hotspot: HotspotItem | null;
@@ -28,8 +28,8 @@ const EXERCISE_TYPE_LABELS: Record<string, string> = {
 
 export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
+  const [workingImageUrls, setWorkingImageUrls] = useState<Record<number, string>>({});
   const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
-  const [imageErrorMap, setImageErrorMap] = useState<Record<number, boolean>>({});
   const [audioError, setAudioError] = useState(false);
   const [exerciseToast, setExerciseToast] = useState<string | null>(null);
 
@@ -37,7 +37,6 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
 
   const images = hotspot.images || [];
   const activeImg = images[selectedImageIdx];
-  const resolvedImgSrc = activeImg ? resolveImageUrl(activeImg.url) : '';
   const resolvedVideo = resolveVideoSource(hotspot.videoUrl);
   const resolvedAudio = resolveAudioUrl(hotspot.audioUrl);
 
@@ -66,7 +65,6 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
         onClick={(e) => e.stopPropagation()}
         dir="rtl"
       >
-        {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-4 px-6 py-4 bg-white border-b border-slate-200">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -92,23 +90,21 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
         </div>
 
         <div className="p-6 space-y-6">
-          {/* Explanation Text */}
           {hotspot.description && (
             <p className="text-[15px] leading-relaxed text-slate-700">{hotspot.description}</p>
           )}
 
-          {/* Enlarged Images / Gallery */}
-          {images.length > 0 && (
+          {images.length > 0 && activeImg && (
             <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <ImageIcon className="w-4 h-4 text-sky-600" />
                   <span>الصور التوضيحية ({images.length})</span>
                 </h3>
-                {resolvedImgSrc && !imageErrorMap[selectedImageIdx] && (
+                {workingImageUrls[selectedImageIdx] && (
                   <button
                     type="button"
-                    onClick={() => setZoomedImageUrl(resolvedImgSrc)}
+                    onClick={() => setZoomedImageUrl(workingImageUrls[selectedImageIdx])}
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
@@ -118,27 +114,20 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
               </div>
 
               <div className="relative rounded-xl border border-slate-200 bg-slate-50 overflow-hidden">
-                {imageErrorMap[selectedImageIdx] ? (
-                  <div className="h-56 flex flex-col items-center justify-center gap-2 text-slate-500 p-4 text-center">
-                    <AlertCircle className="w-7 h-7 text-amber-600" />
-                    <p className="text-sm font-medium text-slate-700">تعذر عرض الصورة من الرابط</p>
-                    <p className="text-xs text-slate-500 max-w-md">
-                      تأكد من أن ملف Google Drive مضبوط على "أي شخص لديه الرابط" أو جرّب رابطاً مباشراً.
-                    </p>
-                  </div>
-                ) : (
-                  <img
-                    src={resolvedImgSrc}
-                    alt={activeImg.caption || hotspot.title}
-                    referrerPolicy="no-referrer"
-                    onClick={() => setZoomedImageUrl(resolvedImgSrc)}
-                    onError={() =>
-                      setImageErrorMap((prev) => ({ ...prev, [selectedImageIdx]: true }))
-                    }
-                    className="w-full max-h-[380px] object-contain mx-auto cursor-zoom-in"
-                  />
-                )}
-                {activeImg?.caption && (
+                <ResilientImage
+                  key={`${selectedImageIdx}-${activeImg.url}`}
+                  src={activeImg.url}
+                  alt={activeImg.caption || hotspot.title}
+                  onLoadedSrc={(workingSrc) =>
+                    setWorkingImageUrls((prev) => ({ ...prev, [selectedImageIdx]: workingSrc }))
+                  }
+                  onClick={() => {
+                    const url = workingImageUrls[selectedImageIdx];
+                    if (url) setZoomedImageUrl(url);
+                  }}
+                  className="w-full max-h-[380px] object-contain mx-auto cursor-zoom-in"
+                />
+                {activeImg.caption && (
                   <div className="px-4 py-2.5 bg-white border-t border-slate-200 text-xs text-slate-600">
                     {activeImg.caption}
                   </div>
@@ -158,10 +147,10 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
                           : 'border-slate-200 opacity-75 hover:opacity-100'
                       }`}
                     >
-                      <img
-                        src={resolveImageUrl(img.url)}
+                      <ResilientImage
+                        src={img.url}
                         alt={img.caption || `صورة ${idx + 1}`}
-                        referrerPolicy="no-referrer"
+                        compactFallback
                         className="w-full h-full object-cover"
                       />
                     </button>
@@ -171,7 +160,6 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
             </section>
           )}
 
-          {/* Video Section */}
           {resolvedVideo && (
             <section className="space-y-2.5">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -196,7 +184,6 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
             </section>
           )}
 
-          {/* Audio Section */}
           {resolvedAudio && (
             <section className="space-y-2.5">
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -220,7 +207,6 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
             </section>
           )}
 
-          {/* Future spoke-2 Exercise Integration */}
           {hotspot.exercise && (
             <section className="p-4 rounded-xl border border-slate-200 bg-slate-900 text-white space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -253,7 +239,6 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
         </div>
       </div>
 
-      {/* Fullscreen Image Lightbox */}
       {zoomedImageUrl && (
         <div
           className="fixed inset-0 z-[60] bg-slate-950/90 flex items-center justify-center p-4"

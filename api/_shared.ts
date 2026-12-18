@@ -1,0 +1,530 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { Readable } from 'stream';
+
+export interface ApiRequest {
+  method?: string;
+  url?: string;
+  query?: Record<string, string | string[] | undefined>;
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+  on?: (event: string, listener: (chunk: Buffer) => void) => void;
+}
+
+export interface ApiResponse {
+  headersSent: boolean;
+  status: (code: number) => ApiResponse;
+  setHeader: (name: string, value: string) => void;
+  json: (data: unknown) => void;
+  send: (body: unknown) => void;
+  end: () => void;
+}
+
+const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32).toString('hex');
+const CLAIM_STORE_FILE = path.resolve(process.cwd(), '.data', 'admin-claim.json');
+let inMemoryClaimHash: string | null = null;
+
+function getSessionSecret(): string {
+  return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SESSION_KEY;
+}
+
+function readClaimedHash(): string | null {
+  if (inMemoryClaimHash) return inMemoryClaimHash;
+  try {
+    if (fs.existsSync(CLAIM_STORE_FILE)) {
+      const raw = fs.readFileSync(CLAIM_STORE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as { hash?: string };
+      if (parsed.hash && parsed.hash.includes(':')) {
+        inMemoryClaimHash = parsed.hash;
+        return inMemoryClaimHash;
+      }
+    }
+  } catch {
+    // Read-only filesystems (e.g. Vercel serverless) fall back to memory/env
+  }
+  return null;
+}
+
+function writeClaimedHash(hash: string): void {
+  inMemoryClaimHash = hash;
+  try {
+    const dir = path.dirname(CLAIM_STORE_FILE);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(CLAIM_STORE_FILE, JSON.stringify({ hash }), 'utf8');
+  } catch {
+    // Ignore on read-only serverless filesystem
+  }
+}
+
+function hashPasscode(passcode: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyScryptHash(passcode: string, stored: string): boolean {
+  const [salt, expectedHex] = stored.split(':');
+  if (!salt || !expectedHex) return false;
+  const actualBuf = crypto.scryptSync(passcode, salt, 64);
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function constantTimeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function getAdminAuthStatus(): {
+  configuredViaEnv: boolean;
+  needsSetup: boolean;
+  sheetsConfiguredViaEnv: boolean;
+} {
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  const claimed = readClaimedHash();
+  return {
+    configuredViaEnv: Boolean(envPass),
+    needsSetup: !envPass && !claimed,
+    sheetsConfiguredViaEnv: Boolean(process.env.SHEETS_WEBAPP_URL?.trim()),
+  };
+}
+
+export function signAdminToken(): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'admin',
+      exp: Date.now() + 1000 * 60 * 60 * 12,
+    }),
+    'utf8'
+  ).toString('base64url');
+
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+
+  return `${payload}.${sig}`;
+}
+
+export function verifyAdminToken(req: ApiRequest): boolean {
+  const authHeader = String(req.headers.authorization || req.headers.Authorization || '').trim();
+  if (!authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+
+  if (!constantTimeStringEqual(sig, expectedSig)) return false;
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      role?: string;
+      exp?: number;
+    };
+    return decoded.role === 'admin' && typeof decoded.exp === 'number' && decoded.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+export async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
+  if (req.body && typeof req.body === 'object') {
+    return req.body as Record<string, unknown>;
+  }
+  if (typeof req.body === 'string') {
+    try {
+      return JSON.parse(req.body) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  if (!req.on) return {};
+
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    req.on?.('data', (chunk) => chunks.push(chunk));
+    req.on?.('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? (JSON.parse(text) as Record<string, unknown>) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+function getQueryParam(req: ApiRequest, key: string): string {
+  const direct = req.query?.[key];
+  if (typeof direct === 'string') return direct.trim();
+  if (Array.isArray(direct) && direct[0]) return String(direct[0]).trim();
+
+  if (req.url && req.url.includes('?')) {
+    try {
+      const parsed = new URL(req.url, 'http://localhost');
+      return (parsed.searchParams.get(key) || '').trim();
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+export async function handleAdminRequest(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const method = (req.method || 'GET').toUpperCase();
+
+  if (method === 'GET') {
+    const status = getAdminAuthStatus();
+    const isAuthenticated = verifyAdminToken(req);
+    res.status(200).json({ ...status, isAuthenticated });
+    return;
+  }
+
+  if (method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  const action = String(body.action || '').trim();
+  const passcode = String(body.passcode || '').trim();
+
+  if (action === 'claim') {
+    const status = getAdminAuthStatus();
+    if (!status.needsSetup) {
+      res.status(409).json({ error: 'تم إعداد كلمة مرور المشرف مسبقاً' });
+      return;
+    }
+    if (passcode.length < 4) {
+      res.status(400).json({ error: 'يجب أن تتكون كلمة المرور من ٤ أحرف أو أرقام على الأقل' });
+      return;
+    }
+    writeClaimedHash(hashPasscode(passcode));
+    res.status(200).json({ success: true, token: signAdminToken() });
+    return;
+  }
+
+  if (action === 'login') {
+    const envPass = process.env.ADMIN_PASSCODE?.trim();
+    if (envPass) {
+      if (!constantTimeStringEqual(passcode, envPass)) {
+        res.status(401).json({ error: 'كلمة المرور غير صحيحة' });
+        return;
+      }
+      res.status(200).json({ success: true, token: signAdminToken() });
+      return;
+    }
+
+    const claimed = readClaimedHash();
+    if (!claimed) {
+      res.status(400).json({ error: 'يرجى إعداد كلمة المرور أولاً' });
+      return;
+    }
+    if (!verifyScryptHash(passcode, claimed)) {
+      res.status(401).json({ error: 'كلمة المرور غير صحيحة' });
+      return;
+    }
+    res.status(200).json({ success: true, token: signAdminToken() });
+    return;
+  }
+
+  res.status(400).json({ error: 'Unsupported action' });
+}
+
+function isDisallowedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('169.254.')
+  ) {
+    return true;
+  }
+  const match172 = host.match(/^172\.(\d+)\./);
+  if (match172) {
+    const second = Number(match172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+function extractDriveId(input: string): string | null {
+  const trimmed = input.trim();
+  const m1 = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (m1?.[1]) return m1[1];
+  const m2 = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m2?.[1]) return m2[1];
+  if (/^[a-zA-Z0-9_-]{18,}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+function buildTargetUrl(rawUrl: string, rawId: string, kind: 'pdf' | 'image' | 'audio'): string | null {
+  const driveId = rawId ? extractDriveId(rawId) : extractDriveId(rawUrl);
+  if (driveId) {
+    if (kind === 'image') {
+      return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1600`;
+    }
+    return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId)}`;
+  }
+
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (isDisallowedHost(parsed.hostname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function pipeUpstream(
+  targetUrl: string,
+  req: ApiRequest,
+  res: ApiResponse,
+  fallbackContentType: string
+): Promise<void> {
+  const upstreamHeaders: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: '*/*',
+  };
+
+  const rawRange = String(req.headers.range || req.headers.Range || '').trim();
+  if (rawRange && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/.test(rawRange)) {
+    upstreamHeaders.Range = rawRange;
+  }
+
+  const upstream = await fetch(targetUrl, {
+    headers: upstreamHeaders,
+    redirect: 'follow',
+  });
+
+  if (!upstream.ok && upstream.status !== 206) {
+    res.status(upstream.status).json({ error: `Upstream returned ${upstream.status}` });
+    return;
+  }
+
+  const contentType = upstream.headers.get('content-type') || fallbackContentType;
+  if (contentType.includes('text/html') && fallbackContentType === 'application/pdf') {
+    res.status(403).json({
+      error:
+        'أرجع Google Drive صفحة HTML بدلاً من PDF. تأكد أن الملف مشارك بوضع "أي شخص لديه الرابط" وأقل من حد فحص الفيروسات، أو استخدم رابطاً مباشراً.',
+    });
+    return;
+  }
+
+  res.status(upstream.status);
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+
+  const contentLength = upstream.headers.get('content-length');
+  if (contentLength) res.setHeader('Content-Length', contentLength);
+  const contentRange = upstream.headers.get('content-range');
+  if (contentRange) res.setHeader('Content-Range', contentRange);
+  const acceptRanges = upstream.headers.get('accept-ranges');
+  if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
+
+  if (!upstream.body) {
+    res.end();
+    return;
+  }
+
+  // Buffer images/small streams or pipe Node stream cleanly across Node & Vercel runtimes
+  const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  await new Promise<void>((resolve) => {
+    nodeStream.on('data', (chunk: Buffer) => {
+      // Express / Node ServerResponse both have .write via send/end, fallback to arrayBuffer if needed
+      const rawRes = res as unknown as { write?: (c: Buffer) => boolean };
+      if (typeof rawRes.write === 'function') {
+        rawRes.write(chunk);
+      }
+    });
+    nodeStream.on('end', () => {
+      res.end();
+      resolve();
+    });
+    nodeStream.on('error', () => {
+      if (!res.headersSent) res.status(502).end();
+      else res.end();
+      resolve();
+    });
+  });
+}
+
+export async function handleProxyPdf(req: ApiRequest, res: ApiResponse): Promise<void> {
+  try {
+    const rawUrl = getQueryParam(req, 'url');
+    const rawId = getQueryParam(req, 'id');
+    const targetUrl = buildTargetUrl(rawUrl, rawId, 'pdf');
+    if (!targetUrl) {
+      res.status(400).json({ error: 'رابط PDF أو معرّف Google Drive غير صالح' });
+      return;
+    }
+    await pipeUpstream(targetUrl, req, res, 'application/pdf');
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'تعذر جلب ملف PDF';
+    if (!res.headersSent) res.status(502).json({ error: message });
+  }
+}
+
+export async function handleProxyMedia(req: ApiRequest, res: ApiResponse): Promise<void> {
+  try {
+    const rawUrl = getQueryParam(req, 'url');
+    const rawId = getQueryParam(req, 'id');
+    const kind = getQueryParam(req, 'type') === 'audio' ? 'audio' : 'image';
+    const targetUrl = buildTargetUrl(rawUrl, rawId, kind);
+    if (!targetUrl) {
+      res.status(400).json({ error: 'رابط الوسائط أو معرّف Google Drive غير صالح' });
+      return;
+    }
+    await pipeUpstream(
+      targetUrl,
+      req,
+      res,
+      kind === 'audio' ? 'audio/mpeg' : 'image/jpeg'
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'تعذر جلب ملف الوسائط';
+    if (!res.headersSent) res.status(502).json({ error: message });
+  }
+}
+
+function validateAppsScriptUrl(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'script.google.com' && host !== 'script.googleusercontent.com') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const method = (req.method || 'GET').toUpperCase();
+  const envUrl = process.env.SHEETS_WEBAPP_URL?.trim() || '';
+
+  if (method === 'GET') {
+    const action = getQueryParam(req, 'action') || 'getBooks';
+    const bookId = getQueryParam(req, 'bookId');
+    const overrideUrl = getQueryParam(req, 'scriptUrl');
+
+    // Only authenticated admins can override the script URL via query parameter
+    const isAdmin = verifyAdminToken(req);
+    const chosenRaw = isAdmin && overrideUrl ? overrideUrl : envUrl;
+    const scriptUrl = validateAppsScriptUrl(chosenRaw);
+
+    if (!scriptUrl) {
+      res.status(200).json({
+        success: false,
+        configured: false,
+        error: 'لم يتم ضبط رابط Google Apps Script في متغير البيئة SHEETS_WEBAPP_URL بعد.',
+      });
+      return;
+    }
+
+    try {
+      const target = new URL(scriptUrl);
+      target.searchParams.set('action', action);
+      if (bookId) target.searchParams.set('bookId', bookId);
+
+      const upstream = await fetch(target.toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json, text/plain, */*' },
+        redirect: 'follow',
+      });
+      const text = await upstream.text();
+      if (text.includes('ServiceLogin') || text.includes('accounts.google.com')) {
+        res.status(403).json({
+          success: false,
+          error:
+            'رابط Apps Script يطلب تسجيل الدخول. تأكد عند النشر (Deploy) من اختيار: Who has access = Anyone.',
+        });
+        return;
+      }
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      res.status(200).json({ configured: true, ...parsed });
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'فشل الاتصال بـ Google Sheets',
+      });
+    }
+    return;
+  }
+
+  if (method === 'POST') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({ success: false, error: 'يجب تسجيل الدخول كمشرف أولاً' });
+      return;
+    }
+
+    const body = await readJsonBody(req);
+    const overrideUrl = typeof body.scriptUrl === 'string' ? body.scriptUrl.trim() : '';
+    const scriptUrl = validateAppsScriptUrl(overrideUrl || envUrl);
+    if (!scriptUrl) {
+      res.status(400).json({
+        success: false,
+        error: 'رابط Google Apps Script غير صالح (يجب أن يبدأ بـ https://script.google.com/)',
+      });
+      return;
+    }
+
+    const payloadToForward: Record<string, unknown> = {
+      ...body,
+      secret: process.env.SHEETS_ADMIN_SECRET?.trim() || String(body.secret || ''),
+    };
+    delete payloadToForward.scriptUrl;
+
+    try {
+      const upstream = await fetch(scriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadToForward),
+        redirect: 'follow',
+      });
+      const text = await upstream.text();
+      if (text.includes('ServiceLogin') || text.includes('accounts.google.com')) {
+        res.status(403).json({
+          success: false,
+          error:
+            'رابط Apps Script يطلب تسجيل الدخول. تأكد عند النشر من جعل الوصول متاحاً لـ Anyone.',
+        });
+        return;
+      }
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      res.status(200).json(parsed);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'فشل حفظ البيانات في Google Sheets',
+      });
+    }
+    return;
+  }
+
+  res.status(405).json({ error: 'Method not allowed' });
+}

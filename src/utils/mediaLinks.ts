@@ -15,25 +15,52 @@ export function extractDriveFileId(url: string | undefined): string | null {
   return null;
 }
 
-export function resolveImageUrl(rawUrl: string | undefined): string {
-  if (!rawUrl) return '';
+export function isSafeUrlScheme(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
   const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') || trimmed.startsWith('blob:') || trimmed.startsWith('data:image/')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function getImageCandidates(rawUrl: string | undefined): string[] {
+  if (!rawUrl) return [];
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return [];
 
   if (
     trimmed.startsWith('/') ||
-    trimmed.startsWith('data:') ||
+    trimmed.startsWith('data:image/') ||
     trimmed.startsWith('blob:')
   ) {
-    return trimmed;
+    return [trimmed];
   }
 
   const driveId = extractDriveFileId(trimmed);
   if (driveId) {
-    return `/api/proxy-media?id=${encodeURIComponent(driveId)}&type=image`;
+    return [
+      `/api/proxy-media?id=${encodeURIComponent(driveId)}&type=image`,
+      `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1600`,
+      `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}`,
+    ];
   }
 
-  return trimmed;
+  if (isSafeUrlScheme(trimmed)) {
+    return [trimmed];
+  }
+  return [];
+}
+
+export function resolveImageUrl(rawUrl: string | undefined): string {
+  const candidates = getImageCandidates(rawUrl);
+  return candidates[0] || '';
 }
 
 export function resolveAudioUrl(rawUrl: string | undefined): string {
@@ -43,7 +70,7 @@ export function resolveAudioUrl(rawUrl: string | undefined): string {
 
   if (
     trimmed.startsWith('/') ||
-    trimmed.startsWith('data:') ||
+    trimmed.startsWith('data:audio/') ||
     trimmed.startsWith('blob:')
   ) {
     return trimmed;
@@ -54,14 +81,14 @@ export function resolveAudioUrl(rawUrl: string | undefined): string {
     return `/api/proxy-media?id=${encodeURIComponent(driveId)}&type=audio`;
   }
 
-  return trimmed;
+  return isSafeUrlScheme(trimmed) ? trimmed : '';
 }
 
 export function resolvePdfFetchUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (
     trimmed.startsWith('/') ||
-    trimmed.startsWith('data:') ||
+    trimmed.startsWith('data:application/pdf') ||
     trimmed.startsWith('blob:')
   ) {
     return trimmed;
@@ -117,6 +144,8 @@ export function resolveVideoSource(rawUrl: string | undefined): ResolvedVideoSou
       provider: 'drive',
     };
   }
+
+  if (!isSafeUrlScheme(trimmed)) return null;
 
   return {
     mode: 'video',

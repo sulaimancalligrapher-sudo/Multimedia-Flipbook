@@ -43,6 +43,18 @@ export interface FlipbookConfig {
   pdfSourceType: 'sample' | 'url' | 'local';
   pdfUrl?: string;
   pdfFileName?: string;
+  published?: boolean;
   hotspots: HotspotItem[];
+  updatedAt: string;
+}
+
+export interface BookSummary {
+  id: string;
+  title: string;
+  subtitle?: string;
+  author?: string;
+  pdfUrl: string;
+  direction: ReadingDirection;
+  published: boolean;
   updatedAt: string;
 }
