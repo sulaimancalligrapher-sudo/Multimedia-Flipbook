@@ -434,6 +434,14 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
 
     // Only authenticated admins can override the script URL via query parameter
     const isAdmin = verifyAdminToken(req);
+    if (overrideUrl && !isAdmin) {
+      res.status(401).json({
+        success: false,
+        error:
+          'تعذر التحقق من جلسة المشرف عبر دوال Vercel. تأكد من إضافة SESSION_SECRET و ADMIN_PASSCODE في متغيرات البيئة على Vercel ثم أعد النشر.',
+      });
+      return;
+    }
     const chosenRaw = isAdmin && overrideUrl ? overrideUrl : envUrl;
     const scriptUrl = validateAppsScriptUrl(chosenRaw);
 
