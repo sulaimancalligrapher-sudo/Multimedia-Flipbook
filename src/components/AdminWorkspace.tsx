@@ -144,14 +144,18 @@ export default function AdminWorkspace({
     if (!adminToken) return;
     setSheetsBusy(true);
     try {
-      const res = await fetchBooksFromSheets(adminToken, scriptUrlOverride);
+      const res = await fetchBooksFromSheets(adminToken);
+      if ((res as { reauthRequired?: boolean }).reauthRequired) {
+        onSetAdminToken(null);
+        return;
+      }
       if (res.success && Array.isArray(res.books)) {
         setSheetsBooks(res.books);
       }
     } finally {
       setSheetsBusy(false);
     }
-  }, [adminToken, scriptUrlOverride]);
+  }, [adminToken, onSetAdminToken]);
 
   useEffect(() => {
     if (authStatus?.isAuthenticated && adminToken) {
@@ -370,6 +374,10 @@ export default function AdminWorkspace({
     setStatusBanner(null);
     try {
       const res = await pingSheetsConnection(adminToken, scriptUrlOverride);
+      if ((res as { reauthRequired?: boolean }).reauthRequired) {
+        onSetAdminToken(null);
+        return;
+      }
       if (res.success) {
         setStatusBanner({
           type: 'success',
@@ -393,6 +401,10 @@ export default function AdminWorkspace({
     setStatusBanner(null);
     try {
       const res = await initSheetsStructure(adminToken, scriptUrlOverride);
+      if ((res as { reauthRequired?: boolean }).reauthRequired) {
+        onSetAdminToken(null);
+        return;
+      }
       if (res.success) {
         setStatusBanner({
           type: 'success',
@@ -850,11 +862,13 @@ export default function AdminWorkspace({
 
                 <div className="text-xs text-slate-600 space-y-1 bg-slate-50 p-3 rounded-xl border border-slate-200">
                   <div>
-                    حالة الخادم (Vercel Env):{' '}
+                    حالة ربط Google Sheets:{' '}
                     <span className="font-semibold text-slate-900">
                       {authStatus.sheetsConfiguredViaEnv
-                        ? 'SHEETS_WEBAPP_URL مضبوط ويعمل لكل المشتركين'
-                        : 'غير مضبوط بعد في متغيرات البيئة (يمكنك الاختبار أدناه الآن)'}
+                        ? 'مفعّل عبر متغير البيئة SHEETS_WEBAPP_URL'
+                        : authStatus.sheetsConfigured
+                          ? 'مفعّل مباشرة بالرابط الافتراضي داخل الكود (جاهز للتجربة)'
+                          : 'غير مضبوط بعد'}
                     </span>
                   </div>
                   <div>

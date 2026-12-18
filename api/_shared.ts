@@ -25,6 +25,10 @@ const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32).toString('hex');
 const CLAIM_STORE_FILE = path.resolve(process.cwd(), '.data', 'admin-claim.json');
 let inMemoryClaimHash: string | null = null;
 
+// Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
+export const DEFAULT_SHEETS_WEBAPP_URL =
+  'https://script.google.com/macros/s/AKfycbzBIX3KtZMk7_sbFO-DqW8axTYCyW5qufXCdnYYKFaAmXKJwDpk6yRthHGnQ_RbFxof/exec';
+
 function getSessionSecret(): string {
   return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SESSION_KEY;
 }
@@ -425,7 +429,7 @@ function validateAppsScriptUrl(rawUrl: string): string | null {
 
 export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
-  const envUrl = process.env.SHEETS_WEBAPP_URL?.trim() || '';
+  const envUrl = process.env.SHEETS_WEBAPP_URL?.trim() || DEFAULT_SHEETS_WEBAPP_URL;
 
   if (method === 'GET') {
     const action = getQueryParam(req, 'action') || 'getBooks';
@@ -437,8 +441,8 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
     if (overrideUrl && !isAdmin) {
       res.status(401).json({
         success: false,
-        error:
-          'تعذر التحقق من جلسة المشرف عبر دوال Vercel. تأكد من إضافة SESSION_SECRET و ADMIN_PASSCODE في متغيرات البيئة على Vercel ثم أعد النشر.',
+        reauthRequired: true,
+        error: 'انتهت جلسة المشرف. أعد تسجيل الدخول في لوحة المشرف ثم أعد المحاولة.',
       });
       return;
     }
@@ -449,7 +453,7 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
       res.status(200).json({
         success: false,
         configured: false,
-        error: 'لم يتم ضبط رابط Google Apps Script في متغير البيئة SHEETS_WEBAPP_URL بعد.',
+        error: 'لم يتم ضبط رابط Google Apps Script بعد.',
       });
       return;
     }
@@ -486,7 +490,11 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
 
   if (method === 'POST') {
     if (!verifyAdminToken(req)) {
-      res.status(401).json({ success: false, error: 'يجب تسجيل الدخول كمشرف أولاً' });
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'انتهت جلسة المشرف. يرجى تسجيل الدخول مرة أخرى.',
+      });
       return;
     }
 
