@@ -121,15 +121,18 @@ export function getAdminAuthStatus(): {
   needsSetup: boolean;
   sheetsConfiguredViaEnv: boolean;
   sheetsConfigured: boolean;
+  serverlessUnconfiguredAuth: boolean;
 } {
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   const claimed = readClaimedHash();
   const envSheets = process.env.SHEETS_WEBAPP_URL?.trim();
+  const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_URL);
   return {
     configuredViaEnv: Boolean(envPass),
     needsSetup: !envPass && !claimed,
     sheetsConfiguredViaEnv: Boolean(envSheets),
     sheetsConfigured: Boolean(envSheets || DEFAULT_SHEETS_WEBAPP_URL),
+    serverlessUnconfiguredAuth: isVercel && !envPass,
   };
 }
 

@@ -189,7 +189,6 @@ export default function AdminWorkspace({
         : await loginAdminPasscode(passcodeInput.trim());
       onSetAdminToken(token);
       setPasscodeInput('');
-      await checkAuth(token);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'فشل التحقق');
     }
@@ -509,10 +508,18 @@ export default function AdminWorkspace({
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
               {authStatus?.needsSetup
-                ? 'اختر كلمة مرور خاصة بك لحماية صفحة الإعدادات ومحرر الكتب. عند النشر على Vercel يفضّل أيضاً إضافتها في متغير ADMIN_PASSCODE.'
+                ? 'اختر كلمة مرور خاصة بك لحماية صفحة الإعدادات ومحرر الكتب. عند النشر على Vercel يجب إضافتها في متغير ADMIN_PASSCODE.'
                 : 'أدخل كلمة مرور المشرف للوصول إلى إدارة الكتب، محرر التفاعلات، وربط Google Sheets.'}
             </p>
           </div>
+
+          {authStatus?.serverlessUnconfiguredAuth && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+              <strong>تنبيه Vercel:</strong> لم يقرأ الخادم متغير <span className="font-mono">ADMIN_PASSCODE</span> بعد. تأكد من إضافته في{' '}
+              <span className="font-mono">Vercel → Settings → Environment Variables</span> لبيئة{' '}
+              <span className="font-mono">Production</span> ثم عمل <strong>Redeploy</strong>؛ وإلا ستنتهي الجلسة بعد ثوانٍ بين دوال الخادم.
+            </div>
+          )}
 
           {authError && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">

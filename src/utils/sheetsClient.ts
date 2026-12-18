@@ -5,6 +5,7 @@ export interface AdminAuthStatus {
   needsSetup: boolean;
   sheetsConfiguredViaEnv: boolean;
   sheetsConfigured?: boolean;
+  serverlessUnconfiguredAuth?: boolean;
   isAuthenticated: boolean;
 }
 
