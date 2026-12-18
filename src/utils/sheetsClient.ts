@@ -8,6 +8,31 @@ export interface AdminAuthStatus {
   isAuthenticated: boolean;
 }
 
+export interface SheetsActionResult {
+  success: boolean;
+  configured?: boolean;
+  message?: string;
+  booksCount?: number;
+  savedCount?: number;
+  reauthRequired?: boolean;
+  error?: string;
+}
+
+async function safeParseJson<T>(res: Response, fallbackError: string): Promise<T> {
+  const text = await res.text();
+  if (!text) {
+    return { success: false, error: fallbackError } as T;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return {
+      success: false,
+      error: `${fallbackError} (HTTP ${res.status})`,
+    } as T;
+  }
+}
+
 export async function fetchAdminStatus(token?: string | null): Promise<AdminAuthStatus> {
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -24,7 +49,10 @@ export async function claimAdminPasscode(passcode: string): Promise<string> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'claim', passcode }),
   });
-  const data = (await res.json()) as { token?: string; error?: string };
+  const data = await safeParseJson<{ token?: string; error?: string }>(
+    res,
+    'تعذر حفظ كلمة المرور'
+  );
   if (!res.ok || !data.token) {
     throw new Error(data.error || 'تعذر حفظ كلمة المرور');
   }
@@ -37,7 +65,10 @@ export async function loginAdminPasscode(passcode: string): Promise<string> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'login', passcode }),
   });
-  const data = (await res.json()) as { token?: string; error?: string };
+  const data = await safeParseJson<{ token?: string; error?: string }>(
+    res,
+    'كلمة المرور غير صحيحة'
+  );
   if (!res.ok || !data.token) {
     throw new Error(data.error || 'كلمة المرور غير صحيحة');
   }
@@ -47,19 +78,13 @@ export async function loginAdminPasscode(passcode: string): Promise<string> {
 export async function pingSheetsConnection(
   token: string,
   scriptUrl?: string
-): Promise<{
-  success: boolean;
-  configured?: boolean;
-  message?: string;
-  booksCount?: number;
-  error?: string;
-}> {
+): Promise<SheetsActionResult> {
   const params = new URLSearchParams({ action: 'ping' });
   if (scriptUrl?.trim()) params.set('scriptUrl', scriptUrl.trim());
   const res = await fetch(`/api/google-sheets?${params.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  return res.json();
+  return safeParseJson<SheetsActionResult>(res, 'تعذر الاتصال بخادم Google Sheets');
 }
 
 export async function fetchBooksFromSheets(
@@ -69,6 +94,7 @@ export async function fetchBooksFromSheets(
   success: boolean;
   configured?: boolean;
   books?: BookSummary[];
+  reauthRequired?: boolean;
   error?: string;
 }> {
   const params = new URLSearchParams({ action: 'getBooks' });
@@ -77,7 +103,7 @@ export async function fetchBooksFromSheets(
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`/api/google-sheets?${params.toString()}`, { headers });
-  return res.json();
+  return safeParseJson(res, 'تعذر جلب الكتب من Google Sheets');
 }
 
 export async function fetchBookByIdFromSheets(
@@ -88,6 +114,7 @@ export async function fetchBookByIdFromSheets(
   success: boolean;
   configured?: boolean;
   book?: FlipbookConfig & { pdfUrl: string };
+  reauthRequired?: boolean;
   error?: string;
 }> {
   const params = new URLSearchParams({ action: 'getBook', bookId });
@@ -96,14 +123,14 @@ export async function fetchBookByIdFromSheets(
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`/api/google-sheets?${params.toString()}`, { headers });
-  return res.json();
+  return safeParseJson(res, 'تعذر جلب بيانات الكتاب');
 }
 
 async function postSheetsAction(
   token: string,
   payload: Record<string, unknown>,
   scriptUrl?: string
-): Promise<{ success: boolean; error?: string; message?: string; savedCount?: number }> {
+): Promise<SheetsActionResult> {
   const res = await fetch('/api/google-sheets', {
     method: 'POST',
     headers: {
@@ -115,7 +142,7 @@ async function postSheetsAction(
       ...(scriptUrl?.trim() ? { scriptUrl: scriptUrl.trim() } : {}),
     }),
   });
-  return res.json();
+  return safeParseJson<SheetsActionResult>(res, 'تعذر حفظ البيانات في Google Sheets');
 }
 
 export async function initSheetsStructure(token: string, scriptUrl?: string) {

@@ -121,20 +121,34 @@ export default function AdminWorkspace({
     };
   }, [tab, activePdfDoc, activeNumPages, editorPage, mergedRendered]);
 
-  const checkAuth = useCallback(async () => {
-    setAuthLoading(true);
-    try {
-      const status = await fetchAdminStatus(adminToken);
-      setAuthStatus(status);
-      if (!status.isAuthenticated && adminToken) {
-        onSetAdminToken(null);
+  const handleSessionExpired = useCallback(
+    (message?: string) => {
+      setAuthError(
+        message || 'انتهت صلاحية جلسة المشرف. يرجى إدخال كلمة المرور للمتابعة.'
+      );
+      onSetAdminToken(null);
+    },
+    [onSetAdminToken]
+  );
+
+  const checkAuth = useCallback(
+    async (tokenOverride?: string | null) => {
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : adminToken;
+      setAuthLoading(true);
+      try {
+        const status = await fetchAdminStatus(effectiveToken);
+        setAuthStatus(status);
+        if (!status.isAuthenticated && effectiveToken) {
+          handleSessionExpired('انتهت جلسة المشرف. يرجى تسجيل الدخول مجدداً.');
+        }
+      } catch {
+        setAuthError('تعذر الاتصال بخادم التحقق');
+      } finally {
+        setAuthLoading(false);
       }
-    } catch {
-      setAuthError('تعذر الاتصال بخادم التحقق');
-    } finally {
-      setAuthLoading(false);
-    }
-  }, [adminToken, onSetAdminToken]);
+    },
+    [adminToken, handleSessionExpired]
+  );
 
   useEffect(() => {
     void checkAuth();
@@ -145,17 +159,19 @@ export default function AdminWorkspace({
     setSheetsBusy(true);
     try {
       const res = await fetchBooksFromSheets(adminToken);
-      if ((res as { reauthRequired?: boolean }).reauthRequired) {
-        onSetAdminToken(null);
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
         return;
       }
       if (res.success && Array.isArray(res.books)) {
         setSheetsBooks(res.books);
       }
+    } catch {
+      // keep existing list if temporary error
     } finally {
       setSheetsBusy(false);
     }
-  }, [adminToken, onSetAdminToken]);
+  }, [adminToken, handleSessionExpired]);
 
   useEffect(() => {
     if (authStatus?.isAuthenticated && adminToken) {
@@ -173,7 +189,7 @@ export default function AdminWorkspace({
         : await loginAdminPasscode(passcodeInput.trim());
       onSetAdminToken(token);
       setPasscodeInput('');
-      await checkAuth();
+      await checkAuth(token);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'فشل التحقق');
     }
@@ -207,6 +223,10 @@ export default function AdminWorkspace({
     setStatusBanner(null);
     try {
       const res = await saveBookToSheets(adminToken, summary, scriptUrlOverride);
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
+        return;
+      }
       if (!res.success) {
         setStatusBanner({
           type: 'error',
@@ -221,6 +241,11 @@ export default function AdminWorkspace({
       setBookAuthorInput('');
       setBookPdfUrlInput('');
       await refreshBooks();
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر حفظ الكتاب في Google Sheets',
+      });
     } finally {
       setSheetsBusy(false);
     }
@@ -329,6 +354,10 @@ export default function AdminWorkspace({
         activeConfig.hotspots,
         scriptUrlOverride
       );
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
+        return;
+      }
       if (!res.success) {
         setStatusBanner({
           type: 'error',
@@ -340,6 +369,11 @@ export default function AdminWorkspace({
         type: 'success',
         text: `تم حفظ ${res.savedCount ?? activeConfig.hotspots.length} نقطة تفاعلية في Google Sheets بنجاح.`,
       });
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر حفظ التفاعلات في Google Sheets',
+      });
     } finally {
       setSheetsBusy(false);
     }
@@ -350,12 +384,21 @@ export default function AdminWorkspace({
     setSheetsBusy(true);
     try {
       const res = await deleteBookFromSheets(adminToken, bookId, scriptUrlOverride);
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
+        return;
+      }
       if (res.success) {
         setStatusBanner({ type: 'success', text: 'تم حذف الكتاب ونقاطه التفاعلية من الجدول.' });
         await refreshBooks();
       } else {
         setStatusBanner({ type: 'error', text: res.error || 'تعذر الحذف' });
       }
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر حذف الكتاب',
+      });
     } finally {
       setSheetsBusy(false);
     }
@@ -374,8 +417,8 @@ export default function AdminWorkspace({
     setStatusBanner(null);
     try {
       const res = await pingSheetsConnection(adminToken, scriptUrlOverride);
-      if ((res as { reauthRequired?: boolean }).reauthRequired) {
-        onSetAdminToken(null);
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
         return;
       }
       if (res.success) {
@@ -390,6 +433,11 @@ export default function AdminWorkspace({
           text: res.error || 'فشل الاتصال بالرابط، تأكد من نشر السكربت بصلاحية Anyone',
         });
       }
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'فشل الاتصال بـ Google Sheets',
+      });
     } finally {
       setSheetsBusy(false);
     }
@@ -401,8 +449,8 @@ export default function AdminWorkspace({
     setStatusBanner(null);
     try {
       const res = await initSheetsStructure(adminToken, scriptUrlOverride);
-      if ((res as { reauthRequired?: boolean }).reauthRequired) {
-        onSetAdminToken(null);
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
         return;
       }
       if (res.success) {
@@ -413,6 +461,11 @@ export default function AdminWorkspace({
       } else {
         setStatusBanner({ type: 'error', text: res.error || 'تعذر تهيئة الأوراق' });
       }
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر تهيئة أوراق Google Sheets',
+      });
     } finally {
       setSheetsBusy(false);
     }
@@ -883,7 +936,7 @@ export default function AdminWorkspace({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    رابط Google Apps Script (Web App URL) للاختبار المباشر
+                    رابط بديل للاختبار فقط (اختياري — اتركه فارغاً لاستخدام الرابط الافتراضي)
                   </label>
                   <input
                     type="url"

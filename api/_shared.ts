@@ -23,14 +23,45 @@ export interface ApiResponse {
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32).toString('hex');
 const CLAIM_STORE_FILE = path.resolve(process.cwd(), '.data', 'admin-claim.json');
+const SESSION_KEY_FILE = path.resolve(process.cwd(), '.data', 'session.key');
 let inMemoryClaimHash: string | null = null;
+let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
   'https://script.google.com/macros/s/AKfycbzBIX3KtZMk7_sbFO-DqW8axTYCyW5qufXCdnYYKFaAmXKJwDpk6yRthHGnQ_RbFxof/exec';
 
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SESSION_KEY;
+  const envSession = process.env.SESSION_SECRET?.trim();
+  if (envSession) return envSession;
+
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  if (envPass) {
+    return crypto.createHmac('sha256', envPass).update('flipbook-session-v1').digest('hex');
+  }
+
+  if (cachedSessionSecret) return cachedSessionSecret;
+
+  try {
+    if (fs.existsSync(SESSION_KEY_FILE)) {
+      const existing = fs.readFileSync(SESSION_KEY_FILE, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedSessionSecret = existing;
+        return cachedSessionSecret;
+      }
+    }
+    const dir = path.dirname(SESSION_KEY_FILE);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_KEY_FILE, generated, 'utf8');
+    cachedSessionSecret = generated;
+    return cachedSessionSecret;
+  } catch {
+    cachedSessionSecret = EPHEMERAL_SESSION_KEY;
+    return cachedSessionSecret;
+  }
 }
 
 function readClaimedHash(): string | null {
@@ -439,9 +470,14 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
     const bookId = getQueryParam(req, 'bookId');
     const overrideUrl = getQueryParam(req, 'scriptUrl');
 
-    // Only authenticated admins can override the script URL via query parameter
+    // Only require admin verification when overriding with a different script URL
     const isAdmin = verifyAdminToken(req);
-    if (overrideUrl && !isAdmin) {
+    const normalizedOverride = overrideUrl ? validateAppsScriptUrl(overrideUrl) : null;
+    const normalizedEnv = validateAppsScriptUrl(envUrl);
+    const isDifferentOverride =
+      Boolean(overrideUrl) && (!normalizedOverride || normalizedOverride !== normalizedEnv);
+
+    if (isDifferentOverride && !isAdmin) {
       res.status(401).json({
         success: false,
         reauthRequired: true,
