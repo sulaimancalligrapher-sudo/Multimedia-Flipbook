@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
+  AlertTriangle,
   BookPlus,
   Check,
   Copy,
   Database,
+  Edit3,
   ExternalLink,
   KeyRound,
   Lock,
   Pencil,
   RefreshCw,
   Save,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -19,6 +22,7 @@ import { buildGoogleAppsScriptCode } from '../utils/appsScriptTemplate';
 import { resolvePdfFetchUrl } from '../utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from '../utils/pdfEngine';
 import {
+  checkMediaLink,
   claimAdminPasscode,
   deleteBookFromSheets,
   fetchAdminStatus,
@@ -29,10 +33,53 @@ import {
   pingSheetsConnection,
   saveBookToSheets,
   saveHotspotsToSheets,
+  uploadMediaToDrive,
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
+
+const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
+
+function readHotspotsDraft(bookId: string): HotspotItem[] | null {
+  try {
+    const raw = window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${bookId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as HotspotItem[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeHotspotsDraft(bookId: string, hotspots: HotspotItem[]): void {
+  try {
+    window.localStorage.setItem(`${DRAFT_STORAGE_PREFIX}${bookId}`, JSON.stringify(hotspots));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearHotspotsDraft(bookId: string): void {
+  try {
+    window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${bookId}`);
+  } catch {
+    // ignore
+  }
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('تعذر قراءة الملف'));
+    reader.readAsDataURL(file);
+  });
+}
 
 interface AdminWorkspaceProps {
   adminToken: string | null;
@@ -83,6 +130,7 @@ export default function AdminWorkspace({
   } | null>(null);
 
   // Book form state
+  const [editingBookId, setEditingBookId] = useState<string | null>(null);
   const [bookIdInput, setBookIdInput] = useState('');
   const [bookTitleInput, setBookTitleInput] = useState('');
   const [bookSubtitleInput, setBookSubtitleInput] = useState('');
@@ -90,11 +138,23 @@ export default function AdminWorkspace({
   const [bookPdfUrlInput, setBookPdfUrlInput] = useState('');
   const [bookDirectionInput, setBookDirectionInput] = useState<ReadingDirection>('rtl');
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
+  const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
+  const [pdfCheckResult, setPdfCheckResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
-  // Editor state
+  // Editor & draft state
   const [editorPage, setEditorPage] = useState(1);
   const [previewHotspot, setPreviewHotspot] = useState<HotspotItem | null>(null);
   const [localRendered, setLocalRendered] = useState<Record<number, string>>({});
+  const [hasUnsavedHotspots, setHasUnsavedHotspots] = useState(false);
+  const [pendingDraftRestore, setPendingDraftRestore] = useState<{
+    bookId: string;
+    hotspots: HotspotItem[];
+  } | null>(null);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
+  const [scriptSupportsUpload, setScriptSupportsUpload] = useState<boolean | null>(null);
 
   const mergedRendered = useMemo(
     () => ({ ...activeRenderedPages, ...localRendered }),
@@ -194,6 +254,57 @@ export default function AdminWorkspace({
     }
   };
 
+  const resetBookForm = () => {
+    setEditingBookId(null);
+    setBookIdInput('');
+    setBookTitleInput('');
+    setBookSubtitleInput('');
+    setBookAuthorInput('');
+    setBookPdfUrlInput('');
+    setBookDirectionInput('rtl');
+    setBookPublishedInput(true);
+    setPdfCheckResult(null);
+  };
+
+  const handleStartEditBook = (book: BookSummary) => {
+    setEditingBookId(book.id);
+    setBookIdInput(book.id);
+    setBookTitleInput(book.title);
+    setBookSubtitleInput(book.subtitle || '');
+    setBookAuthorInput(book.author || '');
+    setBookPdfUrlInput(book.pdfUrl || '');
+    setBookDirectionInput(book.direction || 'rtl');
+    setBookPublishedInput(book.published);
+    setPdfCheckResult(null);
+    setStatusBanner({
+      type: 'info',
+      text: `جارٍ تعديل بيانات الكتاب "${book.title}". عدّل الحقول ثم اضغط تحديث.`,
+    });
+  };
+
+  const handleCheckPdfLink = async () => {
+    if (!adminToken || !bookPdfUrlInput.trim()) return;
+    setPdfCheckBusy(true);
+    setPdfCheckResult(null);
+    try {
+      const res = await checkMediaLink(adminToken, bookPdfUrlInput.trim(), 'pdf');
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
+        return;
+      }
+      setPdfCheckResult({
+        ok: res.ok,
+        text: res.ok
+          ? res.message || 'رابط PDF صالح ويعمل للمشتركين.'
+          : res.error || 'تعذر فتح الملف من الرابط.',
+      });
+    } catch {
+      setPdfCheckResult({ ok: false, text: 'تعذر فحص الرابط' });
+    } finally {
+      setPdfCheckBusy(false);
+    }
+  };
+
   const handleSaveBook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminToken) return;
@@ -204,6 +315,7 @@ export default function AdminWorkspace({
     }
 
     const generatedId =
+      editingBookId ||
       bookIdInput.trim() ||
       `book-${Date.now().toString(36)}`;
 
@@ -233,12 +345,13 @@ export default function AdminWorkspace({
         });
         return;
       }
-      setStatusBanner({ type: 'success', text: `تم حفظ الكتاب "${cleanTitle}" في Google Sheets.` });
-      setBookIdInput('');
-      setBookTitleInput('');
-      setBookSubtitleInput('');
-      setBookAuthorInput('');
-      setBookPdfUrlInput('');
+      setStatusBanner({
+        type: 'success',
+        text: editingBookId
+          ? `تم تحديث بيانات الكتاب "${cleanTitle}" في Google Sheets.`
+          : `تم حفظ الكتاب "${cleanTitle}" في Google Sheets.`,
+      });
+      resetBookForm();
       await refreshBooks();
     } catch (err) {
       setStatusBanner({
@@ -252,16 +365,22 @@ export default function AdminWorkspace({
 
   const handleOpenBookInEditor = async (book: BookSummary) => {
     setStatusBanner(null);
+    setPendingDraftRestore(null);
+    setPendingLeaveAction(null);
     setSheetsBusy(true);
     try {
       const sheetRes = await fetchBookByIdFromSheets(book.id, adminToken, scriptUrlOverride);
+      if (sheetRes.reauthRequired) {
+        handleSessionExpired(sheetRes.error);
+        return;
+      }
       const hotspots = sheetRes.success && sheetRes.book ? sheetRes.book.hotspots : [];
       const pdfLink = (sheetRes.book?.pdfUrl || book.pdfUrl || '').trim();
 
       if (!pdfLink) {
         setStatusBanner({
           type: 'info',
-          text: `تم اختيار "${book.title}". ارفع ملف PDF من جهازك أو أضف رابط PDF للكتاب لبدء رسم التفاعلات.`,
+          text: `تم اختيار "${book.title}". أضف رابط PDF للكتاب من تبويب «إدارة الكتب» أو ارفع PDF محلياً للمعاينة المؤقتة.`,
         });
         setTab('editor');
         return;
@@ -276,6 +395,13 @@ export default function AdminWorkspace({
       const loaded = await loadPdfFromBytes(new Uint8Array(buffer));
       setLocalRendered({});
       setEditorPage(1);
+      setHasUnsavedHotspots(false);
+
+      const savedDraft = readHotspotsDraft(book.id);
+      if (savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(hotspots)) {
+        setPendingDraftRestore({ bookId: book.id, hotspots: savedDraft });
+      }
+
       onActivateBook(
         {
           id: book.id,
@@ -306,32 +432,42 @@ export default function AdminWorkspace({
 
   const handleUploadLocalPdfForEditor = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setSheetsBusy(true);
     setStatusBanner(null);
+    setPendingDraftRestore(null);
     try {
       const buffer = await file.arrayBuffer();
       const loaded = await loadPdfFromBytes(new Uint8Array(buffer));
       setLocalRendered({});
       setEditorPage(1);
+      setHasUnsavedHotspots(false);
+      const isExistingSheetBook =
+        Boolean(activeConfig?.id) &&
+        activeConfig?.id !== 'sample-arabic-calligraphy-book' &&
+        sheetsBooks.some((b) => b.id === activeConfig?.id);
       onActivateBook(
         {
-          id: activeConfig?.id || `book-${file.name.replace(/\.pdf$/i, '')}`,
-          title: activeConfig?.title || file.name.replace(/\.pdf$/i, ''),
-          subtitle: activeConfig?.subtitle || 'معاينة محلية للتحرير',
-          author: activeConfig?.author || '',
-          direction: activeConfig?.direction || 'rtl',
+          id: isExistingSheetBook && activeConfig ? activeConfig.id : `local-${Date.now().toString(36)}`,
+          title: isExistingSheetBook && activeConfig ? activeConfig.title : file.name.replace(/\.pdf$/i, ''),
+          subtitle: isExistingSheetBook && activeConfig ? activeConfig.subtitle : 'معاينة محلية مؤقتة',
+          author: isExistingSheetBook && activeConfig ? activeConfig.author : '',
+          direction: isExistingSheetBook && activeConfig ? activeConfig.direction : 'rtl',
           pdfSourceType: 'local',
           pdfFileName: file.name,
           published: activeConfig?.published ?? true,
-          hotspots: activeConfig?.hotspots || [],
+          hotspots: isExistingSheetBook && activeConfig ? activeConfig.hotspots : [],
           updatedAt: new Date().toISOString(),
         },
         loaded.doc,
         loaded.numPages,
         loaded.aspectRatio
       );
-      setStatusBanner({ type: 'success', text: `تم تحميل "${file.name}" في المحرر.` });
+      setStatusBanner({
+        type: 'info',
+        text: `تم فتح "${file.name}" للمعاينة المؤقتة على جهازك فقط. لمشاركته مع المشتركين، أضفه برابط Google Drive في تبويب «إدارة الكتب».`,
+      });
     } catch (err) {
       setStatusBanner({
         type: 'error',
@@ -342,8 +478,16 @@ export default function AdminWorkspace({
     }
   };
 
-  const handleSaveHotspotsNow = async () => {
-    if (!adminToken || !activeConfig) return;
+  const handleSaveHotspotsNow = async (): Promise<boolean> => {
+    if (!adminToken || !activeConfig) return false;
+    const isRegisteredBook = sheetsBooks.some((b) => b.id === activeConfig.id);
+    if (activeConfig.pdfSourceType === 'local' && !isRegisteredBook) {
+      setStatusBanner({
+        type: 'error',
+        text: 'هذا الكتاب مفتوح كمعاينة محلية فقط. أضفه أولاً مع رابط PDF من Google Drive في تبويب «إدارة الكتب» ثم افتحه لحفظ التفاعلات.',
+      });
+      return false;
+    }
     setSheetsBusy(true);
     setStatusBanner(null);
     try {
@@ -355,27 +499,111 @@ export default function AdminWorkspace({
       );
       if (res.reauthRequired) {
         handleSessionExpired(res.error);
-        return;
+        return false;
       }
       if (!res.success) {
         setStatusBanner({
           type: 'error',
           text: res.error || 'تعذر حفظ التفاعلات في Google Sheets',
         });
-        return;
+        return false;
       }
+      clearHotspotsDraft(activeConfig.id);
+      setHasUnsavedHotspots(false);
+      setPendingDraftRestore(null);
+      setPendingLeaveAction(null);
       setStatusBanner({
         type: 'success',
         text: `تم حفظ ${res.savedCount ?? activeConfig.hotspots.length} نقطة تفاعلية في Google Sheets بنجاح.`,
       });
+      return true;
     } catch (err) {
       setStatusBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'تعذر حفظ التفاعلات في Google Sheets',
       });
+      return false;
     } finally {
       setSheetsBusy(false);
     }
+  };
+
+  const handleEditorHotspotsChange = (nextHotspots: HotspotItem[]) => {
+    onUpdateHotspots(nextHotspots);
+    setHasUnsavedHotspots(true);
+    if (activeConfig?.id) {
+      writeHotspotsDraft(activeConfig.id, nextHotspots);
+    }
+  };
+
+  const handleUploadMediaFromEditor = async (
+    file: File
+  ): Promise<{ url: string | null; error?: string }> => {
+    if (!adminToken) return { url: null, error: 'يرجى تسجيل الدخول أولاً' };
+    if (file.size > 2.8 * 1024 * 1024) {
+      return {
+        url: null,
+        error: 'حجم الملف يتجاوز ٢.٨ ميجابايت. ارفعه على Google Drive مباشرة ثم ألصق رابطه.',
+      };
+    }
+    try {
+      const base64Data = await fileToBase64(file);
+      const res = await uploadMediaToDrive(
+        adminToken,
+        {
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          base64Data,
+        },
+        scriptUrlOverride
+      );
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
+        return { url: null, error: res.error };
+      }
+      if (!res.success) {
+        if ((res.error || '').includes('Unknown POST action')) {
+          setScriptSupportsUpload(false);
+          return {
+            url: null,
+            error:
+              'نسخة Apps Script الحالية لا تدعم الرفع المباشر. انسخ الكود المحدّث من تبويب «ربط Google Sheets» وانشره مرة واحدة.',
+          };
+        }
+        return { url: null, error: res.error || 'تعذر الرفع إلى Google Drive' };
+      }
+      setScriptSupportsUpload(true);
+      return { url: res.viewUrl || res.directUrl || null };
+    } catch (err) {
+      return {
+        url: null,
+        error: err instanceof Error ? err.message : 'فشل رفع الملف',
+      };
+    }
+  };
+
+  const handleCheckMediaFromEditor = async (
+    url: string,
+    kind: 'image' | 'audio'
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!adminToken) return { ok: false, message: 'يرجى تسجيل الدخول أولاً' };
+    const res = await checkMediaLink(adminToken, url, kind);
+    if (res.reauthRequired) {
+      handleSessionExpired(res.error);
+      return { ok: false, message: res.error || 'انتهت الجلسة' };
+    }
+    return {
+      ok: res.ok,
+      message: res.ok ? res.message || 'الرابط صالح' : res.error || 'تعذر فتح الرابط',
+    };
+  };
+
+  const runWithUnsavedGuard = (action: () => void) => {
+    if (hasUnsavedHotspots && tab === 'editor') {
+      setPendingLeaveAction(() => action);
+      return;
+    }
+    action();
   };
 
   const handleDeleteBook = async (bookId: string) => {
@@ -421,9 +649,12 @@ export default function AdminWorkspace({
         return;
       }
       if (res.success) {
+        setScriptSupportsUpload(Boolean(res.supportsUpload));
         setStatusBanner({
           type: 'success',
-          text: `الاتصال ناجح! عدد الكتب المسجلة حالياً: ${res.booksCount ?? 0}`,
+          text: `الاتصال ناجح! عدد الكتب المسجلة حالياً: ${res.booksCount ?? 0}${
+            res.supportsUpload ? ' · الرفع المباشر لـ Drive مفعّل' : ' · حدّث كود Apps Script لتفعيل الرفع المباشر لـ Drive'
+          }`,
         });
         await refreshBooks();
       } else {
@@ -579,7 +810,7 @@ export default function AdminWorkspace({
           <nav className="flex items-center gap-6 text-sm font-medium">
             <button
               type="button"
-              onClick={() => setTab('books')}
+              onClick={() => runWithUnsavedGuard(() => setTab('books'))}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'books'
                   ? 'border-sky-600 text-slate-900 font-semibold'
@@ -601,7 +832,7 @@ export default function AdminWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => setTab('settings')}
+              onClick={() => runWithUnsavedGuard(() => setTab('settings'))}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'settings'
                   ? 'border-sky-600 text-slate-900 font-semibold'
@@ -615,7 +846,7 @@ export default function AdminWorkspace({
           <div className="flex items-center shrink-0">
             <button
               type="button"
-              onClick={() => onNavigateReader(activeConfig?.id)}
+              onClick={() => runWithUnsavedGuard(() => onNavigateReader(activeConfig?.id))}
               className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               معاينة صفحة المشترك
@@ -654,9 +885,22 @@ export default function AdminWorkspace({
               onSubmit={handleSaveBook}
               className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 space-y-4"
             >
-              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                <BookPlus className="w-5 h-5 text-sky-600" />
-                <h2 className="text-base font-bold text-slate-900">إضافة أو تحديث كتاب</h2>
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <BookPlus className="w-5 h-5 text-sky-600" />
+                  <h2 className="text-base font-bold text-slate-900">
+                    {editingBookId ? 'تعديل بيانات الكتاب' : 'إضافة كتاب جديد'}
+                  </h2>
+                </div>
+                {editingBookId && (
+                  <button
+                    type="button"
+                    onClick={resetBookForm}
+                    className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                  >
+                    إلغاء التعديل
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -680,27 +924,55 @@ export default function AdminWorkspace({
                   <input
                     type="text"
                     dir="ltr"
+                    readOnly={Boolean(editingBookId)}
                     value={bookIdInput}
                     onChange={(e) => setBookIdInput(e.target.value.replace(/\s+/g, '-'))}
                     placeholder="naskh-level-1"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono focus:outline-none focus:border-sky-600"
+                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono focus:outline-none focus:border-sky-600 ${
+                      editingBookId ? 'bg-slate-50 text-slate-500' : ''
+                    }`}
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
                   رابط ملف PDF (من Google Drive أو رابط مباشر) *
                 </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  required
-                  value={bookPdfUrlInput}
-                  onChange={(e) => setBookPdfUrlInput(e.target.value)}
-                  placeholder="https://drive.google.com/file/d/.../view"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    required
+                    value={bookPdfUrlInput}
+                    onChange={(e) => {
+                      setBookPdfUrlInput(e.target.value);
+                      setPdfCheckResult(null);
+                    }}
+                    placeholder="https://drive.google.com/file/d/.../view"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={pdfCheckBusy || !bookPdfUrlInput.trim()}
+                    onClick={() => void handleCheckPdfLink()}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
+                    <span>{pdfCheckBusy ? 'يفحص...' : 'فحص الرابط'}</span>
+                  </button>
+                </div>
+                {pdfCheckResult && (
+                  <div
+                    className={`p-2.5 rounded-lg text-xs border ${
+                      pdfCheckResult.ok
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-red-50 border-red-200 text-red-700'
+                    }`}
+                  >
+                    {pdfCheckResult.text}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -746,7 +1018,11 @@ export default function AdminWorkspace({
                 disabled={sheetsBusy}
                 className="w-full py-2.5 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                {sheetsBusy ? 'جارٍ الحفظ...' : 'حفظ الكتاب في Google Sheets'}
+                {sheetsBusy
+                  ? 'جارٍ الحفظ...'
+                  : editingBookId
+                    ? 'تحديث بيانات الكتاب في Google Sheets'
+                    : 'حفظ الكتاب في Google Sheets'}
               </button>
             </form>
 
@@ -810,6 +1086,16 @@ export default function AdminWorkspace({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleStartEditBook(book)}
+                          aria-label="تعديل بيانات الكتاب"
+                          title="تعديل بيانات الكتاب ورابط PDF"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>البيانات</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void handleCopySubscriberLink(book.id)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
@@ -848,18 +1134,128 @@ export default function AdminWorkspace({
         {/* TAB 2: HOTSPOT EDITOR */}
         {tab === 'editor' && (
           <div className="space-y-4">
+            {pendingLeaveAction && (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
+                  <span>لديك نقاط تفاعلية غير محفوظة في Google Sheets. هل تريد حفظها قبل المغادرة؟</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={sheetsBusy}
+                    onClick={async () => {
+                      const next = pendingLeaveAction;
+                      const ok = await handleSaveHotspotsNow();
+                      if (ok) next();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-700 cursor-pointer"
+                  >
+                    حفظ والمتابعة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = pendingLeaveAction;
+                      setHasUnsavedHotspots(false);
+                      setPendingLeaveAction(null);
+                      next();
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+                  >
+                    متابعة بدون حفظ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingLeaveAction(null)}
+                    className="px-2 py-1.5 text-amber-800 underline cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {pendingDraftRestore && activeConfig?.id === pendingDraftRestore.bookId && (
+              <div className="p-4 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span>
+                  توجد مسودة محلية غير محفوظة ({pendingDraftRestore.hotspots.length} نقطة) على هذا الجهاز من جلسة سابقة.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateHotspots(pendingDraftRestore.hotspots);
+                      setHasUnsavedHotspots(true);
+                      setPendingDraftRestore(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-700 cursor-pointer"
+                  >
+                    استعادة المسودة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearHotspotsDraft(pendingDraftRestore.bookId);
+                      setPendingDraftRestore(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-sky-200 bg-white text-sky-900 font-semibold hover:bg-sky-100 cursor-pointer"
+                  >
+                    تجاهل
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeConfig?.pdfSourceType === 'local' && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                <span>
+                  <strong>معاينة محلية فقط:</strong> ملف الـ PDF المحمّل من جهازك لن يظهر للمشتركين على الأجهزة الأخرى أو بعد تحديث الصفحة. لنشره للمشتركين، سجّل الكتاب مع رابط PDF من Google Drive في تبويب «إدارة الكتب».
+                </span>
+              </div>
+            )}
+
             <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
-              <div>
+              <div className="space-y-1">
                 <div className="text-xs text-slate-500">الكتاب المفتوح حالياً للتحرير</div>
-                <div className="text-base font-bold text-slate-900">
-                  {activeConfig?.title || 'لم يتم تحديد كتاب'}
-                  <span className="mr-2 text-xs font-mono font-normal text-slate-500">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-base font-bold text-slate-900">
+                    {activeConfig?.title || 'لم يتم تحديد كتاب'}
+                  </span>
+                  <span className="text-xs font-mono text-slate-500">
                     ({activeConfig?.hotspots.length || 0} نقطة تفاعلية)
                   </span>
+                  {hasUnsavedHotspots && (
+                    <span className="text-xs font-semibold text-amber-700">
+                      · تعديلات غير محفوظة
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {sheetsBooks.length > 0 && (
+                  <select
+                    aria-label="التبديل إلى كتاب محفوظ"
+                    value={sheetsBooks.some((b) => b.id === activeConfig?.id) ? activeConfig?.id : ''}
+                    onChange={(e) => {
+                      const target = sheetsBooks.find((b) => b.id === e.target.value);
+                      if (target) {
+                        runWithUnsavedGuard(() => void handleOpenBookInEditor(target));
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-sky-600"
+                  >
+                    <option value="">اختر كتاباً من الجدول...</option>
+                    {sheetsBooks.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
                   <Upload className="w-3.5 h-3.5 text-sky-600" />
                   <span>رفع PDF محلي للمعاينة</span>
@@ -873,7 +1269,11 @@ export default function AdminWorkspace({
 
                 <button
                   type="button"
-                  disabled={sheetsBusy || !activeConfig}
+                  disabled={
+                    sheetsBusy ||
+                    !activeConfig ||
+                    activeConfig.id === 'sample-arabic-calligraphy-book'
+                  }
                   onClick={() => void handleSaveHotspotsNow()}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
                 >
@@ -883,6 +1283,12 @@ export default function AdminWorkspace({
               </div>
             </div>
 
+            {scriptSupportsUpload === false && (
+              <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900">
+                لتفعيل زر «رفع لـ Drive» للصور والصوتيات، انسخ الكود الخلفي الجديد من تبويب «ربط Google Sheets» وألصقه في Apps Script مع نشر نسخة جديدة (New deployment).
+              </div>
+            )}
+
             {activePdfDoc && activeConfig ? (
               <HotspotEditor
                 numPages={activeNumPages}
@@ -890,20 +1296,22 @@ export default function AdminWorkspace({
                 renderedPages={mergedRendered}
                 hotspots={activeConfig.hotspots}
                 onPageChange={setEditorPage}
-                onAddHotspot={(spot) => onUpdateHotspots([...activeConfig.hotspots, spot])}
+                onAddHotspot={(spot) => handleEditorHotspotsChange([...activeConfig.hotspots, spot])}
                 onUpdateHotspot={(updated) =>
-                  onUpdateHotspots(
+                  handleEditorHotspotsChange(
                     activeConfig.hotspots.map((h) => (h.id === updated.id ? updated : h))
                   )
                 }
                 onDeleteHotspot={(id) =>
-                  onUpdateHotspots(activeConfig.hotspots.filter((h) => h.id !== id))
+                  handleEditorHotspotsChange(activeConfig.hotspots.filter((h) => h.id !== id))
                 }
                 onPreviewHotspot={setPreviewHotspot}
+                onUploadMedia={handleUploadMediaFromEditor}
+                onCheckMedia={handleCheckMediaFromEditor}
               />
             ) : (
               <div className="p-12 text-center bg-white rounded-2xl border border-slate-200 text-slate-500 text-sm">
-                اختر كتاباً من تبويب «إدارة الكتب» أو ارفع ملف PDF محلياً لبدء رسم التفاعلات.
+                اختر كتاباً من القائمة أعلاه أو من تبويب «إدارة الكتب» لبدء رسم التفاعلات.
               </div>
             )}
           </div>

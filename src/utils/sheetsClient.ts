@@ -12,6 +12,7 @@ export interface AdminAuthStatus {
 export interface SheetsActionResult {
   success: boolean;
   configured?: boolean;
+  supportsUpload?: boolean;
   message?: string;
   booksCount?: number;
   savedCount?: number;
@@ -173,4 +174,57 @@ export async function saveHotspotsToSheets(
   scriptUrl?: string
 ) {
   return postSheetsAction(token, { action: 'saveHotspots', bookId, hotspots }, scriptUrl);
+}
+
+export async function checkMediaLink(
+  token: string,
+  url: string,
+  kind: 'pdf' | 'image' | 'audio'
+): Promise<{
+  ok: boolean;
+  message?: string;
+  contentType?: string;
+  reauthRequired?: boolean;
+  error?: string;
+}> {
+  const res = await fetch('/api/check-media', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ url, kind }),
+  });
+  return safeParseJson(res, 'تعذر فحص الرابط');
+}
+
+export async function uploadMediaToDrive(
+  token: string,
+  params: { fileName: string; mimeType: string; base64Data: string },
+  scriptUrl?: string
+): Promise<{
+  success: boolean;
+  fileId?: string;
+  viewUrl?: string;
+  directUrl?: string;
+  reauthRequired?: boolean;
+  error?: string;
+}> {
+  return postSheetsAction(
+    token,
+    {
+      action: 'uploadMedia',
+      fileName: params.fileName,
+      mimeType: params.mimeType,
+      base64Data: params.base64Data,
+    },
+    scriptUrl
+  ) as Promise<{
+    success: boolean;
+    fileId?: string;
+    viewUrl?: string;
+    directUrl?: string;
+    reauthRequired?: boolean;
+    error?: string;
+  }>;
 }

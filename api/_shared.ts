@@ -449,6 +449,108 @@ export async function handleProxyMedia(req: ApiRequest, res: ApiResponse): Promi
   }
 }
 
+export async function handleCheckMedia(req: ApiRequest, res: ApiResponse): Promise<void> {
+  if (!verifyAdminToken(req)) {
+    res.status(401).json({
+      ok: false,
+      reauthRequired: true,
+      error: 'انتهت جلسة المشرف. يرجى تسجيل الدخول مرة أخرى.',
+    });
+    return;
+  }
+
+  try {
+    const body = (req.method || 'GET').toUpperCase() === 'POST' ? await readJsonBody(req) : {};
+    const rawUrl = String(body.url || getQueryParam(req, 'url') || '').trim();
+    const rawKind = String(body.kind || getQueryParam(req, 'kind') || 'pdf').trim();
+    const kind: 'pdf' | 'image' | 'audio' =
+      rawKind === 'image' ? 'image' : rawKind === 'audio' ? 'audio' : 'pdf';
+
+    const targetUrl = buildTargetUrl(rawUrl, '', kind);
+    if (!targetUrl) {
+      res.status(400).json({ ok: false, error: 'الرابط غير صالح أو غير مسموح به' });
+      return;
+    }
+
+    const upstream = await fetch(targetUrl, {
+      method: 'GET',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: '*/*',
+        Range: 'bytes=0-2048',
+      },
+      redirect: 'follow',
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(200).json({
+        ok: false,
+        error:
+          upstream.status === 403 || upstream.status === 401
+            ? 'الملف خاص (مقيّد). اجعل المشاركة في Google Drive على "أي شخص لديه الرابط".'
+            : `تعذر الوصول للملف (رمز الحالة ${upstream.status}).`,
+      });
+      return;
+    }
+
+    const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+    const chunkBuf = Buffer.from(await upstream.arrayBuffer());
+    const prefix = chunkBuf.subarray(0, 64).toString('utf8');
+
+    if (contentType.includes('text/html') || prefix.trimStart().startsWith('<!DOCTYPE') || prefix.trimStart().startsWith('<html')) {
+      res.status(200).json({
+        ok: false,
+        error:
+          'أرجع الرابط صفحة ويب بدلاً من الملف نفسه. تأكد أن مشاركة Drive مضبوطة على "أي شخص لديه الرابط (Viewer)".',
+      });
+      return;
+    }
+
+    if (kind === 'pdf' && !contentType.includes('pdf') && !prefix.includes('%PDF-')) {
+      res.status(200).json({
+        ok: false,
+        error: `الملف المسترجع ليس بصيغة PDF (${contentType || 'نوع غير معروف'}).`,
+      });
+      return;
+    }
+
+    if (kind === 'image' && contentType && !contentType.startsWith('image/')) {
+      res.status(200).json({
+        ok: false,
+        error: `الرابط لا يعرض صورة صالحة (${contentType}).`,
+      });
+      return;
+    }
+
+    if (
+      kind === 'audio' &&
+      contentType &&
+      !contentType.startsWith('audio/') &&
+      !contentType.includes('ogg') &&
+      !contentType.includes('mp4') &&
+      !contentType.includes('octet-stream')
+    ) {
+      res.status(200).json({
+        ok: false,
+        error: `الرابط لا يعرض ملفاً صوتياً صالحاً (${contentType}).`,
+      });
+      return;
+    }
+
+    res.status(200).json({
+      ok: true,
+      contentType,
+      message: 'الرابط صالح ومشارك للجميع بنجاح.',
+    });
+  } catch (err) {
+    res.status(200).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'تعذر فحص الرابط',
+    });
+  }
+}
+
 function validateAppsScriptUrl(rawUrl: string): string | null {
   if (!rawUrl) return null;
   try {
@@ -463,6 +565,20 @@ function validateAppsScriptUrl(rawUrl: string): string | null {
     return null;
   }
 }
+
+const ALLOWED_UPLOAD_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/aac',
+  'audio/webm',
+]);
 
 export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
@@ -549,6 +665,25 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
         error: 'رابط Google Apps Script غير صالح (يجب أن يبدأ بـ https://script.google.com/)',
       });
       return;
+    }
+
+    if (body.action === 'uploadMedia') {
+      const mimeType = String(body.mimeType || '').toLowerCase().trim();
+      const base64Data = String(body.base64Data || '').trim();
+      if (!ALLOWED_UPLOAD_MIME_TYPES.has(mimeType)) {
+        res.status(400).json({
+          success: false,
+          error: 'نوع الملف غير مدعوم. يُسمح فقط بالصور (JPG/PNG/WebP) والصوتيات (MP3/WAV/OGG/M4A).',
+        });
+        return;
+      }
+      if (!base64Data || base64Data.length > 4_000_000) {
+        res.status(400).json({
+          success: false,
+          error: 'حجم الملف يتجاوز الحد المسموح للرفع المباشر (٢.٨ ميجابايت). ارفعه يدوياً على Drive ثم ألصق رابطه.',
+        });
+        return;
+      }
     }
 
     const payloadToForward: Record<string, unknown> = {

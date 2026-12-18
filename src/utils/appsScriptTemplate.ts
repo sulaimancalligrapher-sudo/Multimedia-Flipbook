@@ -96,6 +96,7 @@ function doGet(e) {
       const hotspotsSheet = ss.getSheetByName(HOTSPOTS_SHEET);
       return jsonResponse({
         success: true,
+        supportsUpload: true,
         message: 'Connected to Multimedia Flipbook Sheet',
         hasBooksSheet: Boolean(booksSheet),
         hasHotspotsSheet: Boolean(hotspotsSheet),
@@ -293,6 +294,34 @@ function doPost(e) {
       }
 
       return jsonResponse({ success: true, savedCount: hotspots.length });
+    }
+
+    if (action === 'uploadMedia') {
+      const fileName = String(body.fileName || ('media-' + Date.now())).replace(/[\\/:*?"<>|]/g, '_');
+      const mimeType = String(body.mimeType || '').toLowerCase();
+      const base64Data = String(body.base64Data || '');
+      if (!base64Data || (mimeType.indexOf('image/') !== 0 && mimeType.indexOf('audio/') !== 0)) {
+        return jsonResponse({ success: false, error: 'يُسمح برفع الصور والصوتيات فقط' });
+      }
+
+      const folderName = String(body.folderName || 'Flipbook_Media');
+      const folders = DriveApp.getFoldersByName(folderName);
+      const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
+
+      const bytes = Utilities.base64Decode(base64Data);
+      const blob = Utilities.newBlob(bytes, mimeType, fileName);
+      const file = folder.createFile(blob);
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      const fileId = file.getId();
+
+      return jsonResponse({
+        success: true,
+        fileId: fileId,
+        viewUrl: 'https://drive.google.com/file/d/' + fileId + '/view',
+        directUrl: mimeType.indexOf('image/') === 0
+          ? 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1600'
+          : 'https://drive.google.com/uc?export=download&id=' + fileId
+      });
     }
 
     return jsonResponse({ success: false, error: 'Unknown POST action: ' + action });

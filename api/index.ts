@@ -1,5 +1,6 @@
 import {
   handleAdminRequest,
+  handleCheckMedia,
   handleGoogleSheets,
   handleProxyMedia,
   handleProxyPdf,
@@ -37,6 +38,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'google-sheets') {
     await handleGoogleSheets(req, res);
+    return;
+  }
+  if (route === 'check-media') {
+    await handleCheckMedia(req, res);
     return;
   }
   if (route === 'proxy-pdf') {

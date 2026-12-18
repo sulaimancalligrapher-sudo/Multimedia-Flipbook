@@ -4,6 +4,7 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
   handleAdminRequest,
+  handleCheckMedia,
   handleGoogleSheets,
   handleProxyMedia,
   handleProxyPdf,
@@ -16,7 +17,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -28,6 +29,10 @@ async function startServer() {
 
   app.all('/api/google-sheets', (req, res) => {
     void handleGoogleSheets(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/check-media', (req, res) => {
+    void handleCheckMedia(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.get('/api/proxy-pdf', (req, res) => {

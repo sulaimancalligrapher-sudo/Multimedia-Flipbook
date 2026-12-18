@@ -1,11 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Crop,
   Eye,
   Plus,
+  ShieldCheck,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   HotspotIndicatorStyle,
@@ -25,6 +28,11 @@ interface HotspotEditorProps {
   onUpdateHotspot: (hotspot: HotspotItem) => void;
   onDeleteHotspot: (id: string) => void;
   onPreviewHotspot: (hotspot: HotspotItem) => void;
+  onUploadMedia?: (file: File) => Promise<{ url: string | null; error?: string }>;
+  onCheckMedia?: (
+    url: string,
+    kind: 'image' | 'audio'
+  ) => Promise<{ ok: boolean; message: string }>;
 }
 
 interface DraftRect {
@@ -46,16 +54,21 @@ async function cropHotspotFromPageImage(
       const sw = Math.max(20, Math.round((spot.width / 100) * img.width));
       const sh = Math.max(20, Math.round((spot.height / 100) * img.height));
 
+      const maxDim = 640;
+      const scale = Math.min(1, maxDim / Math.max(sw, sh));
+      const outW = Math.max(20, Math.round(sw * scale));
+      const outH = Math.max(20, Math.round(sh * scale));
+
       const canvas = document.createElement('canvas');
-      canvas.width = sw;
-      canvas.height = sh;
+      canvas.width = outW;
+      canvas.height = outH;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         resolve(null);
         return;
       }
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-      resolve(canvas.toDataURL('image/jpeg', 0.9));
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+      resolve(canvas.toDataURL('image/jpeg', 0.78));
     };
     img.onerror = () => resolve(null);
     img.src = pageDataUrl;
@@ -72,10 +85,18 @@ export default function HotspotEditor({
   onUpdateHotspot,
   onDeleteHotspot,
   onPreviewHotspot,
+  onUploadMedia,
+  onCheckMedia,
 }: HotspotEditorProps) {
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const [draftRect, setDraftRect] = useState<DraftRect | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [mediaNotice, setMediaNotice] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   const pageHotspots = useMemo(
     () => hotspots.filter((h) => h.pageNumber === currentPage),
@@ -166,6 +187,55 @@ export default function HotspotEditor({
       i === index ? { ...img, [field]: value } : img
     );
     updateSelected({ images: next });
+  };
+
+  const handleUploadImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedHotspot || !onUploadMedia) return;
+    setUploadingImage(true);
+    setMediaNotice(null);
+    try {
+      const res = await onUploadMedia(file);
+      if (res.url) {
+        const next = [
+          ...(selectedHotspot.images || []),
+          { url: res.url, caption: file.name.replace(/\.[^.]+$/, '') },
+        ];
+        updateSelected({ images: next });
+        setMediaNotice({ ok: true, text: 'تم رفع الصورة إلى Google Drive وإضافتها.' });
+      } else {
+        setMediaNotice({ ok: false, text: res.error || 'تعذر رفع الصورة إلى Drive' });
+      }
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleUploadAudioFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedHotspot || !onUploadMedia) return;
+    setUploadingAudio(true);
+    setMediaNotice(null);
+    try {
+      const res = await onUploadMedia(file);
+      if (res.url) {
+        updateSelected({ audioUrl: res.url });
+        setMediaNotice({ ok: true, text: 'تم رفع الملف الصوتي إلى Google Drive وربطه.' });
+      } else {
+        setMediaNotice({ ok: false, text: res.error || 'تعذر رفع الصوت إلى Drive' });
+      }
+    } finally {
+      setUploadingAudio(false);
+    }
+  };
+
+  const handleCheckUrl = async (url: string, kind: 'image' | 'audio') => {
+    if (!url.trim() || !onCheckMedia) return;
+    setMediaNotice(null);
+    const res = await onCheckMedia(url.trim(), kind);
+    setMediaNotice({ ok: res.ok, text: res.message });
   };
 
   const removeImageRow = (index: number) => {
@@ -433,12 +503,38 @@ export default function HotspotEditor({
               />
             </div>
 
+            {mediaNotice && (
+              <div
+                className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
+                  mediaNotice.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{mediaNotice.text}</span>
+              </div>
+            )}
+
             <div className="space-y-2 pt-2 border-t border-slate-100">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-700">
-                  صور الشرح (Google Drive أو رابط أو قص من الصفحة)
+                  صور الشرح (رفع لـ Drive أو رابط أو قص)
                 </label>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  {onUploadMedia && (
+                    <label className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingImage ? 'جارٍ الرفع...' : 'رفع لـ Drive'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingImage}
+                        onChange={handleUploadImageFile}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={handleCropFromPdf}
@@ -485,11 +581,21 @@ export default function HotspotEditor({
                       placeholder="https://drive.google.com/file/d/.../view"
                       className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-sky-600"
                     />
+                    {onCheckMedia && img.url && !img.url.startsWith('data:image/') && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCheckUrl(img.url, 'image')}
+                        title="فحص صلاحية رابط Drive"
+                        className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer shrink-0"
+                      >
+                        فحص
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => removeImageRow(idx)}
                       aria-label="حذف الصورة"
-                      className="px-2 py-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                      className="px-2 py-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -520,9 +626,36 @@ export default function HotspotEditor({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  رابط الصوت (Google Drive أو MP3)
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    رابط الصوت (Google Drive أو MP3)
+                  </label>
+                  <div className="flex items-center gap-3">
+                    {onUploadMedia && (
+                      <label className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingAudio ? 'جارٍ الرفع...' : 'رفع صوت لـ Drive'}</span>
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          disabled={uploadingAudio}
+                          onChange={handleUploadAudioFile}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                    {onCheckMedia && selectedHotspot.audioUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCheckUrl(selectedHotspot.audioUrl || '', 'audio')}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>فحص</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <input
                   type="text"
                   dir="ltr"
