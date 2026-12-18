@@ -1,0 +1,48 @@
+export type ReadingDirection = 'rtl' | 'ltr';
+
+export type HotspotKind = 'rich' | 'image' | 'video' | 'audio' | 'exercise';
+
+export type HotspotIndicatorStyle = 'badge' | 'subtle' | 'invisible';
+
+export interface HotspotImage {
+  url: string;
+  caption?: string;
+}
+
+export interface SpokeExerciseLink {
+  label: string;
+  exerciseType: 'arWriting' | 'dictation' | 'matching' | 'catch' | 'video' | 'custom';
+  lessonId?: string;
+  url?: string;
+}
+
+export interface HotspotItem {
+  id: string;
+  pageNumber: number; // 1-indexed PDF page number
+  x: number; // Percentage 0..100 from left
+  y: number; // Percentage 0..100 from top
+  width: number; // Percentage 0..100
+  height: number; // Percentage 0..100
+  title: string;
+  badgeLabel?: string;
+  kind: HotspotKind;
+  indicatorStyle: HotspotIndicatorStyle;
+  description?: string;
+  images?: HotspotImage[];
+  videoUrl?: string;
+  audioUrl?: string;
+  exercise?: SpokeExerciseLink;
+}
+
+export interface FlipbookConfig {
+  id: string;
+  title: string;
+  subtitle?: string;
+  author?: string;
+  direction: ReadingDirection;
+  pdfSourceType: 'sample' | 'url' | 'local';
+  pdfUrl?: string;
+  pdfFileName?: string;
+  hotspots: HotspotItem[];
+  updatedAt: string;
+}

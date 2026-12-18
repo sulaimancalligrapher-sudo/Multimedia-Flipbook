@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Amiri", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: "Cairo", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+    overflow-x: hidden;
+  }
+}
+
+/* Crisp physical book shadow & paper texture helpers */
+.flipbook-stage-surface {
+  background-color: #eef2f6;
+  background-image:
+    radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.75) 0%, rgba(226, 232, 240, 0.45) 100%);
+}
+
+.flipbook-book-shadow {
+  filter: drop-shadow(0 22px 38px rgba(15, 23, 42, 0.22));
+}
+
+.flipbook-spine-shadow-left {
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.14) 0%, rgba(15, 23, 42, 0.04) 45%, transparent 100%);
+}
+
+.flipbook-spine-shadow-right {
+  background: linear-gradient(270deg, rgba(15, 23, 42, 0.14) 0%, rgba(15, 23, 42, 0.04) 45%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

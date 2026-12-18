@@ -1,0 +1,561 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import type {
+  HotspotIndicatorStyle,
+  HotspotItem,
+  HotspotKind,
+  SpokeExerciseLink,
+} from '../types/flipbook';
+
+interface HotspotEditorProps {
+  numPages: number;
+  currentPage: number;
+  renderedPages: Record<number, string>;
+  hotspots: HotspotItem[];
+  onPageChange: (page: number) => void;
+  onAddHotspot: (hotspot: HotspotItem) => void;
+  onUpdateHotspot: (hotspot: HotspotItem) => void;
+  onDeleteHotspot: (id: string) => void;
+  onPreviewHotspot: (hotspot: HotspotItem) => void;
+}
+
+interface DraftRect {
+  startX: number;
+  startY: number;
+  currX: number;
+  currY: number;
+}
+
+export default function HotspotEditor({
+  numPages,
+  currentPage,
+  renderedPages,
+  hotspots,
+  onPageChange,
+  onAddHotspot,
+  onUpdateHotspot,
+  onDeleteHotspot,
+  onPreviewHotspot,
+}: HotspotEditorProps) {
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
+  const [draftRect, setDraftRect] = useState<DraftRect | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const pageHotspots = useMemo(
+    () => hotspots.filter((h) => h.pageNumber === currentPage),
+    [hotspots, currentPage]
+  );
+
+  const selectedHotspot = useMemo(
+    () => pageHotspots.find((h) => h.id === selectedId) || pageHotspots[0] || null,
+    [pageHotspots, selectedId]
+  );
+
+  const getRelativePct = (clientX: number, clientY: number) => {
+    const el = canvasBoxRef.current;
+    if (!el) return { x: 0, y: 0 };
+    const rect = el.getBoundingClientRect();
+    const x = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
+    return { x, y };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('[data-hotspot-item="true"]')) return;
+    const { x, y } = getRelativePct(e.clientX, e.clientY);
+    setDraftRect({ startX: x, startY: y, currX: x, currY: y });
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draftRect) return;
+    const { x, y } = getRelativePct(e.clientX, e.clientY);
+    setDraftRect((prev) => (prev ? { ...prev, currX: x, currY: y } : null));
+  };
+
+  const handlePointerUp = () => {
+    if (!draftRect) return;
+    const left = Math.min(draftRect.startX, draftRect.currX);
+    const top = Math.min(draftRect.startY, draftRect.currY);
+    const width = Math.abs(draftRect.currX - draftRect.startX);
+    const height = Math.abs(draftRect.currY - draftRect.startY);
+    setDraftRect(null);
+
+    if (width < 3 || height < 3) return;
+
+    const newHotspot: HotspotItem = {
+      id: `hs-${Date.now().toString(36)}`,
+      pageNumber: currentPage,
+      x: Number(left.toFixed(1)),
+      y: Number(top.toFixed(1)),
+      width: Number(width.toFixed(1)),
+      height: Number(height.toFixed(1)),
+      title: `نقطة تفاعلية — ص ${currentPage}`,
+      badgeLabel: 'اضغط للعرض',
+      kind: 'rich',
+      indicatorStyle: 'badge',
+      description: '',
+      images: [],
+      videoUrl: '',
+      audioUrl: '',
+    };
+    onAddHotspot(newHotspot);
+    setSelectedId(newHotspot.id);
+  };
+
+  const updateSelected = (patch: Partial<HotspotItem>) => {
+    if (!selectedHotspot) return;
+    onUpdateHotspot({ ...selectedHotspot, ...patch });
+  };
+
+  const addImageRow = () => {
+    if (!selectedHotspot) return;
+    const next = [...(selectedHotspot.images || []), { url: '', caption: '' }];
+    updateSelected({ images: next });
+  };
+
+  const updateImageRow = (index: number, field: 'url' | 'caption', value: string) => {
+    if (!selectedHotspot) return;
+    const next = (selectedHotspot.images || []).map((img, i) =>
+      i === index ? { ...img, [field]: value } : img
+    );
+    updateSelected({ images: next });
+  };
+
+  const removeImageRow = (index: number) => {
+    if (!selectedHotspot) return;
+    const next = (selectedHotspot.images || []).filter((_, i) => i !== index);
+    updateSelected({ images: next });
+  };
+
+  const toggleExerciseLink = (enabled: boolean) => {
+    if (!selectedHotspot) return;
+    if (!enabled) {
+      const copy = { ...selectedHotspot };
+      delete copy.exercise;
+      onUpdateHotspot(copy);
+    } else {
+      updateSelected({
+        exercise: {
+          label: 'انتقل إلى التمرين في spoke-2',
+          exerciseType: 'arWriting',
+          lessonId: `lesson-p${currentPage}`,
+          url: '',
+        },
+      });
+    }
+  };
+
+  const updateExerciseField = <K extends keyof SpokeExerciseLink>(
+    key: K,
+    value: SpokeExerciseLink[K]
+  ) => {
+    if (!selectedHotspot?.exercise) return;
+    updateSelected({
+      exercise: {
+        ...selectedHotspot.exercise,
+        [key]: value,
+      },
+    });
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Left / Main Interactive Page Canvas (7 cols) */}
+      <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              لوحة رسم التفاعلات — صفحة {currentPage} من {numPages}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              اسحب بالماوس فوق أي صورة أو مساحة في الصفحة لإنشاء نقطة تفاعلية جديدة
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={currentPage <= 1}
+              onClick={() => onPageChange(Math.max(1, currentPage - 1))}
+              aria-label="الصفحة السابقة"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-mono tabular-nums px-2 text-slate-700">
+              {currentPage} / {numPages}
+            </span>
+            <button
+              type="button"
+              disabled={currentPage >= numPages}
+              onClick={() => onPageChange(Math.min(numPages, currentPage + 1))}
+              aria-label="الصفحة التالية"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Drawing Surface */}
+        <div className="flex justify-center bg-slate-100 rounded-xl p-3 sm:p-4 border border-slate-200">
+          <div
+            ref={canvasBoxRef}
+            dir="ltr"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            className="relative w-full max-w-[540px] bg-white shadow-md select-none touch-none cursor-crosshair overflow-hidden rounded-md"
+          >
+            {renderedPages[currentPage] ? (
+              <img
+                src={renderedPages[currentPage]}
+                alt={`صفحة ${currentPage}`}
+                draggable={false}
+                className="w-full h-auto block pointer-events-none select-none"
+              />
+            ) : (
+              <div className="aspect-[1/1.4] flex items-center justify-center text-slate-400 text-sm">
+                جارٍ رسم الصفحة...
+              </div>
+            )}
+
+            {/* Existing Hotspots on this Page */}
+            {pageHotspots.map((spot) => {
+              const isSelected = selectedHotspot?.id === spot.id;
+              return (
+                <button
+                  key={spot.id}
+                  type="button"
+                  data-hotspot-item="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedId(spot.id);
+                  }}
+                  style={{
+                    left: `${spot.x}%`,
+                    top: `${spot.y}%`,
+                    width: `${spot.width}%`,
+                    height: `${spot.height}%`,
+                  }}
+                  className={`absolute rounded-lg transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-2 border-sky-600 bg-sky-500/20 z-20'
+                      : 'border border-slate-700/60 bg-slate-900/10 hover:bg-sky-500/15 z-10'
+                  }`}
+                >
+                  <span
+                    dir="rtl"
+                    className={`absolute top-1.5 right-1.5 px-2 py-0.5 rounded text-[11px] font-semibold shadow-sm whitespace-nowrap ${
+                      isSelected ? 'bg-sky-600 text-white' : 'bg-slate-900 text-white'
+                    }`}
+                  >
+                    {spot.badgeLabel || spot.title}
+                  </span>
+                </button>
+              );
+            })}
+
+            {/* Live Drawing Preview Box */}
+            {draftRect && (
+              <div
+                style={{
+                  left: `${Math.min(draftRect.startX, draftRect.currX)}%`,
+                  top: `${Math.min(draftRect.startY, draftRect.currY)}%`,
+                  width: `${Math.abs(draftRect.currX - draftRect.startX)}%`,
+                  height: `${Math.abs(draftRect.currY - draftRect.startY)}%`,
+                }}
+                className="absolute z-30 border-2 border-dashed border-sky-600 bg-sky-500/20 rounded-lg pointer-events-none"
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Right Configuration Deck (5 cols) */}
+      <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              تفاعلات الصفحة ({pageHotspots.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              اختر نقطة لتعديل محتواها أو احذفها
+            </p>
+          </div>
+          {selectedHotspot && (
+            <button
+              type="button"
+              onClick={() => onPreviewHotspot(selectedHotspot)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 text-xs font-semibold cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>معاينة</span>
+            </button>
+          )}
+        </div>
+
+        {/* Selector Strip for hotspots on current page */}
+        {pageHotspots.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {pageHotspots.map((spot, idx) => (
+              <button
+                key={spot.id}
+                type="button"
+                onClick={() => setSelectedId(spot.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  selectedHotspot?.id === spot.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {idx + 1}. {spot.badgeLabel || spot.title}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!selectedHotspot ? (
+          <div className="py-10 px-4 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-slate-500 text-sm">
+            لا توجد نقاط تفاعلية في صفحة {currentPage} بعد. اسحب بالماوس فوق الصورة في اللوحة لإضافة نقطة جديدة.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  عنوان النافذة
+                </label>
+                <input
+                  type="text"
+                  value={selectedHotspot.title}
+                  onChange={(e) => updateSelected({ title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-sky-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  نص الشارة على الصفحة
+                </label>
+                <input
+                  type="text"
+                  value={selectedHotspot.badgeLabel || ''}
+                  onChange={(e) => updateSelected({ badgeLabel: e.target.value })}
+                  placeholder="مثال: شاهد الفيديو"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-sky-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  نوع التفاعل
+                </label>
+                <select
+                  value={selectedHotspot.kind}
+                  onChange={(e) => updateSelected({ kind: e.target.value as HotspotKind })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:outline-none focus:border-sky-600"
+                >
+                  <option value="rich">بطاقة شاملة (صور + صوت + فيديو)</option>
+                  <option value="image">تكبير / صور شرح</option>
+                  <option value="video">تشغيل فيديو</option>
+                  <option value="audio">تشغيل صوت</option>
+                  <option value="exercise">انتقال إلى تمرين</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  شكل النقطة فوق الصفحة
+                </label>
+                <select
+                  value={selectedHotspot.indicatorStyle}
+                  onChange={(e) =>
+                    updateSelected({ indicatorStyle: e.target.value as HotspotIndicatorStyle })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:outline-none focus:border-sky-600"
+                >
+                  <option value="badge">شارة واضحة بعنوان</option>
+                  <option value="subtle">أيقونة هادئة وإطار</option>
+                  <option value="invisible">منطقة نقر مخفية فوق التصميم</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                نص الشرح التوضيحي
+              </label>
+              <textarea
+                rows={3}
+                value={selectedHotspot.description || ''}
+                onChange={(e) => updateSelected({ description: e.target.value })}
+                placeholder="اكتب شرحاً يظهر للطالب عند النقر على الصورة..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-sky-600"
+              />
+            </div>
+
+            {/* Extra Explanation Images */}
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700">
+                  صور شرح إضافية (روابط Google Drive أو رابط مباشر)
+                </label>
+                <button
+                  type="button"
+                  onClick={addImageRow}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-900 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة صورة</span>
+                </button>
+              </div>
+              {(selectedHotspot.images || []).map((img, idx) => (
+                <div key={idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={img.url}
+                      onChange={(e) => updateImageRow(idx, 'url', e.target.value)}
+                      placeholder="https://drive.google.com/file/d/.../view"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-sky-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeImageRow(idx)}
+                      aria-label="حذف الصورة"
+                      className="px-2 py-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={img.caption || ''}
+                    onChange={(e) => updateImageRow(idx, 'caption', e.target.value)}
+                    placeholder="وصف مختصر للصورة (اختياري)"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-sky-600"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Video & Audio URLs */}
+            <div className="grid grid-cols-1 gap-3 pt-2 border-t border-slate-100">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  رابط الفيديو (YouTube أو Google Drive أو MP4)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={selectedHotspot.videoUrl || ''}
+                  onChange={(e) => updateSelected({ videoUrl: e.target.value })}
+                  placeholder="https://www.youtube.com/watch?v=... أو رابط Drive"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  رابط الصوت (Google Drive أو MP3)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={selectedHotspot.audioUrl || ''}
+                  onChange={(e) => updateSelected({ audioUrl: e.target.value })}
+                  placeholder="https://drive.google.com/file/d/.../view"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
+                />
+              </div>
+            </div>
+
+            {/* Future spoke-2 Exercise Link */}
+            <div className="pt-2 border-t border-slate-100 space-y-2.5">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedHotspot.exercise)}
+                  onChange={(e) => toggleExerciseLink(e.target.checked)}
+                  className="rounded border-slate-300 text-sky-600 focus:ring-sky-600"
+                />
+                <span>إضافة زر انتقال إلى تمرين في منصة spoke-2</span>
+              </label>
+
+              {selectedHotspot.exercise && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <input
+                    type="text"
+                    value={selectedHotspot.exercise.label}
+                    onChange={(e) => updateExerciseField('label', e.target.value)}
+                    placeholder="عنوان زر التمرين"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={selectedHotspot.exercise.exerciseType}
+                      onChange={(e) =>
+                        updateExerciseField(
+                          'exerciseType',
+                          e.target.value as SpokeExerciseLink['exerciseType']
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                    >
+                      <option value="arWriting">سبورة الخط (arWriting)</option>
+                      <option value="dictation">الإملاء (dictation)</option>
+                      <option value="matching">المطابقة (matching)</option>
+                      <option value="catch">التقاط الحروف (catch)</option>
+                      <option value="video">الفيديو التفاعلي (video)</option>
+                      <option value="custom">رابط خارجي</option>
+                    </select>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={selectedHotspot.exercise.lessonId || ''}
+                      onChange={(e) => updateExerciseField('lessonId', e.target.value)}
+                      placeholder="lessonId"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={selectedHotspot.exercise.url || ''}
+                    onChange={(e) => updateExerciseField('url', e.target.value)}
+                    placeholder="رابط مباشر اختياري (إن وُجد)"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Footer Coordinates + Delete */}
+            <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+              <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                x:{selectedHotspot.x}% · y:{selectedHotspot.y}% · {selectedHotspot.width}×{selectedHotspot.height}%
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteHotspot(selectedHotspot.id);
+                  setSelectedId(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>حذف النقطة</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
