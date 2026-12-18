@@ -19,10 +19,7 @@ interface DisplayPageSlot {
 interface BookPageProps {
   pageNumber: number | null;
   imageUrl?: string;
-  hotspots: HotspotItem[];
-  showHotspots: boolean;
-  onSelectHotspot: (hotspot: HotspotItem) => void;
-  side: 'left' | 'right' | 'single';
+  side: 'left' | 'right';
 }
 
 function getKindIcon(kind: HotspotKind) {
@@ -40,8 +37,69 @@ function getKindIcon(kind: HotspotKind) {
   }
 }
 
+function HotspotButtonsLayer({
+  hotspots,
+  showHotspots,
+  onSelectHotspot,
+}: {
+  hotspots: HotspotItem[];
+  showHotspots: boolean;
+  onSelectHotspot: (hotspot: HotspotItem) => void;
+}) {
+  if (!showHotspots || hotspots.length === 0) return null;
+
+  return (
+    <div dir="rtl" className="absolute inset-0 pointer-events-none">
+      {hotspots.map((spot) => {
+        const baseStyle =
+          spot.indicatorStyle === 'invisible'
+            ? 'border border-transparent hover:border-sky-500/60 hover:bg-sky-500/10'
+            : spot.indicatorStyle === 'subtle'
+              ? 'border border-sky-500/35 bg-sky-500/[0.03] hover:bg-sky-500/14 hover:border-sky-600'
+              : 'border border-sky-600/45 bg-sky-500/[0.04] hover:bg-sky-500/14 hover:border-sky-600';
+
+        return (
+          <button
+            key={spot.id}
+            type="button"
+            data-hotspot-trigger="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectHotspot(spot);
+            }}
+            style={{
+              left: `${spot.x}%`,
+              top: `${spot.y}%`,
+              width: `${spot.width}%`,
+              height: `${spot.height}%`,
+            }}
+            title={spot.title}
+            aria-label={spot.title}
+            className={`pointer-events-auto absolute z-30 rounded-lg cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-sky-600 group touch-manipulation ${baseStyle}`}
+          >
+            {spot.indicatorStyle !== 'invisible' && (
+              <span
+                className={`absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-semibold shadow-sm transition-transform duration-150 group-hover:scale-[1.04] whitespace-nowrap ${
+                  spot.kind === 'exercise'
+                    ? 'bg-slate-900/90 text-white'
+                    : 'bg-sky-600/95 text-white'
+                }`}
+              >
+                {getKindIcon(spot.kind)}
+                {spot.indicatorStyle === 'badge' && (
+                  <span>{spot.badgeLabel || spot.title}</span>
+                )}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 const BookPage = React.forwardRef<HTMLDivElement, BookPageProps>(
-  ({ pageNumber, imageUrl, hotspots, showHotspots, onSelectHotspot, side }, ref) => {
+  ({ pageNumber, imageUrl, side }, ref) => {
     if (pageNumber === null) {
       return (
         <div
@@ -75,66 +133,12 @@ const BookPage = React.forwardRef<HTMLDivElement, BookPageProps>(
           </div>
         )}
 
-        {/* Subtle inner book spine shadow */}
         {side === 'left' && (
           <div className="pointer-events-none absolute inset-y-0 right-0 w-7 flipbook-spine-shadow-right" />
         )}
         {side === 'right' && (
           <div className="pointer-events-none absolute inset-y-0 left-0 w-7 flipbook-spine-shadow-left" />
         )}
-
-        {/* Interactive Hotspots Overlay */}
-        {showHotspots &&
-          hotspots.map((spot) => {
-            const stopDrag = (e: React.SyntheticEvent) => {
-              e.stopPropagation();
-            };
-
-            const baseStyle =
-              spot.indicatorStyle === 'invisible'
-                ? 'border border-transparent hover:border-sky-500/60 hover:bg-sky-500/10'
-                : spot.indicatorStyle === 'subtle'
-                  ? 'border border-sky-500/40 bg-sky-500/[0.04] hover:bg-sky-500/15 hover:border-sky-600'
-                  : 'border border-sky-600/50 bg-sky-500/[0.06] hover:bg-sky-500/16 hover:border-sky-600';
-
-            return (
-              <button
-                key={spot.id}
-                type="button"
-                onMouseDown={stopDrag}
-                onPointerDown={stopDrag}
-                onTouchStart={stopDrag}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectHotspot(spot);
-                }}
-                style={{
-                  left: `${spot.x}%`,
-                  top: `${spot.y}%`,
-                  width: `${spot.width}%`,
-                  height: `${spot.height}%`,
-                }}
-                title={spot.title}
-                aria-label={spot.title}
-                className={`absolute z-20 rounded-lg cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-sky-600 group ${baseStyle}`}
-              >
-                {spot.indicatorStyle !== 'invisible' && (
-                  <span
-                    className={`absolute bottom-2 right-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold shadow-sm transition-transform duration-150 group-hover:scale-[1.03] whitespace-nowrap ${
-                      spot.kind === 'exercise'
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-sky-600 text-white'
-                    }`}
-                  >
-                    {getKindIcon(spot.kind)}
-                    {spot.indicatorStyle === 'badge' && (
-                      <span>{spot.badgeLabel || spot.title}</span>
-                    )}
-                  </span>
-                )}
-              </button>
-            );
-          })}
       </div>
     );
   }
@@ -162,7 +166,6 @@ interface FlipBookHandle {
     flipNext: () => void;
     flipPrev: () => void;
     turnToPage: (pageIndex: number) => void;
-    flip: (pageIndex: number) => void;
     getCurrentPageIndex: () => number;
   };
 }
@@ -183,7 +186,12 @@ export default function FlipbookStage({
 }: FlipbookStageProps) {
   const flipBookRef = useRef<FlipBookHandle | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
   const [viewportWidth, setViewportWidth] = useState<number>(1200);
+  const [isFlipping, setIsFlipping] = useState<boolean>(false);
+  const [activeDisplayIdx, setActiveDisplayIdx] = useState<number>(0);
+  const [mobileAnimDir, setMobileAnimDir] = useState<'next' | 'prev' | null>(null);
 
   useEffect(() => {
     const updateSize = () => {
@@ -200,19 +208,19 @@ export default function FlipbookStage({
 
   const isEffectiveSingle = singlePageMode || viewportWidth < 820;
 
-  // Calculate responsive page pixel dimensions preserving PDF aspect ratio
+  // Tight margins on mobile/tablet so the book fills screen clearly; spacious spread on desktop
   const { pageWidth, pageHeight } = useMemo(() => {
     const safeRatio = Math.max(0.5, Math.min(1.4, aspectRatio || 0.714));
-    const maxStageWidth = Math.max(280, viewportWidth - 64);
+    const horizontalPadding = viewportWidth < 640 ? 8 : viewportWidth < 900 ? 24 : 112;
+    const maxStageWidth = Math.max(260, viewportWidth - horizontalPadding);
     const baseSingleWidth = isEffectiveSingle
-      ? Math.min(540, maxStageWidth)
-      : Math.min(480, Math.floor(maxStageWidth / 2));
+      ? Math.min(620, maxStageWidth)
+      : Math.min(500, Math.floor(maxStageWidth / 2));
     const w = Math.round(baseSingleWidth * zoom);
     const h = Math.round(w / safeRatio);
     return { pageWidth: w, pageHeight: h };
   }, [aspectRatio, viewportWidth, isEffectiveSingle, zoom]);
 
-  // Build display page slots; for RTL reverse order + pad blank page when odd & spread
   const displaySlots: DisplayPageSlot[] = useMemo(() => {
     const list: DisplayPageSlot[] = Array.from({ length: numPages }, (_, i) => ({
       key: `p-${i + 1}`,
@@ -234,35 +242,17 @@ export default function FlipbookStage({
     return direction === 'rtl' ? Math.max(0, displaySlots.length - 1) : 0;
   }, [displaySlots, currentPage, direction]);
 
-  // Sync external page selection (e.g. thumbnails or jump input)
   useEffect(() => {
-    const api = flipBookRef.current?.pageFlip();
-    if (!api) return;
+    if (isEffectiveSingle) return;
     const targetIdx = displaySlots.findIndex((s) => s.pageNumber === currentPage);
-    if (targetIdx >= 0 && api.getCurrentPageIndex() !== targetIdx) {
-      api.turnToPage(targetIdx);
+    if (targetIdx >= 0) {
+      setActiveDisplayIdx(targetIdx);
+      const api = flipBookRef.current?.pageFlip();
+      if (api && api.getCurrentPageIndex() !== targetIdx) {
+        api.turnToPage(targetIdx);
+      }
     }
-  }, [currentPage, displaySlots]);
-
-  const handleNext = () => {
-    const api = flipBookRef.current?.pageFlip();
-    if (!api) return;
-    if (direction === 'rtl') {
-      api.flipPrev();
-    } else {
-      api.flipNext();
-    }
-  };
-
-  const handlePrev = () => {
-    const api = flipBookRef.current?.pageFlip();
-    if (!api) return;
-    if (direction === 'rtl') {
-      api.flipNext();
-    } else {
-      api.flipPrev();
-    }
-  };
+  }, [currentPage, displaySlots, isEffectiveSingle]);
 
   const hotspotsByPage = useMemo(() => {
     const grouped: Record<number, HotspotItem[]> = {};
@@ -273,14 +263,179 @@ export default function FlipbookStage({
     return grouped;
   }, [hotspots]);
 
-  const flipKey = `${bookId}-${direction}-${isEffectiveSingle ? 'single' : 'spread'}-${numPages}-${pageWidth}`;
+  // Trigger clean animation for single-page mobile/tablet mode
+  const goMobilePage = (targetPage: number, anim: 'next' | 'prev') => {
+    const clamped = Math.max(1, Math.min(numPages, targetPage));
+    if (clamped === currentPage) return;
+    setMobileAnimDir(anim);
+    onPageChange(clamped);
+    window.setTimeout(() => setMobileAnimDir(null), 260);
+  };
 
+  const handleNext = () => {
+    if (isEffectiveSingle) {
+      goMobilePage(currentPage + 1, 'next');
+      return;
+    }
+    const api = flipBookRef.current?.pageFlip();
+    if (!api) return;
+    if (direction === 'rtl') {
+      api.flipPrev();
+    } else {
+      api.flipNext();
+    }
+  };
+
+  const handlePrev = () => {
+    if (isEffectiveSingle) {
+      goMobilePage(currentPage - 1, 'prev');
+      return;
+    }
+    const api = flipBookRef.current?.pageFlip();
+    if (!api) return;
+    if (direction === 'rtl') {
+      api.flipNext();
+    } else {
+      api.flipPrev();
+    }
+  };
+
+  // Compute exact visible left/right page slots in spread mode for the independent overlay
+  const { leftSlot, rightSlot } = useMemo(() => {
+    if (isEffectiveSingle || displaySlots.length === 0) {
+      return { leftSlot: null, rightSlot: null };
+    }
+    const idx = Math.max(0, Math.min(displaySlots.length - 1, activeDisplayIdx));
+    if (idx === 0) {
+      return { leftSlot: null, rightSlot: displaySlots[0] || null };
+    }
+    if (idx % 2 === 1) {
+      return {
+        leftSlot: displaySlots[idx] || null,
+        rightSlot: displaySlots[idx + 1] || null,
+      };
+    }
+    return {
+      leftSlot: displaySlots[idx - 1] || null,
+      rightSlot: displaySlots[idx] || null,
+    };
+  }, [activeDisplayIdx, displaySlots, isEffectiveSingle]);
+
+  const flipKey = `${bookId}-${direction}-spread-${numPages}-${pageWidth}`;
+
+  // Mobile / Tablet Single-Page Touch-Native Viewer
+  if (isEffectiveSingle) {
+    const pageImg = renderedPages[currentPage];
+    const pageSpots = hotspotsByPage[currentPage] || [];
+
+    const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement).closest('[data-hotspot-trigger="true"]')) {
+        swipeStartRef.current = null;
+        return;
+      }
+      const touch = e.touches[0];
+      if (touch) {
+        swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+      }
+    };
+
+    const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (!swipeStartRef.current) return;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      const dx = touch.clientX - swipeStartRef.current.x;
+      const dy = touch.clientY - swipeStartRef.current.y;
+      swipeStartRef.current = null;
+
+      if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+
+      // In RTL: swiping right (dx > 0) turns forward (next page); swiping left goes back
+      if (direction === 'rtl') {
+        if (dx > 0) goMobilePage(currentPage + 1, 'next');
+        else goMobilePage(currentPage - 1, 'prev');
+      } else {
+        if (dx < 0) goMobilePage(currentPage + 1, 'next');
+        else goMobilePage(currentPage - 1, 'prev');
+      }
+    };
+
+    return (
+      <div
+        ref={stageContainerRef}
+        className="relative w-full flex flex-col items-center justify-center py-2 px-1 sm:py-4 sm:px-3 flipbook-stage-surface rounded-xl sm:rounded-2xl border border-slate-200"
+      >
+        <div className="w-full overflow-x-auto py-0.5">
+          <div
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+            style={{ width: pageWidth, height: pageHeight }}
+            className={`mx-auto relative bg-white rounded-md shadow-xl border border-slate-200/80 overflow-hidden transition-all duration-250 ease-out ${
+              mobileAnimDir === 'next'
+                ? 'opacity-90 scale-[0.985]'
+                : mobileAnimDir === 'prev'
+                  ? 'opacity-90 scale-[0.985]'
+                  : 'opacity-100 scale-100'
+            }`}
+          >
+            {pageImg ? (
+              <img
+                src={pageImg}
+                alt={`صفحة ${currentPage}`}
+                draggable={false}
+                className="w-full h-full object-fill pointer-events-none select-none"
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center bg-[#FCFBF7] text-slate-400 gap-2">
+                <div className="w-6 h-6 rounded-full border-2 border-slate-300 border-t-sky-600 animate-spin" />
+                <span className="text-xs font-medium">جارٍ تجهيز صفحة {currentPage}</span>
+              </div>
+            )}
+
+            {/* Independent Hotspots Overlay Layer */}
+            <HotspotButtonsLayer
+              hotspots={pageSpots}
+              showHotspots={showHotspots}
+              onSelectHotspot={onSelectHotspot}
+            />
+          </div>
+        </div>
+
+        {/* Compact mobile/tablet navigation row directly below page */}
+        <div className="mt-2.5 flex items-center justify-center gap-3">
+          <button
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={handlePrev}
+            aria-label="الصفحة السابقة"
+            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+            <span>السابق</span>
+          </button>
+          <span className="text-xs font-mono tabular-nums text-slate-600 px-2">
+            {currentPage} / {numPages}
+          </span>
+          <button
+            type="button"
+            disabled={currentPage >= numPages}
+            onClick={handleNext}
+            aria-label="الصفحة التالية"
+            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+          >
+            <span>التالي</span>
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Desktop / Landscape Spread Flipbook with Independent Hotspots Overlay OUTSIDE HTMLFlipBook
   return (
     <div
       ref={stageContainerRef}
-      className="relative w-full flex flex-col items-center justify-center py-6 px-4 flipbook-stage-surface rounded-2xl border border-slate-200 min-h-[540px] overflow-x-auto"
+      className="relative w-full flex flex-col items-center justify-center py-4 px-2 sm:px-4 flipbook-stage-surface rounded-2xl border border-slate-200 min-h-[520px] overflow-x-auto"
     >
-      {/* Book Container (always dir="ltr" internally so page-flip geometry never breaks) */}
       <div className="relative flex items-center justify-center gap-3 w-full">
         {/* Right-side navigation arrow in RTL = previous page; in LTR = next page */}
         <button
@@ -292,7 +447,11 @@ export default function FlipbookStage({
           <ChevronRight className="w-5 h-5" />
         </button>
 
-        <div dir="ltr" className="flipbook-book-shadow flex justify-center">
+        <div
+          dir="ltr"
+          className="relative flipbook-book-shadow flex justify-center"
+          style={{ width: pageWidth * 2, height: pageHeight }}
+        >
           <HTMLFlipBook
             key={flipKey}
             ref={flipBookRef}
@@ -304,7 +463,7 @@ export default function FlipbookStage({
             minHeight={340}
             maxHeight={1200}
             showCover={true}
-            usePortrait={isEffectiveSingle}
+            usePortrait={false}
             startPage={initialDisplayIndex}
             drawShadow={true}
             maxShadowOpacity={0.35}
@@ -314,8 +473,12 @@ export default function FlipbookStage({
             clickEventForward={false}
             swipeDistance={30}
             showPageCorners={true}
-            disableFlipByClick={false}
+            disableFlipByClick={true}
+            onChangeState={(e) => {
+              setIsFlipping(e.data !== 'read');
+            }}
             onFlip={(e) => {
+              setActiveDisplayIdx(e.data);
               const slot = displaySlots[e.data];
               if (slot?.pageNumber) {
                 onPageChange(slot.pageNumber);
@@ -329,24 +492,49 @@ export default function FlipbookStage({
             autoSize={false}
           >
             {displaySlots.map((slot, idx) => {
-              const side: 'left' | 'right' | 'single' = isEffectiveSingle
-                ? 'single'
-                : idx % 2 === 1
-                  ? 'left'
-                  : 'right';
+              const side: 'left' | 'right' = idx % 2 === 1 ? 'left' : 'right';
               return (
                 <BookPage
                   key={slot.key}
                   pageNumber={slot.pageNumber}
                   imageUrl={slot.pageNumber ? renderedPages[slot.pageNumber] : undefined}
-                  hotspots={slot.pageNumber ? hotspotsByPage[slot.pageNumber] || [] : []}
-                  showHotspots={showHotspots}
-                  onSelectHotspot={onSelectHotspot}
                   side={side}
                 />
               );
             })}
           </HTMLFlipBook>
+
+          {/* Independent Hotspots Overlay Layer OUTSIDE HTMLFlipBook */}
+          <div
+            className={`absolute inset-0 pointer-events-none z-30 transition-opacity duration-150 ${
+              isFlipping ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            {leftSlot?.pageNumber && !isFlipping && (
+              <div
+                style={{ left: 0, top: 0, width: pageWidth, height: pageHeight }}
+                className="absolute pointer-events-none"
+              >
+                <HotspotButtonsLayer
+                  hotspots={hotspotsByPage[leftSlot.pageNumber] || []}
+                  showHotspots={showHotspots}
+                  onSelectHotspot={onSelectHotspot}
+                />
+              </div>
+            )}
+            {rightSlot?.pageNumber && !isFlipping && (
+              <div
+                style={{ left: pageWidth, top: 0, width: pageWidth, height: pageHeight }}
+                className="absolute pointer-events-none"
+              >
+                <HotspotButtonsLayer
+                  hotspots={hotspotsByPage[rightSlot.pageNumber] || []}
+                  showHotspots={showHotspots}
+                  onSelectHotspot={onSelectHotspot}
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         <button
@@ -357,59 +545,6 @@ export default function FlipbookStage({
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
-      </div>
-
-      {/* Bottom Thumbnail Strip & Mobile Nav */}
-      <div className="mt-5 w-full max-w-3xl flex flex-col items-center gap-3">
-        <div className="flex sm:hidden items-center gap-3">
-          <button
-            type="button"
-            onClick={handlePrev}
-            className="px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            السابق
-          </button>
-          <span className="text-xs font-mono tabular-nums text-slate-600">
-            {currentPage} / {numPages}
-          </span>
-          <button
-            type="button"
-            onClick={handleNext}
-            className="px-4 py-2 rounded-lg bg-slate-900 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
-          >
-            التالي
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 overflow-x-auto max-w-full py-1 px-2">
-          {Array.from({ length: numPages }, (_, i) => i + 1).map((pageNum) => {
-            const count = hotspotsByPage[pageNum]?.length || 0;
-            const isActive = pageNum === currentPage;
-            return (
-              <button
-                key={pageNum}
-                type="button"
-                onClick={() => onPageChange(pageNum)}
-                className={`relative shrink-0 px-3 py-1.5 rounded-lg text-xs font-mono tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
-                  isActive
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-400 hover:text-slate-900'
-                }`}
-              >
-                <span>ص {pageNum}</span>
-                {count > 0 && (
-                  <span
-                    className={`mr-1.5 inline-block text-[10px] ${
-                      isActive ? 'text-sky-300' : 'text-sky-600'
-                    }`}
-                  >
-                    ({count})
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
       </div>
     </div>
   );

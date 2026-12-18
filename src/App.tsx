@@ -1,18 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
-  ArrowLeftRight,
+  ArrowRight,
+  BookOpen,
   Columns2,
-  Eye,
-  EyeOff,
   FileText,
+  ListOrdered,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import AdminWorkspace from './components/AdminWorkspace';
 import FlipbookStage from './components/FlipbookStage';
 import HotspotModal from './components/HotspotModal';
-import type { BookSummary, FlipbookConfig, HotspotItem } from './types/flipbook';
+import LibraryView from './components/LibraryView';
+import ResilientImage from './components/ResilientImage';
+import SocialFooter from './components/SocialFooter';
+import type {
+  BookSummary,
+  FlipbookConfig,
+  HotspotItem,
+  SiteSettings,
+} from './types/flipbook';
 import { resolvePdfFetchUrl } from './utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from './utils/pdfEngine';
 import {
@@ -20,15 +28,35 @@ import {
   createSampleAudioBlobUrl,
   generateSamplePdfBytes,
 } from './utils/sampleBook';
-import { fetchBookByIdFromSheets, fetchBooksFromSheets } from './utils/sheetsClient';
+import {
+  fetchBookByIdFromSheets,
+  fetchBooksFromSheets,
+  fetchSettingsFromSheets,
+} from './utils/sheetsClient';
 
-function parseRouteFromLocation(): { view: 'admin' | 'reader'; bookId: string | null } {
+const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  siteTitle: 'مكتبة الكتب التفاعلية',
+  logoUrl: '',
+  defaultShowHotspots: true,
+  defaultDirection: 'rtl',
+  socialLinks: [],
+};
+
+function parseRouteFromLocation(): {
+  view: 'library' | 'reader' | 'admin';
+  bookId: string | null;
+} {
   const path = window.location.pathname.toLowerCase();
   const params = new URLSearchParams(window.location.search);
+  const bookParam = params.get('book');
+
   if (path.startsWith('/admin') || params.get('admin') === '1') {
-    return { view: 'admin', bookId: params.get('book') };
+    return { view: 'admin', bookId: bookParam };
   }
-  return { view: 'reader', bookId: params.get('book') };
+  if (path.startsWith('/read') || bookParam) {
+    return { view: 'reader', bookId: bookParam };
+  }
+  return { view: 'library', bookId: null };
 }
 
 export default function App() {
@@ -36,22 +64,25 @@ export default function App() {
   // Bearer token stays strictly in React memory (never persisted to localStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
 
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [config, setConfig] = useState<FlipbookConfig | null>(null);
   const [publishedBooks, setPublishedBooks] = useState<BookSummary[]>([]);
+  const [booksLoading, setBooksLoading] = useState<boolean>(true);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
   const [aspectRatio, setAspectRatio] = useState<number>(0.714);
   const [renderedPages, setRenderedPages] = useState<Record<number, string>>({});
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [singlePageMode, setSinglePageMode] = useState<boolean>(false);
-  const [showHotspots, setShowHotspots] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(1);
+  const [indexOpen, setIndexOpen] = useState<boolean>(false);
   const [activeHotspot, setActiveHotspot] = useState<HotspotItem | null>(null);
-  const [loadingStatus, setLoadingStatus] = useState<string>('جارٍ تجهيز الكتاب التفاعلي...');
+  const [loadingStatus, setLoadingStatus] = useState<string>('');
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const renderingQueueRef = useRef<Set<number>>(new Set());
   const sampleAudioUrlsRef = useRef<{ warm: string; cadence: string } | null>(null);
+  const indexPopoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onPopState = () => setRoute(parseRouteFromLocation());
@@ -59,7 +90,27 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Close page index popover on outside click or Escape
+  useEffect(() => {
+    if (!indexOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (indexPopoverRef.current && !indexPopoverRef.current.contains(e.target as Node)) {
+        setIndexOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIndexOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [indexOpen]);
+
   const navigate = useCallback((toPath: string) => {
+    setIndexOpen(false);
     window.history.pushState({}, '', toPath);
     setRoute(parseRouteFromLocation());
   }, []);
@@ -100,6 +151,9 @@ export default function App() {
     setLoadingStatus('جارٍ جلب بيانات الكتاب من Google Sheets...');
     try {
       const res = await fetchBookByIdFromSheets(bookId);
+      if (res.settings) {
+        setSiteSettings(res.settings);
+      }
       if (!res.success || !res.book) {
         throw new Error(res.error || 'تعذر العثور على الكتاب المطلوب');
       }
@@ -132,44 +186,98 @@ export default function App() {
     }
   }, []);
 
-  // Initial load & when ?book= changes in Reader mode
+  // Load books list & site settings on mount and whenever route changes
   useEffect(() => {
     let active = true;
 
-    async function bootstrap() {
+    async function syncForRoute() {
+      if (route.view === 'admin') {
+        // Still load settings once if not yet loaded
+        try {
+          const settingsRes = await fetchSettingsFromSheets();
+          if (active && settingsRes.success && settingsRes.settings) {
+            setSiteSettings(settingsRes.settings);
+          }
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (route.view === 'library') {
+        setBooksLoading(true);
+        try {
+          const listRes = await fetchBooksFromSheets();
+          if (!active) return;
+          if (listRes.settings) {
+            setSiteSettings(listRes.settings);
+          } else {
+            const settingsRes = await fetchSettingsFromSheets();
+            if (active && settingsRes.success && settingsRes.settings) {
+              setSiteSettings(settingsRes.settings);
+            }
+          }
+          if (listRes.success && Array.isArray(listRes.books)) {
+            setPublishedBooks(listRes.books.filter((b) => b.published && b.pdfUrl));
+          }
+        } catch {
+          // keep empty shelf
+        } finally {
+          if (active) setBooksLoading(false);
+        }
+        return;
+      }
+
+      // Reader route
+      if (route.bookId === 'sample-arabic-calligraphy-book') {
+        try {
+          const settingsRes = await fetchSettingsFromSheets();
+          if (active && settingsRes.success && settingsRes.settings) {
+            setSiteSettings(settingsRes.settings);
+          }
+        } catch {
+          // ignore
+        }
+        if (active) await loadSampleBook();
+        return;
+      }
+
       if (route.bookId) {
         await loadRemoteBookFromSheets(route.bookId);
         return;
       }
 
-      // Check if Google Sheets is configured with published books
+      // Direct /read without ?book=: open first published book or sample
       try {
         const listRes = await fetchBooksFromSheets();
         if (!active) return;
+        if (listRes.settings) {
+          setSiteSettings(listRes.settings);
+        }
         if (listRes.success && Array.isArray(listRes.books)) {
           const pub = listRes.books.filter((b) => b.published && b.pdfUrl);
           setPublishedBooks(pub);
-          if (pub.length > 0 && route.view === 'reader' && !config) {
+          if (pub.length > 0) {
             await loadRemoteBookFromSheets(pub[0].id);
             return;
           }
         }
       } catch {
-        // Fallback to sample book
+        // fallback to sample
       }
 
-      if (active && !config) {
+      if (active) {
         await loadSampleBook();
       }
     }
 
-    void bootstrap();
+    void syncForRoute();
     return () => {
       active = false;
     };
-  }, [route.bookId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [route.view, route.bookId, loadRemoteBookFromSheets, loadSampleBook]);
 
-  // Lazy render current spread pages
+  // Lazy render current spread pages when in reader view
   useEffect(() => {
     if (!pdfDoc || numPages === 0 || route.view !== 'reader') return;
 
@@ -207,6 +315,14 @@ export default function App() {
     };
   }, [pdfDoc, numPages, currentPage, route.view, renderedPages]);
 
+  const hotspotCountsByPage = useMemo(() => {
+    const map: Record<number, number> = {};
+    for (const spot of config?.hotspots || []) {
+      map[spot.pageNumber] = (map[spot.pageNumber] || 0) + 1;
+    }
+    return map;
+  }, [config?.hotspots]);
+
   const handleActivateFromAdmin = (
     nextConfig: FlipbookConfig,
     nextPdfDoc: PDFDocumentProxy,
@@ -231,6 +347,8 @@ export default function App() {
         activePdfDoc={pdfDoc}
         activeNumPages={numPages}
         activeRenderedPages={renderedPages}
+        siteSettings={siteSettings}
+        onSiteSettingsChange={setSiteSettings}
         onActivateBook={handleActivateFromAdmin}
         onUpdateHotspots={(hotspots) =>
           setConfig((prev) =>
@@ -241,142 +359,173 @@ export default function App() {
           if (bookId && bookId !== 'sample-arabic-calligraphy-book') {
             navigate(`/read?book=${encodeURIComponent(bookId)}`);
           } else {
-            navigate('/read');
+            navigate('/read?book=sample-arabic-calligraphy-book');
           }
         }}
+        onNavigateLibrary={() => navigate('/library')}
       />
     );
   }
 
-  const direction = config?.direction || 'rtl';
+  if (route.view === 'library') {
+    return (
+      <LibraryView
+        books={publishedBooks}
+        loading={booksLoading}
+        siteSettings={siteSettings}
+        onOpenBook={(bookId) => navigate(`/read?book=${encodeURIComponent(bookId)}`)}
+        onOpenSample={() => navigate('/read?book=sample-arabic-calligraphy-book')}
+      />
+    );
+  }
+
+  const direction = config?.direction || siteSettings.defaultDirection || 'rtl';
 
   return (
     <div dir="rtl" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      {/* Clean Subscriber Reader Top Bar (3 zones) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            الكتاب التفاعلي
-          </span>
-
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <a
-              href="#reader-stage"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              صفحات الكتاب
-            </a>
-            {publishedBooks.length > 1 &&
-              publishedBooks.slice(0, 3).map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => navigate(`/read?book=${encodeURIComponent(b.id)}`)}
-                  className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {b.title}
-                </button>
-              ))}
-          </nav>
-
-          <div className="flex items-center shrink-0">
+      {/* Clean Subscriber Reader Top Bar: Logo + Book Title + Index Popover + View/Zoom Controls */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Right Zone: Back to Library + Logo + Book Title */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setShowHotspots((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => navigate('/library')}
+              title="العودة إلى المكتبة"
+              aria-label="العودة إلى المكتبة"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
             >
-              {showHotspots ? (
-                <EyeOff className="w-4 h-4" />
-              ) : (
-                <Eye className="w-4 h-4" />
-              )}
-              <span>{showHotspots ? 'إخفاء العلامات' : 'إظهار العلامات'}</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
+
+            {siteSettings.logoUrl ? (
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center p-0.5">
+                <ResilientImage
+                  src={siteSettings.logoUrl}
+                  alt={siteSettings.siteTitle || 'الشعار'}
+                  compactFallback
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="hidden sm:flex w-9 h-9 rounded-xl bg-slate-100 text-slate-700 items-center justify-center shrink-0">
+                <BookOpen className="w-4 h-4" />
+              </div>
+            )}
+
+            <h1
+              className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 truncate"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              {config?.title || 'الكتاب التعليمي'}
+            </h1>
+          </div>
+
+          {/* Left Zone: Index Popover + Spread/Single + Zoom */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Page Index Popover Button */}
+            <div ref={indexPopoverRef} className="relative">
+              <button
+                type="button"
+                disabled={numPages === 0}
+                onClick={() => setIndexOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ListOrdered className="w-3.5 h-3.5" />
+                <span>الفهرس</span>
+                {numPages > 0 && (
+                  <span className="font-mono tabular-nums text-[11px] text-slate-300">
+                    ({currentPage}/{numPages})
+                  </span>
+                )}
+              </button>
+
+              {indexOpen && numPages > 0 && (
+                <div className="absolute left-0 mt-2 w-64 sm:w-72 max-h-80 overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl p-3 z-50 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700 border-b border-slate-100 pb-2">
+                    <span>فهرس الصفحات</span>
+                    <span className="font-mono text-slate-500">{numPages} صفحة</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => {
+                      const isCurrent = pageNum === currentPage;
+                      const spotCount = hotspotCountsByPage[pageNum] || 0;
+                      return (
+                        <button
+                          key={pageNum}
+                          type="button"
+                          onClick={() => {
+                            setCurrentPage(pageNum);
+                            setIndexOpen(false);
+                          }}
+                          className={`relative py-2 rounded-lg text-xs font-mono tabular-nums font-semibold transition-colors cursor-pointer ${
+                            isCurrent
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-slate-50 text-slate-700 hover:bg-slate-200/80 border border-slate-200/80'
+                          }`}
+                        >
+                          {pageNum}
+                          {spotCount > 0 && (
+                            <span
+                              title={`${spotCount} تفاعل`}
+                              className={`absolute top-1 left-1 w-1.5 h-1.5 rounded-full ${
+                                isCurrent ? 'bg-white' : 'bg-sky-500'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Single / Two-page toggle (desktop/landscape screens >= md) */}
+            <button
+              type="button"
+              onClick={() => setSinglePageMode((v) => !v)}
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {singlePageMode ? (
+                <FileText className="w-3.5 h-3.5 text-sky-600" />
+              ) : (
+                <Columns2 className="w-3.5 h-3.5 text-sky-600" />
+              )}
+              <span>{singlePageMode ? 'صفحة واحدة' : 'صفحتان'}</span>
+            </button>
+
+            {/* Zoom Controls */}
+            <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
+                aria-label="تصغير"
+                className="px-2 sm:px-2.5 py-1.5 sm:py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="hidden sm:inline px-1.5 text-xs font-mono tabular-nums text-slate-700">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
+                aria-label="تكبير"
+                className="px-2 sm:px-2.5 py-1.5 sm:py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-        <section id="reader-stage" className="space-y-4">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div className="space-y-1">
-              <h1
-                className="text-2xl sm:text-3xl font-bold text-slate-900"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                {config?.title || 'الكتاب التعليمي التفاعلي'}
-              </h1>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span className="font-mono tabular-nums">
-                  صفحة {currentPage} من {numPages || 1}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
-                  {config?.hotspots.length || 0} نقاط تفاعلية
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {direction === 'rtl' ? 'تصفح عربي (يمين ← يسار)' : 'تصفح إنجليزي (يسار ← يمين)'}
-                </span>
-              </div>
-            </div>
-
-            {/* Clean Reader Display Controls only */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  setConfig((prev) =>
-                    prev
-                      ? { ...prev, direction: prev.direction === 'rtl' ? 'ltr' : 'rtl' }
-                      : prev
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ArrowLeftRight className="w-3.5 h-3.5 text-sky-600" />
-                <span>{direction === 'rtl' ? 'عربي (RTL)' : 'إنجليزي (LTR)'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSinglePageMode((v) => !v)}
-                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {singlePageMode ? (
-                  <FileText className="w-3.5 h-3.5 text-sky-600" />
-                ) : (
-                  <Columns2 className="w-3.5 h-3.5 text-sky-600" />
-                )}
-                <span>{singlePageMode ? 'صفحة واحدة' : 'صفحتان'}</span>
-              </button>
-
-              <div className="hidden sm:inline-flex items-center rounded-xl bg-white border border-slate-200 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
-                  aria-label="تصغير"
-                  className="px-2.5 py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <span className="px-2 text-xs font-mono tabular-nums text-slate-700">
-                  {Math.round(zoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.min(1.35, Number((z + 0.1).toFixed(2))))}
-                  aria-label="تكبير"
-                  className="px-2.5 py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
-
+      {/* Main Book Stage: Tight padding on mobile/tablet so book displays large and clear */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-1 sm:px-3 md:px-6 py-2 sm:py-4">
+        <section id="reader-stage" className="space-y-3">
           {loadError && (
-            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-4">
+            <div className="mx-1 sm:mx-0 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-4">
               <span>{loadError}</span>
               <button
                 type="button"
@@ -389,7 +538,7 @@ export default function App() {
           )}
 
           {loadingStatus || !pdfDoc || !config ? (
-            <div className="h-[540px] rounded-2xl border border-slate-200 bg-white flex flex-col items-center justify-center gap-3 text-slate-500">
+            <div className="h-[520px] rounded-2xl border border-slate-200 bg-white flex flex-col items-center justify-center gap-3 text-slate-500">
               <div className="w-8 h-8 rounded-full border-2 border-slate-200 border-t-sky-600 animate-spin" />
               <span className="text-sm font-medium">{loadingStatus || 'جارٍ التحميل...'}</span>
             </div>
@@ -403,7 +552,7 @@ export default function App() {
               direction={direction}
               singlePageMode={singlePageMode}
               zoom={zoom}
-              showHotspots={showHotspots}
+              showHotspots={siteSettings.defaultShowHotspots}
               currentPage={currentPage}
               onPageChange={setCurrentPage}
               onSelectHotspot={setActiveHotspot}
@@ -412,18 +561,8 @@ export default function App() {
         </section>
       </main>
 
-      <footer className="border-t border-slate-200 bg-white mt-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>انقر على أي منطقة تفاعلية داخل صفحات الكتاب لعرض الشرح والوسائط</span>
-          <button
-            type="button"
-            onClick={() => navigate('/admin')}
-            className="text-slate-600 hover:text-slate-900 font-medium cursor-pointer"
-          >
-            إعدادات المشرف (/admin)
-          </button>
-        </div>
-      </footer>
+      {/* Icon-Only Social Channels Footer */}
+      <SocialFooter socialLinks={siteSettings.socialLinks} />
 
       <HotspotModal
         key={activeHotspot?.id || 'closed'}

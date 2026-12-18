@@ -58,3 +58,30 @@ export interface BookSummary {
   published: boolean;
   updatedAt: string;
 }
+
+export type SocialIconKey =
+  | 'whatsapp'
+  | 'telegram'
+  | 'youtube'
+  | 'instagram'
+  | 'twitter'
+  | 'tiktok'
+  | 'facebook'
+  | 'website'
+  | 'email';
+
+export interface SocialLinkItem {
+  iconKey: SocialIconKey;
+  url: string;
+  label?: string;
+}
+
+export interface SiteSettings {
+  siteTitle: string;
+  logoUrl: string;
+  defaultShowHotspots: boolean;
+  defaultDirection: ReadingDirection;
+  socialLinks: SocialLinkItem[];
+  updatedAt?: string;
+}
+

@@ -1,4 +1,4 @@
-import type { BookSummary, FlipbookConfig, HotspotItem } from '../types/flipbook';
+import type { BookSummary, FlipbookConfig, HotspotItem, SiteSettings } from '../types/flipbook';
 
 export interface AdminAuthStatus {
   configuredViaEnv: boolean;
@@ -96,6 +96,7 @@ export async function fetchBooksFromSheets(
   success: boolean;
   configured?: boolean;
   books?: BookSummary[];
+  settings?: SiteSettings;
   reauthRequired?: boolean;
   error?: string;
 }> {
@@ -116,6 +117,7 @@ export async function fetchBookByIdFromSheets(
   success: boolean;
   configured?: boolean;
   book?: FlipbookConfig & { pdfUrl: string };
+  settings?: SiteSettings;
   reauthRequired?: boolean;
   error?: string;
 }> {
@@ -126,6 +128,24 @@ export async function fetchBookByIdFromSheets(
 
   const res = await fetch(`/api/google-sheets?${params.toString()}`, { headers });
   return safeParseJson(res, 'تعذر جلب بيانات الكتاب');
+}
+
+export async function fetchSettingsFromSheets(
+  token?: string | null,
+  scriptUrl?: string
+): Promise<{
+  success: boolean;
+  settings?: SiteSettings;
+  reauthRequired?: boolean;
+  error?: string;
+}> {
+  const params = new URLSearchParams({ action: 'getSettings' });
+  if (token && scriptUrl?.trim()) params.set('scriptUrl', scriptUrl.trim());
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`/api/google-sheets?${params.toString()}`, { headers });
+  return safeParseJson(res, 'تعذر جلب إعدادات العرض');
 }
 
 async function postSheetsAction(
@@ -174,6 +194,14 @@ export async function saveHotspotsToSheets(
   scriptUrl?: string
 ) {
   return postSheetsAction(token, { action: 'saveHotspots', bookId, hotspots }, scriptUrl);
+}
+
+export async function saveSettingsToSheets(
+  token: string,
+  settings: SiteSettings,
+  scriptUrl?: string
+) {
+  return postSheetsAction(token, { action: 'saveSettings', settings }, scriptUrl);
 }
 
 export async function checkMediaLink(

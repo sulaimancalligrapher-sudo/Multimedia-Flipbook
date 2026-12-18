@@ -9,6 +9,9 @@ export function buildGoogleAppsScriptCode(adminSecret = ''): string {
 const ADMIN_SECRET = '${safeSecret}';
 const BOOKS_SHEET = 'Books';
 const HOTSPOTS_SHEET = 'Hotspots';
+const SETTINGS_SHEET = 'Settings';
+
+const SETTINGS_HEADERS = ['key', 'value', 'updatedAt'];
 
 const BOOKS_HEADERS = [
   'id',
@@ -85,6 +88,26 @@ function parseJsonSafe(str, fallback) {
   }
 }
 
+function readSettingsObject(ss) {
+  const sheet = ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
+  const rows = readSheetObjects(sheet);
+  const map = {};
+  rows.forEach(function (r) {
+    if (r.key) map[String(r.key)] = r.value;
+  });
+  return {
+    siteTitle: String(map.siteTitle || 'مكتبة الكتب التفاعلية'),
+    logoUrl: String(map.logoUrl || ''),
+    defaultShowHotspots:
+      map.defaultShowHotspots === undefined
+        ? true
+        : map.defaultShowHotspots === true || String(map.defaultShowHotspots).toLowerCase() === 'true',
+    defaultDirection: String(map.defaultDirection || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
+    socialLinks: parseJsonSafe(map.socialLinksJson, []),
+    updatedAt: String(map.updatedAt || '')
+  };
+}
+
 function doGet(e) {
   try {
     const params = (e && e.parameter) ? e.parameter : {};
@@ -104,6 +127,10 @@ function doGet(e) {
       });
     }
 
+    if (action === 'getSettings') {
+      return jsonResponse({ success: true, settings: readSettingsObject(ss) });
+    }
+
     if (action === 'getBooks') {
       const booksSheet = ensureSheet(ss, BOOKS_SHEET, BOOKS_HEADERS);
       const rawBooks = readSheetObjects(booksSheet);
@@ -119,7 +146,7 @@ function doGet(e) {
           updatedAt: String(b.updatedAt || '')
         };
       });
-      return jsonResponse({ success: true, books: books });
+      return jsonResponse({ success: true, books: books, settings: readSettingsObject(ss) });
     }
 
     if (action === 'getBook') {
@@ -163,6 +190,7 @@ function doGet(e) {
 
       return jsonResponse({
         success: true,
+        settings: readSettingsObject(ss),
         book: {
           id: String(found.id),
           title: String(found.title || ''),
@@ -196,7 +224,27 @@ function doPost(e) {
     if (action === 'initSheets') {
       ensureSheet(ss, BOOKS_SHEET, BOOKS_HEADERS);
       ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_HEADERS);
-      return jsonResponse({ success: true, message: 'تم تجهيز أوراق Books و Hotspots بنجاح' });
+      ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
+      return jsonResponse({ success: true, message: 'تم تجهيز أوراق Books و Hotspots و Settings بنجاح' });
+    }
+
+    if (action === 'saveSettings') {
+      const settings = body.settings || {};
+      const sheet = ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
+      const now = new Date().toISOString();
+      const entries = [
+        ['siteTitle', String(settings.siteTitle || 'مكتبة الكتب التفاعلية'), now],
+        ['logoUrl', String(settings.logoUrl || ''), now],
+        ['defaultShowHotspots', settings.defaultShowHotspots !== false ? 'true' : 'false', now],
+        ['defaultDirection', String(settings.defaultDirection || 'rtl') === 'ltr' ? 'ltr' : 'rtl', now],
+        ['socialLinksJson', JSON.stringify(Array.isArray(settings.socialLinks) ? settings.socialLinks : []), now],
+        ['updatedAt', now, now]
+      ];
+      if (sheet.getLastRow() > 1) {
+        sheet.deleteRows(2, sheet.getLastRow() - 1);
+      }
+      sheet.getRange(2, 1, entries.length, SETTINGS_HEADERS.length).setValues(entries);
+      return jsonResponse({ success: true, settings: readSettingsObject(ss) });
     }
 
     if (action === 'saveBook') {

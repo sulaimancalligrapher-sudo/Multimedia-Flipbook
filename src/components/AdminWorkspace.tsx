@@ -11,13 +11,22 @@ import {
   KeyRound,
   Lock,
   Pencil,
+  Plus,
   RefreshCw,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { BookSummary, FlipbookConfig, HotspotItem, ReadingDirection } from '../types/flipbook';
+import type {
+  BookSummary,
+  FlipbookConfig,
+  HotspotItem,
+  ReadingDirection,
+  SiteSettings,
+  SocialIconKey,
+} from '../types/flipbook';
 import { buildGoogleAppsScriptCode } from '../utils/appsScriptTemplate';
 import { resolvePdfFetchUrl } from '../utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from '../utils/pdfEngine';
@@ -33,11 +42,14 @@ import {
   pingSheetsConnection,
   saveBookToSheets,
   saveHotspotsToSheets,
+  saveSettingsToSheets,
   uploadMediaToDrive,
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
+import ResilientImage from './ResilientImage';
+import SocialFooter from './SocialFooter';
 
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
 
@@ -88,6 +100,8 @@ interface AdminWorkspaceProps {
   activePdfDoc: PDFDocumentProxy | null;
   activeNumPages: number;
   activeRenderedPages: Record<number, string>;
+  siteSettings: SiteSettings;
+  onSiteSettingsChange: (next: SiteSettings) => void;
   onActivateBook: (
     config: FlipbookConfig,
     pdfDoc: PDFDocumentProxy,
@@ -96,9 +110,10 @@ interface AdminWorkspaceProps {
   ) => void;
   onUpdateHotspots: (hotspots: HotspotItem[]) => void;
   onNavigateReader: (bookId?: string) => void;
+  onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'settings';
+type AdminTab = 'books' | 'editor' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -107,9 +122,12 @@ export default function AdminWorkspace({
   activePdfDoc,
   activeNumPages,
   activeRenderedPages,
+  siteSettings,
+  onSiteSettingsChange,
   onActivateBook,
   onUpdateHotspots,
   onNavigateReader,
+  onNavigateLibrary,
 }: AdminWorkspaceProps) {
   const [authStatus, setAuthStatus] = useState<AdminAuthStatus | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -121,6 +139,15 @@ export default function AdminWorkspace({
   const [scriptSecretForTemplate, setScriptSecretForTemplate] = useState('');
   const [copiedScript, setCopiedScript] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
+  const [copiedLibraryLink, setCopiedLibraryLink] = useState(false);
+  const [settingsDraft, setSettingsDraft] = useState<SiteSettings>(siteSettings);
+  const [logoUploading, setLogoUploading] = useState(false);
+
+  useEffect(() => {
+    if (tab !== 'display') {
+      setSettingsDraft(siteSettings);
+    }
+  }, [siteSettings, tab]);
 
   const [sheetsBooks, setSheetsBooks] = useState<BookSummary[]>([]);
   const [sheetsBusy, setSheetsBusy] = useState(false);
@@ -226,12 +253,16 @@ export default function AdminWorkspace({
       if (res.success && Array.isArray(res.books)) {
         setSheetsBooks(res.books);
       }
+      if (res.success && res.settings) {
+        onSiteSettingsChange(res.settings);
+        setSettingsDraft(res.settings);
+      }
     } catch {
       // keep existing list if temporary error
     } finally {
       setSheetsBusy(false);
     }
-  }, [adminToken, handleSessionExpired]);
+  }, [adminToken, handleSessionExpired, onSiteSettingsChange]);
 
   useEffect(() => {
     if (authStatus?.isAuthenticated && adminToken) {
@@ -807,7 +838,7 @@ export default function AdminWorkspace({
             لوحة تحكم المكتبة
           </span>
 
-          <nav className="flex items-center gap-6 text-sm font-medium">
+          <nav className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm font-medium overflow-x-auto">
             <button
               type="button"
               onClick={() => runWithUnsavedGuard(() => setTab('books'))}
@@ -832,6 +863,17 @@ export default function AdminWorkspace({
             </button>
             <button
               type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('display'))}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'display'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              إعدادات العرض والموقع
+            </button>
+            <button
+              type="button"
               onClick={() => runWithUnsavedGuard(() => setTab('settings'))}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'settings'
@@ -843,7 +885,14 @@ export default function AdminWorkspace({
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => onNavigateLibrary())}
+              className="hidden sm:inline-flex px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              المكتبة العامة
+            </button>
             <button
               type="button"
               onClick={() => runWithUnsavedGuard(() => onNavigateReader(activeConfig?.id))}
@@ -1037,15 +1086,33 @@ export default function AdminWorkspace({
                     كل كتاب له رابط قراءة خاص بالمشتركين خالٍ من أدوات التحرير
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void refreshBooks()}
-                  disabled={sheetsBusy}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${sheetsBusy ? 'animate-spin' : ''}`} />
-                  <span>تحديث</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(`${window.location.origin}/library`);
+                      setCopiedLibraryLink(true);
+                      setTimeout(() => setCopiedLibraryLink(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-sky-700 hover:bg-sky-50 cursor-pointer"
+                  >
+                    {copiedLibraryLink ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedLibraryLink ? 'تم نسخ رابط المكتبة' : 'نسخ رابط المكتبة'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void refreshBooks()}
+                    disabled={sheetsBusy}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${sheetsBusy ? 'animate-spin' : ''}`} />
+                    <span>تحديث</span>
+                  </button>
+                </div>
               </div>
 
               {sheetsBooks.length === 0 ? (
@@ -1317,7 +1384,274 @@ export default function AdminWorkspace({
           </div>
         )}
 
-        {/* TAB 3: GOOGLE SHEETS & DEPLOY SETTINGS */}
+        {/* TAB 3: DISPLAY, LOGO & SOCIAL SETTINGS */}
+        {tab === 'display' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                <SlidersHorizontal className="w-5 h-5 text-sky-600" />
+                <h2 className="text-base font-bold text-slate-900">إعدادات صفحة المشترك والمكتبة</h2>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  عنوان المكتبة الرئيسي (يظهر في صفحة المكتبة)
+                </label>
+                <input
+                  type="text"
+                  value={settingsDraft.siteTitle}
+                  onChange={(e) =>
+                    setSettingsDraft((prev) => ({ ...prev, siteTitle: e.target.value }))
+                  }
+                  placeholder="مكتبة الكتب التفاعلية"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-sky-600"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-700">
+                    رابط الشعار (يظهر في الشريط العلوي لصفحة الكتاب والمكتبة)
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{logoUploading ? 'جارٍ الرفع...' : 'رفع شعار لـ Drive'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={logoUploading}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setLogoUploading(true);
+                        try {
+                          const res = await handleUploadMediaFromEditor(file);
+                          if (res.url) {
+                            setSettingsDraft((prev) => ({ ...prev, logoUrl: res.url || '' }));
+                            setStatusBanner({ type: 'success', text: 'تم رفع الشعار إلى Google Drive.' });
+                          } else if (res.error) {
+                            setStatusBanner({ type: 'error', text: res.error });
+                          }
+                        } finally {
+                          setLogoUploading(false);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-3">
+                  {settingsDraft.logoUrl && (
+                    <div className="w-11 h-11 rounded-xl border border-slate-200 bg-slate-50 overflow-hidden shrink-0">
+                      <ResilientImage
+                        src={settingsDraft.logoUrl}
+                        alt="معاينة الشعار"
+                        compactFallback
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={settingsDraft.logoUrl}
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({ ...prev, logoUrl: e.target.value }))
+                    }
+                    placeholder="https://drive.google.com/file/d/.../view"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    اتجاه القراءة الافتراضي
+                  </label>
+                  <select
+                    value={settingsDraft.defaultDirection}
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({
+                        ...prev,
+                        defaultDirection: e.target.value as ReadingDirection,
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:outline-none focus:border-sky-600"
+                  >
+                    <option value="rtl">عربي — من اليمين لليسار (RTL)</option>
+                    <option value="ltr">إنجليزي — من اليسار لليمين (LTR)</option>
+                  </select>
+                </div>
+
+                <div className="flex items-end pb-1.5">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settingsDraft.defaultShowHotspots}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({
+                          ...prev,
+                          defaultShowHotspots: e.target.checked,
+                        }))
+                      }
+                      className="rounded border-slate-300 text-sky-600"
+                    />
+                    <span>إظهار العلامات التفاعلية على الصفحات</span>
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={sheetsBusy}
+                onClick={async () => {
+                  if (!adminToken) return;
+                  setSheetsBusy(true);
+                  setStatusBanner(null);
+                  try {
+                    const res = await saveSettingsToSheets(adminToken, settingsDraft, scriptUrlOverride);
+                    if (res.reauthRequired) {
+                      handleSessionExpired(res.error);
+                      return;
+                    }
+                    if (!res.success) {
+                      setStatusBanner({
+                        type: 'error',
+                        text: res.error || 'تعذر حفظ الإعدادات في Google Sheets (حدّث كود Apps Script أولاً)',
+                      });
+                      return;
+                    }
+                    onSiteSettingsChange(settingsDraft);
+                    setStatusBanner({
+                      type: 'success',
+                      text: 'تم حفظ إعدادات العرض والشعار وقنوات التواصل في Google Sheets.',
+                    });
+                  } catch (err) {
+                    setStatusBanner({
+                      type: 'error',
+                      text: err instanceof Error ? err.message : 'تعذر حفظ الإعدادات',
+                    });
+                  } finally {
+                    setSheetsBusy(false);
+                  }
+                }}
+                className="w-full py-2.5 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {sheetsBusy ? 'جارٍ الحفظ...' : 'حفظ الإعدادات في Google Sheets'}
+              </button>
+            </div>
+
+            <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    قنوات التواصل في الشريط السفلي
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    تظهر كأيقونات فقط في أسفل صفحة المكتبة والكتاب مثل spoke-2
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSettingsDraft((prev) => ({
+                      ...prev,
+                      socialLinks: [
+                        ...prev.socialLinks,
+                        { iconKey: 'whatsapp', url: '' },
+                      ],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة قناة</span>
+                </button>
+              </div>
+
+              {settingsDraft.socialLinks.length === 0 ? (
+                <div className="py-8 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500">
+                  لا توجد قنوات تواصل مضافة بعد. اضغط «إضافة قناة» لإظهارها في أسفل الصفحة.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {settingsDraft.socialLinks.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200"
+                    >
+                      <select
+                        value={item.iconKey}
+                        onChange={(e) => {
+                          const iconKey = e.target.value as SocialIconKey;
+                          setSettingsDraft((prev) => ({
+                            ...prev,
+                            socialLinks: prev.socialLinks.map((row, i) =>
+                              i === idx ? { ...row, iconKey } : row
+                            ),
+                          }));
+                        }}
+                        className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                      >
+                        <option value="whatsapp">واتساب</option>
+                        <option value="telegram">تيليجرام</option>
+                        <option value="youtube">يوتيوب</option>
+                        <option value="instagram">إنستغرام</option>
+                        <option value="twitter">إكس (تويتر)</option>
+                        <option value="tiktok">تيك توك</option>
+                        <option value="facebook">فيسبوك</option>
+                        <option value="website">موقع إلكتروني</option>
+                        <option value="email">بريد إلكتروني</option>
+                      </select>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={item.url}
+                        onChange={(e) => {
+                          const url = e.target.value;
+                          setSettingsDraft((prev) => ({
+                            ...prev,
+                            socialLinks: prev.socialLinks.map((row, i) =>
+                              i === idx ? { ...row, url } : row
+                            ),
+                          }));
+                        }}
+                        placeholder="https://wa.me/... أو رابط القناة"
+                        className="flex-1 min-w-[180px] px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettingsDraft((prev) => ({
+                            ...prev,
+                            socialLinks: prev.socialLinks.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        aria-label="حذف القناة"
+                        className="p-2 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {settingsDraft.socialLinks.some((s) => s.url.trim()) && (
+                <div className="pt-2">
+                  <div className="text-xs font-semibold text-slate-600 mb-2">معاينة الشريط السفلي:</div>
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                    <SocialFooter socialLinks={settingsDraft.socialLinks} />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: GOOGLE SHEETS & DEPLOY SETTINGS */}
         {tab === 'settings' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-5 space-y-6">
@@ -1378,7 +1712,7 @@ export default function AdminWorkspace({
                     onClick={() => void handleInitSheets()}
                     className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                   >
-                    إنشاء أوراق Books و Hotspots
+                    إنشاء أوراق Books و Hotspots و Settings
                   </button>
                 </div>
               </div>
