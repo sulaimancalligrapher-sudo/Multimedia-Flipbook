@@ -89,13 +89,16 @@ export function getAdminAuthStatus(): {
   configuredViaEnv: boolean;
   needsSetup: boolean;
   sheetsConfiguredViaEnv: boolean;
+  sheetsConfigured: boolean;
 } {
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   const claimed = readClaimedHash();
+  const envSheets = process.env.SHEETS_WEBAPP_URL?.trim();
   return {
     configuredViaEnv: Boolean(envPass),
     needsSetup: !envPass && !claimed,
-    sheetsConfiguredViaEnv: Boolean(process.env.SHEETS_WEBAPP_URL?.trim()),
+    sheetsConfiguredViaEnv: Boolean(envSheets),
+    sheetsConfigured: Boolean(envSheets || DEFAULT_SHEETS_WEBAPP_URL),
   };
 }
 
