@@ -40,6 +40,7 @@ import {
   fetchAdminStatus,
   fetchBookByIdFromSheets,
   fetchBooksFromSheets,
+  fetchSpokePrograms,
   initSheetsStructure,
   loginAdminPasscode,
   pingSheetsConnection,
@@ -170,7 +171,9 @@ export default function AdminWorkspace({
   const [coverUploading, setCoverUploading] = useState(false);
   const [bookPdfUrlInput, setBookPdfUrlInput] = useState('');
   const [bookDirectionInput, setBookDirectionInput] = useState<ReadingDirection>('rtl');
+  const [bookProgramIdInput, setBookProgramIdInput] = useState('');
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
+  const [spokePrograms, setSpokePrograms] = useState<Array<{ id: string; name: string }>>([]);
   const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
   const [pdfCheckResult, setPdfCheckResult] = useState<{
     ok: boolean;
@@ -273,6 +276,11 @@ export default function AdminWorkspace({
   useEffect(() => {
     if (authStatus?.isAuthenticated && adminToken) {
       void refreshBooks();
+      void fetchSpokePrograms(adminToken).then((res) => {
+        if (res.success && res.programs.length > 0) {
+          setSpokePrograms(res.programs);
+        }
+      });
     }
   }, [authStatus?.isAuthenticated, adminToken, refreshBooks]);
 
@@ -300,6 +308,7 @@ export default function AdminWorkspace({
     setBookCoverUrlInput('');
     setBookPdfUrlInput('');
     setBookDirectionInput('rtl');
+    setBookProgramIdInput('');
     setBookPublishedInput(true);
     setPdfCheckResult(null);
   };
@@ -313,6 +322,7 @@ export default function AdminWorkspace({
     setBookCoverUrlInput(book.coverUrl || '');
     setBookPdfUrlInput(book.pdfUrl || '');
     setBookDirectionInput(book.direction || 'rtl');
+    setBookProgramIdInput(book.programId || '');
     setBookPublishedInput(book.published);
     setPdfCheckResult(null);
     setStatusBanner({
@@ -366,6 +376,7 @@ export default function AdminWorkspace({
       coverUrl: bookCoverUrlInput.trim(),
       pdfUrl: bookPdfUrlInput.trim(),
       direction: bookDirectionInput,
+      programId: bookProgramIdInput.trim(),
       published: bookPublishedInput,
       updatedAt: new Date().toISOString(),
     };
@@ -1122,6 +1133,33 @@ export default function AdminWorkspace({
                 </div>
               </div>
 
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  معرّف البرنامج في spoke-2 (Program ID)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  list="spoke-programs-datalist"
+                  value={bookProgramIdInput}
+                  onChange={(e) => setBookProgramIdInput(e.target.value)}
+                  placeholder="مثال: prog_default أو اختر من القائمة"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
+                />
+                {spokePrograms.length > 0 && (
+                  <datalist id="spoke-programs-datalist">
+                    {spokePrograms.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </datalist>
+                )}
+                <p className="text-[11px] text-slate-500">
+                  كل مشترك مسجّل في هذا البرنامج داخل <span className="font-mono">spoke-2</span> سيُفتح له هذا الكتاب تلقائياً عند الدخول.
+                </p>
+              </div>
+
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1205,6 +1243,14 @@ export default function AdminWorkspace({
                         <div className="font-bold text-slate-900 truncate">{book.title}</div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                           <span className="font-mono">{book.id}</span>
+                          {book.programId && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono text-sky-700 font-semibold">
+                                {book.programId}
+                              </span>
+                            </>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span>{book.direction === 'rtl' ? 'عربي RTL' : 'إنجليزي LTR'}</span>
                           <span aria-hidden="true">·</span>
@@ -1551,6 +1597,47 @@ export default function AdminWorkspace({
                 />
                 <p className="text-[11px] text-slate-500 leading-relaxed">
                   عند إدخال معرّف المجلد (أو رابطه)، تُرفع جميع الأغلفة والصور والصوتيات وملفات 3D داخله مباشرة. وإن تركته فارغاً يُستخدم مجلد <span className="font-mono">Flipbook_Media</span> تلقائياً.
+                </p>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <h3 className="text-xs font-bold text-slate-900">
+                  الربط مع منصة spoke-2 (المشتركين والبرامج)
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      رابط موقع spoke-2
+                    </label>
+                    <input
+                      type="url"
+                      dir="ltr"
+                      value={settingsDraft.spokeAppUrl || ''}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({ ...prev, spokeAppUrl: e.target.value }))
+                      }
+                      placeholder="https://spoke-2.vercel.app"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      رابط Apps Script الخاص بـ spoke-2
+                    </label>
+                    <input
+                      type="url"
+                      dir="ltr"
+                      value={settingsDraft.spokeSheetsUrl || ''}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({ ...prev, spokeSheetsUrl: e.target.value }))
+                      }
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  اترك الحقلين فارغين لاستخدام روابط <span className="font-mono">spoke-2</span> الافتراضية المضبوطة في السيرفر (لا يعدّل هذا النظام أي شيء داخل <span className="font-mono">spoke-2</span>).
                 </p>
               </div>
 

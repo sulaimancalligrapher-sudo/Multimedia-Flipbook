@@ -29,7 +29,12 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbyENAIPcRkMpGH3xYcxsMaIrprru2ZZXmHMs7Wx8I0WgD7TI8iNmd7JLOM8pm90ZW34/exec';
+  'https://script.google.com/macros/s/AKfycbxGkD_oXUFHMb7TxcFbEi5l3s-w2DBmXjnmjBfIwX1_fK5LkUdckspCP9D2H8-PvmM/exec';
+
+// Built-in spoke-2 defaults (overridden by SPOKE_APP_URL / SPOKE_SHEETS_URL env vars or Settings sheet)
+export const DEFAULT_SPOKE_APP_URL = 'https://spoke-2.vercel.app';
+export const DEFAULT_SPOKE_SHEETS_URL =
+  'https://script.google.com/macros/s/AKfycbzS7IXh84e698DFqmR9-CvBifwivrXxqNgyh7J3UE1W52M6yh-IEp3WsClNsxqE8x5tmg/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -751,4 +756,410 @@ export async function handleGoogleSheets(req: ApiRequest, res: ApiResponse): Pro
   }
 
   res.status(405).json({ error: 'Method not allowed' });
+}
+
+interface SubscriberTokenPayload {
+  role: 'subscriber';
+  id: string;
+  name: string;
+  programId: string;
+  classroomId: string;
+  preferredLang: 'ar' | 'th' | 'en';
+  photoUrl: string;
+  exp: number;
+}
+
+function normalizeDigits(input: string): string {
+  return String(input || '')
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .trim();
+}
+
+function normalizeArabicForMatch(input: string): string {
+  return String(input || '')
+    .replace(/[\u0617-\u061A\u064B-\u0652\u0670]/g, '')
+    .toLowerCase()
+    .replace(/[إأآا]/g, 'ا')
+    .replace(/[ىي]/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function validateSafeAppOrigin(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return DEFAULT_SPOKE_APP_URL;
+    }
+    return parsed.origin;
+  } catch {
+    return DEFAULT_SPOKE_APP_URL;
+  }
+}
+
+function signSubscriberToken(profile: Omit<SubscriberTokenPayload, 'role' | 'exp'>): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'subscriber',
+      ...profile,
+      exp: Date.now() + 1000 * 60 * 60 * 24,
+    }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifySubscriberToken(req: ApiRequest): SubscriberTokenPayload | null {
+  const authHeader = String(req.headers.authorization || req.headers.Authorization || '').trim();
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+
+  if (!constantTimeStringEqual(sig, expectedSig)) return null;
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Partial<SubscriberTokenPayload>;
+    if (
+      decoded.role !== 'subscriber' ||
+      !decoded.id ||
+      !decoded.name ||
+      typeof decoded.exp !== 'number' ||
+      decoded.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return {
+      role: 'subscriber',
+      id: String(decoded.id),
+      name: String(decoded.name),
+      programId: String(decoded.programId || ''),
+      classroomId: String(decoded.classroomId || ''),
+      preferredLang:
+        decoded.preferredLang === 'th' || decoded.preferredLang === 'en'
+          ? decoded.preferredLang
+          : 'ar',
+      photoUrl: String(decoded.photoUrl || ''),
+      exp: decoded.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildSpokeUrls(spokeAppOrigin: string, subscriber?: { id: string; name: string }) {
+  const origin = validateSafeAppOrigin(spokeAppOrigin);
+  const spokeLoginUrl = `${origin}/?share=access&openExternalBrowser=1`;
+  const spokeReturnUrl = subscriber
+    ? `${origin}/?student_id=${encodeURIComponent(subscriber.id)}&student_name=${encodeURIComponent(subscriber.name)}`
+    : origin;
+  return { spokeAppUrl: origin, spokeLoginUrl, spokeReturnUrl };
+}
+
+async function fetchFlipbookDataServerSide(): Promise<{
+  books: Array<Record<string, unknown>>;
+  settings: Record<string, unknown>;
+}> {
+  const envUrl = process.env.SHEETS_WEBAPP_URL?.trim() || DEFAULT_SHEETS_WEBAPP_URL;
+  const scriptUrl = validateAppsScriptUrl(envUrl);
+  if (!scriptUrl) return { books: [], settings: {} };
+
+  const target = new URL(scriptUrl);
+  target.searchParams.set('action', 'getBooks');
+  const upstream = await fetch(target.toString(), {
+    method: 'GET',
+    headers: { Accept: 'application/json, text/plain, */*' },
+    redirect: 'follow',
+  });
+  const text = await upstream.text();
+  if (text.includes('ServiceLogin') || text.includes('accounts.google.com')) {
+    return { books: [], settings: {} };
+  }
+  const parsed = JSON.parse(text) as {
+    books?: Array<Record<string, unknown>>;
+    settings?: Record<string, unknown>;
+  };
+  return {
+    books: Array.isArray(parsed.books) ? parsed.books : [],
+    settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {},
+  };
+}
+
+function resolveSpokeEndpoints(settings: Record<string, unknown>): {
+  spokeAppUrl: string;
+  spokeSheetsUrl: string | null;
+} {
+  const rawApp =
+    process.env.SPOKE_APP_URL?.trim() ||
+    String(settings.spokeAppUrl || '').trim() ||
+    DEFAULT_SPOKE_APP_URL;
+  const rawSheets =
+    process.env.SPOKE_SHEETS_URL?.trim() ||
+    String(settings.spokeSheetsUrl || '').trim() ||
+    DEFAULT_SPOKE_SHEETS_URL;
+  return {
+    spokeAppUrl: validateSafeAppOrigin(rawApp),
+    spokeSheetsUrl: validateAppsScriptUrl(rawSheets),
+  };
+}
+
+function isDisabledStatus(rawStatus: string): boolean {
+  const s = rawStatus.trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s.includes('معطل') ||
+    s.includes('معطّل') ||
+    s.includes('موقوف') ||
+    s.includes('منتهي') ||
+    s.includes('محظور') ||
+    s === 'لا' ||
+    s === 'disabled' ||
+    s === 'inactive' ||
+    s === 'blocked' ||
+    s === 'suspended'
+  );
+}
+
+function pickBookForProgram(
+  books: Array<Record<string, unknown>>,
+  programId: string
+): Record<string, unknown> | null {
+  const normProg = programId.trim().toLowerCase();
+  if (!normProg) return null;
+  const matched = books.find((b) => {
+    const published = b.published === true || String(b.published).toLowerCase() === 'true';
+    const pdfUrl = String(b.pdfUrl || '').trim();
+    const bookProg = String(b.programId || '').trim().toLowerCase();
+    return published && Boolean(pdfUrl) && bookProg === normProg;
+  });
+  return matched || null;
+}
+
+export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const method = (req.method || 'GET').toUpperCase();
+
+  if (method === 'GET') {
+    const action = getQueryParam(req, 'action');
+    let settings: Record<string, unknown> = {};
+    let books: Array<Record<string, unknown>> = [];
+    try {
+      const fb = await fetchFlipbookDataServerSide();
+      settings = fb.settings;
+      books = fb.books;
+    } catch {
+      // fall back to env/default URLs
+    }
+    const { spokeAppUrl, spokeSheetsUrl } = resolveSpokeEndpoints(settings);
+
+    // Admin-only endpoint to list available programs from spoke-2
+    if (action === 'programs') {
+      if (!verifyAdminToken(req)) {
+        res.status(401).json({
+          success: false,
+          reauthRequired: true,
+          error: 'يتطلب صلاحية المشرف لجلب برامج spoke-2.',
+        });
+        return;
+      }
+      if (!spokeSheetsUrl) {
+        res.status(400).json({ success: false, error: 'رابط Apps Script الخاص بـ spoke-2 غير مضبوط.' });
+        return;
+      }
+      try {
+        const target = new URL(spokeSheetsUrl);
+        target.searchParams.set('action', 'get_course_schedule');
+        target.searchParams.set('t', String(Date.now()));
+        const upstream = await fetch(target.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json, text/plain, */*' },
+          redirect: 'follow',
+        });
+        const text = await upstream.text();
+        const parsed = JSON.parse(text) as {
+          schedule?: { programs?: Array<{ id?: string; name?: string }> };
+          programs?: Array<{ id?: string; name?: string }>;
+        };
+        const rawPrograms = parsed.schedule?.programs || parsed.programs || [];
+        const programs = rawPrograms
+          .map((p) => ({ id: String(p.id || '').trim(), name: String(p.name || p.id || '').trim() }))
+          .filter((p) => p.id);
+        res.status(200).json({ success: true, programs });
+      } catch (err) {
+        res.status(502).json({
+          success: false,
+          programs: [],
+          error: err instanceof Error ? err.message : 'تعذر جلب البرامج من spoke-2',
+        });
+      }
+      return;
+    }
+
+    const session = verifySubscriberToken(req);
+    const urls = buildSpokeUrls(spokeAppUrl, session ? { id: session.id, name: session.name } : undefined);
+    if (!session) {
+      res.status(200).json({
+        authenticated: false,
+        ...urls,
+        siteTitle: String(settings.siteTitle || ''),
+        logoUrl: String(settings.logoUrl || ''),
+      });
+      return;
+    }
+
+    const assignedBook = pickBookForProgram(books, session.programId);
+    res.status(200).json({
+      authenticated: true,
+      subscriber: {
+        id: session.id,
+        name: session.name,
+        programId: session.programId,
+        classroomId: session.classroomId,
+        preferredLang: session.preferredLang,
+        photoUrl: session.photoUrl,
+      },
+      assignedBook,
+      ...urls,
+      siteTitle: String(settings.siteTitle || ''),
+      logoUrl: String(settings.logoUrl || ''),
+    });
+    return;
+  }
+
+  if (method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  const action = String(body.action || 'login').trim();
+  if (action !== 'login') {
+    res.status(400).json({ success: false, error: 'Unsupported action' });
+    return;
+  }
+
+  const studentName = String(body.studentName || '').trim();
+  const studentId = normalizeDigits(String(body.studentId || ''));
+  if (!studentName || !studentId) {
+    res.status(400).json({
+      success: false,
+      error: 'يرجى إدخال اسم المشترك ورقم ID معاً.',
+    });
+    return;
+  }
+
+  let books: Array<Record<string, unknown>> = [];
+  let settings: Record<string, unknown> = {};
+  try {
+    const fb = await fetchFlipbookDataServerSide();
+    books = fb.books;
+    settings = fb.settings;
+  } catch {
+    res.status(502).json({
+      success: false,
+      error: 'تعذر الوصول إلى بيانات الكتب الحالية. يرجى المحاولة بعد قليل.',
+    });
+    return;
+  }
+
+  const { spokeAppUrl, spokeSheetsUrl } = resolveSpokeEndpoints(settings);
+  if (!spokeSheetsUrl) {
+    res.status(500).json({
+      success: false,
+      error: 'لم يتم ضبط رابط التحقق الخاص بـ spoke-2 بعد.',
+    });
+    return;
+  }
+
+  // Server-side read-only lookup on spoke-2 ID registrants (never touches DevicesJSON / MaxDevices)
+  try {
+    const upstream = await fetch(spokeSheetsUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+        Accept: 'application/json, text/plain, */*',
+      },
+      body: JSON.stringify({ action: 'get_registrants' }),
+      redirect: 'follow',
+    });
+    const text = await upstream.text();
+    if (text.includes('ServiceLogin') || text.includes('accounts.google.com')) {
+      res.status(502).json({
+        success: false,
+        error: 'رابط Apps Script الخاص بـ spoke-2 يطلب تسجيل دخول Google.',
+      });
+      return;
+    }
+
+    const parsed = JSON.parse(text) as {
+      success?: boolean;
+      registrants?: Array<Record<string, unknown>>;
+    };
+    const registrants = Array.isArray(parsed.registrants) ? parsed.registrants : [];
+    const normEnteredName = normalizeArabicForMatch(studentName);
+
+    const matched = registrants.find((r) => {
+      const rId = normalizeDigits(String(r.id || ''));
+      const rName = normalizeArabicForMatch(String(r.name || ''));
+      return Boolean(rId && rName && rId === studentId && rName === normEnteredName);
+    });
+
+    if (!matched) {
+      res.status(401).json({
+        success: false,
+        error: 'اسم المشترك أو رقم ID غير مطابق في سجل spoke-2.',
+      });
+      return;
+    }
+
+    const status = String(matched.status || 'مفعّل').trim();
+    if (isDisabledStatus(status)) {
+      res.status(403).json({
+        success: false,
+        error: 'حساب هذا المشترك معطّل أو موقوف حالياً في منصة spoke-2.',
+      });
+      return;
+    }
+
+    const rawLang = String(matched.preferredLang || matched.lang || 'ar').trim().toLowerCase();
+    const preferredLang: 'ar' | 'th' | 'en' =
+      rawLang === 'th' || rawLang === 'en' ? rawLang : 'ar';
+
+    const profile = {
+      id: normalizeDigits(String(matched.id || studentId)),
+      name: String(matched.name || studentName).trim(),
+      programId: String(matched.programId || '').trim(),
+      classroomId: String(matched.classroomId || '').trim(),
+      preferredLang,
+      photoUrl: String(matched.photoUrl || '').trim(),
+    };
+
+    const token = signSubscriberToken(profile);
+    const assignedBook = pickBookForProgram(books, profile.programId);
+    const urls = buildSpokeUrls(spokeAppUrl, { id: profile.id, name: profile.name });
+
+    res.status(200).json({
+      success: true,
+      token,
+      subscriber: profile,
+      assignedBook,
+      ...urls,
+    });
+  } catch (err) {
+    res.status(502).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'تعذر التحقق من حساب المشترك حالياً.',
+    });
+  }
 }

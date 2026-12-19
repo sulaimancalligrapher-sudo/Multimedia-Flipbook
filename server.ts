@@ -8,6 +8,7 @@ import {
   handleGoogleSheets,
   handleProxyMedia,
   handleProxyPdf,
+  handleSubscriberRequest,
   type ApiRequest,
   type ApiResponse,
 } from './api/_shared.ts';
@@ -41,6 +42,10 @@ async function startServer() {
 
   app.get('/api/proxy-media', (req, res) => {
     void handleProxyMedia(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/subscriber', (req, res) => {
+    void handleSubscriberRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   if (!isProduction) {

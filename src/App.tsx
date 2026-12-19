@@ -6,6 +6,7 @@ import {
   Columns2,
   FileText,
   ListOrdered,
+  LogOut,
   Maximize2,
   Minimize2,
   ZoomIn,
@@ -14,14 +15,17 @@ import {
 import AdminWorkspace from './components/AdminWorkspace';
 import FlipbookStage from './components/FlipbookStage';
 import HotspotModal from './components/HotspotModal';
-import LibraryView from './components/LibraryView';
 import ResilientImage from './components/ResilientImage';
 import SocialFooter from './components/SocialFooter';
+import SubscriberLoginView, {
+  NoAssignedBookView,
+} from './components/SubscriberLoginView';
 import type {
   BookSummary,
   FlipbookConfig,
   HotspotItem,
   SiteSettings,
+  SubscriberProfile,
 } from './types/flipbook';
 import { resolvePdfFetchUrl } from './utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from './utils/pdfEngine';
@@ -32,20 +36,24 @@ import {
 } from './utils/sampleBook';
 import {
   fetchBookByIdFromSheets,
-  fetchBooksFromSheets,
   fetchSettingsFromSheets,
+  fetchSubscriberSession,
+  loginSubscriber,
 } from './utils/sheetsClient';
 
 const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteTitle: 'مكتبة الكتب التفاعلية',
+  siteTitle: 'الكتاب التفاعلي',
   logoUrl: '',
   defaultShowHotspots: true,
   defaultDirection: 'rtl',
   socialLinks: [],
 };
 
+const DEFAULT_SPOKE_APP_URL = 'https://spoke-2.vercel.app';
+const DEFAULT_SPOKE_LOGIN_URL = `${DEFAULT_SPOKE_APP_URL}/?share=access&openExternalBrowser=1`;
+
 function parseRouteFromLocation(): {
-  view: 'library' | 'reader' | 'admin';
+  view: 'subscriber' | 'reader' | 'admin';
   bookId: string | null;
 } {
   const path = window.location.pathname.toLowerCase();
@@ -58,18 +66,71 @@ function parseRouteFromLocation(): {
   if (path.startsWith('/read') || bookParam) {
     return { view: 'reader', bookId: bookParam };
   }
-  return { view: 'library', bookId: null };
+  return { view: 'subscriber', bookId: null };
+}
+
+function readSpokeLaunchCredentials(): { studentId: string; studentName: string } | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const studentId = (
+      params.get('student_id') ||
+      params.get('subscriber_id') ||
+      params.get('sheet_number') ||
+      params.get('sheetNumber') ||
+      params.get('id') ||
+      ''
+    ).trim();
+    const studentName = (
+      params.get('student_name') ||
+      params.get('subscriber_name') ||
+      params.get('username') ||
+      params.get('name') ||
+      params.get('student') ||
+      ''
+    ).trim();
+    if (!studentId || !studentName) return null;
+    return { studentId, studentName };
+  } catch {
+    return null;
+  }
+}
+
+function stripCredentialQueryParams() {
+  try {
+    const url = new URL(window.location.href);
+    [
+      'student_id',
+      'student_name',
+      'subscriber_id',
+      'subscriber_name',
+      'username',
+      'name',
+      'student',
+      'sheet_number',
+      'sheetNumber',
+      'id',
+    ].forEach((k) => url.searchParams.delete(k));
+    window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+  } catch {
+    // ignore
+  }
 }
 
 export default function App() {
   const [route, setRoute] = useState(parseRouteFromLocation);
-  // Bearer token stays strictly in React memory (never persisted to localStorage)
+  // Both admin and subscriber Bearer tokens stay strictly in React memory (never localStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [subscriberToken, setSubscriberToken] = useState<string | null>(null);
+  const [subscriber, setSubscriber] = useState<SubscriberProfile | null>(null);
+  const [assignedBook, setAssignedBook] = useState<BookSummary | null>(null);
+  const [subscriberChecked, setSubscriberChecked] = useState<boolean>(false);
+  const [subscriberAutoChecking, setSubscriberAutoChecking] = useState<boolean>(false);
+  const [subscriberError, setSubscriberError] = useState<string | null>(null);
+  const [spokeLoginUrl, setSpokeLoginUrl] = useState<string>(DEFAULT_SPOKE_LOGIN_URL);
+  const [spokeReturnUrl, setSpokeReturnUrl] = useState<string>(DEFAULT_SPOKE_APP_URL);
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [config, setConfig] = useState<FlipbookConfig | null>(null);
-  const [publishedBooks, setPublishedBooks] = useState<BookSummary[]>([]);
-  const [booksLoading, setBooksLoading] = useState<boolean>(true);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
   const [aspectRatio, setAspectRatio] = useState<number>(0.714);
@@ -86,6 +147,8 @@ export default function App() {
   const renderingQueueRef = useRef<Set<number>>(new Set());
   const sampleAudioUrlsRef = useRef<{ warm: string; cadence: string } | null>(null);
   const indexPopoverRef = useRef<HTMLDivElement | null>(null);
+  const launchCredsHandledRef = useRef<boolean>(false);
+  const settingsLoadedRef = useRef<boolean>(false);
 
   useEffect(() => {
     const onPopState = () => setRoute(parseRouteFromLocation());
@@ -193,7 +256,7 @@ export default function App() {
 
   const loadRemoteBookFromSheets = useCallback(async (bookId: string) => {
     setLoadError(null);
-    setLoadingStatus('جارٍ جلب بيانات الكتاب من Google Sheets...');
+    setLoadingStatus('جارٍ جلب بيانات الكتاب...');
     try {
       const res = await fetchBookByIdFromSheets(bookId);
       if (res.settings) {
@@ -231,13 +294,52 @@ export default function App() {
     }
   }, []);
 
-  // Load books list & site settings on mount and whenever route changes
+  const handleSubscriberLogin = useCallback(
+    async (studentName: string, studentId: string) => {
+      setSubscriberError(null);
+      const res = await loginSubscriber(studentName, studentId);
+      if (res.spokeLoginUrl) setSpokeLoginUrl(res.spokeLoginUrl);
+      if (res.spokeReturnUrl) setSpokeReturnUrl(res.spokeReturnUrl);
+
+      if (!res.success || !res.token || !res.subscriber) {
+        setSubscriberError(res.error || 'تعذر التحقق من بيانات المشترك.');
+        return;
+      }
+
+      setSubscriberToken(res.token);
+      setSubscriber(res.subscriber);
+      setAssignedBook(res.assignedBook || null);
+      setSubscriberChecked(true);
+
+      if (res.assignedBook?.id) {
+        await loadRemoteBookFromSheets(res.assignedBook.id);
+      }
+    },
+    [loadRemoteBookFromSheets]
+  );
+
+  const handleSubscriberLogout = useCallback(() => {
+    setSubscriberToken(null);
+    setSubscriber(null);
+    setAssignedBook(null);
+    setSubscriberError(null);
+    setConfig(null);
+    setPdfDoc(null);
+    setNumPages(0);
+    setRenderedPages({});
+    setIsFullscreen(false);
+    setSpokeReturnUrl(DEFAULT_SPOKE_APP_URL);
+    navigate('/');
+  }, [navigate]);
+
+  // Initial load & auto-login if launched from spoke-2 button with ?student_id=...&student_name=...
   useEffect(() => {
     let active = true;
 
     async function syncForRoute() {
-      if (route.view === 'admin') {
-        // Still load settings once if not yet loaded
+      // Load public display settings once for logo/title/social footer
+      if (!settingsLoadedRef.current) {
+        settingsLoadedRef.current = true;
         try {
           const settingsRes = await fetchSettingsFromSheets();
           if (active && settingsRes.success && settingsRes.settings) {
@@ -246,85 +348,88 @@ export default function App() {
         } catch {
           // ignore
         }
+      }
+
+      if (route.view === 'admin') {
         return;
       }
 
-      if (route.view === 'library') {
-        setBooksLoading(true);
-        try {
-          const listRes = await fetchBooksFromSheets();
-          if (!active) return;
-          if (listRes.settings) {
-            setSiteSettings(listRes.settings);
-          } else {
-            const settingsRes = await fetchSettingsFromSheets();
-            if (active && settingsRes.success && settingsRes.settings) {
-              setSiteSettings(settingsRes.settings);
+      // Check for auto-login launch credentials from spoke-2 (and strip immediately from address bar)
+      if (!launchCredsHandledRef.current) {
+        const creds = readSpokeLaunchCredentials();
+        if (creds) {
+          launchCredsHandledRef.current = true;
+          stripCredentialQueryParams();
+          setSubscriberAutoChecking(true);
+          try {
+            await handleSubscriberLogin(creds.studentName, creds.studentId);
+          } finally {
+            if (active) {
+              setSubscriberAutoChecking(false);
+              setSubscriberChecked(true);
             }
           }
-          if (listRes.success && Array.isArray(listRes.books)) {
-            setPublishedBooks(listRes.books.filter((b) => b.published && b.pdfUrl));
-          }
-        } catch {
-          // keep empty shelf
-        } finally {
-          if (active) setBooksLoading(false);
+          return;
         }
+      }
+
+      // Direct preview for sample book (or explicit /read?book=... when admin is logged in)
+      if (route.view === 'reader' && route.bookId === 'sample-arabic-calligraphy-book') {
+        await loadSampleBook();
         return;
       }
 
-      // Reader route
-      if (route.bookId === 'sample-arabic-calligraphy-book') {
-        try {
-          const settingsRes = await fetchSettingsFromSheets();
-          if (active && settingsRes.success && settingsRes.settings) {
-            setSiteSettings(settingsRes.settings);
-          }
-        } catch {
-          // ignore
-        }
-        if (active) await loadSampleBook();
-        return;
-      }
-
-      if (route.bookId) {
+      if (route.view === 'reader' && route.bookId && adminToken) {
         await loadRemoteBookFromSheets(route.bookId);
         return;
       }
 
-      // Direct /read without ?book=: open first published book or sample
-      try {
-        const listRes = await fetchBooksFromSheets();
-        if (!active) return;
-        if (listRes.settings) {
-          setSiteSettings(listRes.settings);
-        }
-        if (listRes.success && Array.isArray(listRes.books)) {
-          const pub = listRes.books.filter((b) => b.published && b.pdfUrl);
-          setPublishedBooks(pub);
-          if (pub.length > 0) {
-            await loadRemoteBookFromSheets(pub[0].id);
-            return;
+      // Check subscriber session metadata / spoke-2 login URLs
+      if (!subscriberToken) {
+        try {
+          const info = await fetchSubscriberSession(null);
+          if (active) {
+            if (info.spokeLoginUrl) setSpokeLoginUrl(info.spokeLoginUrl);
+            if (info.spokeReturnUrl) setSpokeReturnUrl(info.spokeReturnUrl);
+            setSubscriberChecked(true);
           }
+        } catch {
+          if (active) setSubscriberChecked(true);
         }
-      } catch {
-        // fallback to sample
+        return;
       }
 
-      if (active) {
-        await loadSampleBook();
+      // Subscriber already logged in: ensure their assigned book is loaded
+      if (assignedBook?.id && config?.id !== assignedBook.id) {
+        await loadRemoteBookFromSheets(assignedBook.id);
       }
+      if (active) setSubscriberChecked(true);
     }
 
     void syncForRoute();
     return () => {
       active = false;
     };
-  }, [route.view, route.bookId, loadRemoteBookFromSheets, loadSampleBook]);
+  }, [
+    route.view,
+    route.bookId,
+    adminToken,
+    subscriberToken,
+    assignedBook?.id,
+    config?.id,
+    handleSubscriberLogin,
+    loadRemoteBookFromSheets,
+    loadSampleBook,
+  ]);
 
   // Lazy render current spread pages when in reader view
+  const showingBookReader =
+    (route.view === 'reader' &&
+      (route.bookId === 'sample-arabic-calligraphy-book' || Boolean(adminToken))) ||
+    Boolean(subscriber && assignedBook);
+
   useEffect(() => {
-    if (!pdfDoc || numPages === 0 || route.view !== 'reader') return;
+    if (!pdfDoc || numPages === 0 || !showingBookReader) return;
 
     let cancelled = false;
     const priorityOrder: number[] = [];
@@ -358,7 +463,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, numPages, currentPage, route.view, renderedPages]);
+  }, [pdfDoc, numPages, currentPage, showingBookReader, renderedPages]);
 
   const hotspotCountsByPage = useMemo(() => {
     const map: Record<number, number> = {};
@@ -383,6 +488,7 @@ export default function App() {
     setCurrentPage(1);
   };
 
+  // Admin panel route
   if (route.view === 'admin') {
     return (
       <AdminWorkspace
@@ -407,19 +513,32 @@ export default function App() {
             navigate('/read?book=sample-arabic-calligraphy-book');
           }
         }}
-        onNavigateLibrary={() => navigate('/library')}
+        onNavigateLibrary={() => navigate('/')}
       />
     );
   }
 
-  if (route.view === 'library') {
+  // Direct Subscriber Gate (No public library shelf — 1 subscriber = 1 program = 1 book)
+  if (!showingBookReader) {
+    if (subscriber && !assignedBook) {
+      return (
+        <NoAssignedBookView
+          subscriber={subscriber}
+          siteSettings={siteSettings}
+          spokeReturnUrl={spokeReturnUrl}
+          onLogout={handleSubscriberLogout}
+        />
+      );
+    }
+
     return (
-      <LibraryView
-        books={publishedBooks}
-        loading={booksLoading}
+      <SubscriberLoginView
         siteSettings={siteSettings}
-        onOpenBook={(bookId) => navigate(`/read?book=${encodeURIComponent(bookId)}`)}
-        onOpenSample={() => navigate('/read?book=sample-arabic-calligraphy-book')}
+        spokeLoginUrl={spokeLoginUrl}
+        loading={!subscriberChecked && !subscriberAutoChecking}
+        autoChecking={subscriberAutoChecking}
+        initialError={subscriberError}
+        onLogin={handleSubscriberLogin}
       />
     );
   }
@@ -435,12 +554,12 @@ export default function App() {
           : 'min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900'
       }
     >
-      {/* Fullscreen Floating Minimal Controls (only Exit + Page Counter) */}
+      {/* Fullscreen Floating Minimal Controls */}
       {isFullscreen && (
         <div className="shrink-0 z-40 flex items-center justify-between px-3 h-11 bg-white/95 border-b border-slate-200/80">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-xs font-bold text-slate-900 truncate">
-              {config?.title || 'الكتاب التعليمي'}
+              {config?.title || 'الكتاب التفاعلي'}
             </span>
             {numPages > 0 && (
               <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
@@ -481,21 +600,32 @@ export default function App() {
         </div>
       )}
 
-      {/* Clean Subscriber Reader Top Bar: Logo + Book Title + Index Popover + View/Zoom/Fullscreen Controls */}
+      {/* Clean Subscriber Reader Top Bar */}
       {!isFullscreen && (
         <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
           <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-            {/* Right Zone: Back to Library + Logo + Book Title */}
+            {/* Right Zone: Return to spoke-2 account + Logo + Book Title */}
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => navigate('/library')}
-                title="العودة إلى المكتبة"
-                aria-label="العودة إلى المكتبة"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
-              >
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {subscriber ? (
+                <a
+                  href={spokeReturnUrl}
+                  title="العودة إلى صفحتي في spoke-2"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold transition-colors shrink-0 whitespace-nowrap"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">العودة إلى صفحتي</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigate(adminToken ? '/admin' : '/')}
+                  title={adminToken ? 'العودة إلى لوحة الإدارة' : 'تسجيل الدخول'}
+                  aria-label="العودة"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
 
               {siteSettings.logoUrl ? (
                 <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center p-0.5">
@@ -512,15 +642,22 @@ export default function App() {
                 </div>
               )}
 
-              <h1
-                className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 truncate"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                {config?.title || 'الكتاب التعليمي'}
-              </h1>
+              <div className="min-w-0">
+                <h1
+                  className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 truncate"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  {config?.title || 'الكتاب التفاعلي'}
+                </h1>
+                {subscriber && (
+                  <p className="hidden md:block text-[11px] text-slate-500 truncate -mt-0.5">
+                    {subscriber.name}
+                  </p>
+                )}
+              </div>
             </div>
 
-            {/* Left Zone: Index Popover + Spread/Single + Zoom + Fullscreen */}
+            {/* Left Zone: Index Popover + Spread/Single + Zoom + Fullscreen + Logout */}
             <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               {/* Page Index Popover Button (Icon + Page Count only) */}
               <div ref={indexPopoverRef} className="relative">
@@ -616,7 +753,7 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Fullscreen Reader Button (especially prominent for mobile & tablet) */}
+              {/* Fullscreen Reader Button */}
               <button
                 type="button"
                 onClick={() => void toggleFullscreen()}
@@ -626,12 +763,25 @@ export default function App() {
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
+
+              {/* Subscriber Logout Button */}
+              {subscriber && (
+                <button
+                  type="button"
+                  onClick={handleSubscriberLogout}
+                  aria-label="تسجيل خروج"
+                  title="تسجيل خروج"
+                  className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-red-600 hover:border-red-200 shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
         </header>
       )}
 
-      {/* Main Book Stage: Tight padding on mobile/tablet so book displays large and clear */}
+      {/* Main Book Stage */}
       <main
         className={
           isFullscreen
@@ -646,13 +796,14 @@ export default function App() {
           {loadError && !isFullscreen && (
             <div className="mx-1 sm:mx-0 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-4">
               <span>{loadError}</span>
-              <button
-                type="button"
-                onClick={() => void loadSampleBook()}
-                className="text-xs font-semibold underline shrink-0 cursor-pointer"
-              >
-                عرض الكتاب التجريبي
-              </button>
+              {subscriber && (
+                <a
+                  href={spokeReturnUrl}
+                  className="text-xs font-semibold underline shrink-0"
+                >
+                  العودة إلى spoke-2
+                </a>
+              )}
             </div>
           )}
 

@@ -4,6 +4,7 @@ import {
   handleGoogleSheets,
   handleProxyMedia,
   handleProxyPdf,
+  handleSubscriberRequest,
   type ApiRequest,
   type ApiResponse,
 } from './_shared.js';
@@ -50,6 +51,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'proxy-media') {
     await handleProxyMedia(req, res);
+    return;
+  }
+  if (route === 'subscriber') {
+    await handleSubscriberRequest(req, res);
     return;
   }
 

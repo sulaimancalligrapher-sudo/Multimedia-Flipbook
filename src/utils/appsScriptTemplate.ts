@@ -42,6 +42,7 @@ const BOOKS_HEADERS = [
   'pdfUrl',
   'direction',
   'published',
+  'programId',
   'updatedAt'
 ];
 
@@ -237,6 +238,8 @@ function readSettingsObject(ss) {
     siteTitle: String(map.siteTitle || 'مكتبة الكتب التفاعلية'),
     logoUrl: String(map.logoUrl || ''),
     driveFolderId: String(map.driveFolderId || ''),
+    spokeAppUrl: String(map.spokeAppUrl || ''),
+    spokeSheetsUrl: String(map.spokeSheetsUrl || ''),
     defaultShowHotspots:
       map.defaultShowHotspots === undefined
         ? true
@@ -298,6 +301,7 @@ function doGet(e) {
           pdfUrl: String(b.pdfUrl || ''),
           direction: String(b.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
           published: b.published === true || String(b.published).toLowerCase() === 'true',
+          programId: String(b.programId || ''),
           updatedAt: String(b.updatedAt || '')
         };
       });
@@ -332,6 +336,7 @@ function doGet(e) {
           pdfUrl: String(found.pdfUrl || ''),
           direction: String(found.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
           published: found.published === true || String(found.published).toLowerCase() === 'true',
+          programId: String(found.programId || ''),
           updatedAt: String(found.updatedAt || ''),
           hotspots: hotspots
         }
@@ -373,6 +378,8 @@ function doPost(e) {
         ['siteTitle', String(settings.siteTitle || 'مكتبة الكتب التفاعلية'), now],
         ['logoUrl', String(settings.logoUrl || ''), now],
         ['driveFolderId', extractDriveFolderId(settings.driveFolderId || ''), now],
+        ['spokeAppUrl', String(settings.spokeAppUrl || '').trim(), now],
+        ['spokeSheetsUrl', String(settings.spokeSheetsUrl || '').trim(), now],
         ['defaultShowHotspots', settings.defaultShowHotspots !== false ? 'true' : 'false', now],
         ['defaultDirection', String(settings.defaultDirection || 'rtl') === 'ltr' ? 'ltr' : 'rtl', now],
         ['socialLinksJson', JSON.stringify(Array.isArray(settings.socialLinks) ? settings.socialLinks : []), now],
@@ -402,6 +409,7 @@ function doPost(e) {
         pdfUrl: String(book.pdfUrl || ''),
         direction: String(book.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
         published: Boolean(book.published),
+        programId: String(book.programId || '').trim(),
         updatedAt: now
       };
       const rowValues = headers.map(function (h) {

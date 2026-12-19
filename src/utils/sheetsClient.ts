@@ -1,4 +1,10 @@
-import type { BookSummary, FlipbookConfig, HotspotItem, SiteSettings } from '../types/flipbook';
+import type {
+  BookSummary,
+  FlipbookConfig,
+  HotspotItem,
+  SiteSettings,
+  SubscriberProfile,
+} from '../types/flipbook';
 
 export interface AdminAuthStatus {
   configuredViaEnv: boolean;
@@ -256,4 +262,59 @@ export async function uploadMediaToDrive(
     reauthRequired?: boolean;
     error?: string;
   }>;
+}
+
+export interface SubscriberAuthResponse {
+  success?: boolean;
+  authenticated?: boolean;
+  token?: string;
+  subscriber?: SubscriberProfile;
+  assignedBook?: BookSummary | null;
+  spokeAppUrl?: string;
+  spokeLoginUrl?: string;
+  spokeReturnUrl?: string;
+  siteTitle?: string;
+  logoUrl?: string;
+  error?: string;
+}
+
+export async function fetchSubscriberSession(
+  token?: string | null
+): Promise<SubscriberAuthResponse> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch('/api/subscriber', { headers });
+  return safeParseJson<SubscriberAuthResponse>(res, 'تعذر التحقق من جلسة المشترك');
+}
+
+export async function loginSubscriber(
+  studentName: string,
+  studentId: string
+): Promise<SubscriberAuthResponse> {
+  const res = await fetch('/api/subscriber', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'login', studentName, studentId }),
+  });
+  return safeParseJson<SubscriberAuthResponse>(res, 'تعذر التحقق من بيانات المشترك');
+}
+
+export async function fetchSpokePrograms(adminToken: string): Promise<{
+  success: boolean;
+  programs: Array<{ id: string; name: string }>;
+  error?: string;
+}> {
+  const res = await fetch('/api/subscriber?action=programs', {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  const data = await safeParseJson<{
+    success?: boolean;
+    programs?: Array<{ id: string; name: string }>;
+    error?: string;
+  }>(res, 'تعذر جلب برامج spoke-2');
+  return {
+    success: Boolean(data.success),
+    programs: Array.isArray(data.programs) ? data.programs : [],
+    error: data.error,
+  };
 }

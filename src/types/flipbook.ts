@@ -57,6 +57,7 @@ export interface FlipbookConfig {
   pdfUrl?: string;
   pdfFileName?: string;
   published?: boolean;
+  programId?: string;
   hotspots: HotspotItem[];
   updatedAt: string;
 }
@@ -70,6 +71,7 @@ export interface BookSummary {
   pdfUrl: string;
   direction: ReadingDirection;
   published: boolean;
+  programId?: string;
   updatedAt: string;
 }
 
@@ -95,9 +97,20 @@ export interface SiteSettings {
   siteTitle: string;
   logoUrl: string;
   driveFolderId?: string;
+  spokeAppUrl?: string;
+  spokeSheetsUrl?: string;
   defaultShowHotspots: boolean;
   defaultDirection: ReadingDirection;
   socialLinks: SocialLinkItem[];
   updatedAt?: string;
+}
+
+export interface SubscriberProfile {
+  id: string;
+  name: string;
+  programId: string;
+  classroomId: string;
+  preferredLang: 'ar' | 'th' | 'en';
+  photoUrl?: string;
 }
 
