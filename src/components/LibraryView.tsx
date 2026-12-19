@@ -1,5 +1,6 @@
-import { ArrowLeft, BookOpen } from 'lucide-react';
-import type { BookSummary, SiteSettings } from '../types/flipbook';
+import { useMemo, useState } from 'react';
+import { ArrowLeft, BookOpen, Search, X } from 'lucide-react';
+import type { BookSummary, ReadingDirection, SiteSettings } from '../types/flipbook';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
 
@@ -11,6 +12,90 @@ interface LibraryViewProps {
   onOpenSample: () => void;
 }
 
+const COVER_PALETTES = [
+  'from-slate-900 via-slate-800 to-sky-950',
+  'from-sky-950 via-slate-900 to-slate-800',
+  'from-zinc-900 via-slate-900 to-sky-900',
+  'from-slate-800 via-sky-950 to-slate-950',
+];
+
+function BookCoverArt({
+  book,
+  index,
+  priority = false,
+}: {
+  book: BookSummary;
+  index: number;
+  priority?: boolean;
+}) {
+  const palette = COVER_PALETTES[index % COVER_PALETTES.length];
+  const isRtl = book.direction === 'rtl';
+
+  return (
+    <div
+      className={`relative aspect-[3/4] w-full overflow-hidden rounded-lg bg-slate-100 shadow-[0_12px_28px_-10px_rgba(15,23,42,0.28)] ring-1 ring-slate-900/10 transition-all duration-300 ${
+        priority ? 'group-hover:shadow-[0_18px_36px_-10px_rgba(15,23,42,0.34)]' : 'group-hover:-translate-y-1 group-hover:shadow-[0_18px_34px_-12px_rgba(15,23,42,0.34)]'
+      }`}
+    >
+      {book.coverUrl ? (
+        <ResilientImage
+          src={book.coverUrl}
+          alt={book.title}
+          compactFallback
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+        />
+      ) : (
+        <div
+          className={`w-full h-full bg-gradient-to-br ${palette} p-4 sm:p-5 flex flex-col justify-between text-white relative`}
+        >
+          {/* Editorial inner border frame */}
+          <div className="pointer-events-none absolute inset-2.5 sm:inset-3 rounded border border-white/15" />
+
+          <div className="relative flex items-center justify-between text-sky-200/90">
+            <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span className="text-[10px] font-semibold tracking-wide text-white/75">
+              {isRtl ? 'عربي' : 'EN'}
+            </span>
+          </div>
+
+          <div className="relative space-y-1.5 text-center px-1">
+            <h4
+              className="text-base sm:text-lg font-bold leading-snug line-clamp-3 text-white"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              {book.title}
+            </h4>
+            {book.author && (
+              <p className="text-[10px] sm:text-xs text-sky-200/80 line-clamp-1">
+                {book.author}
+              </p>
+            )}
+          </div>
+
+          <div className="relative h-px w-10 bg-sky-300/45 mx-auto" />
+        </div>
+      )}
+
+      {/* Physical book spine crease shadow */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-y-0 w-4 ${
+          isRtl
+            ? 'right-0 bg-gradient-to-l from-slate-950/28 via-slate-950/8 to-transparent'
+            : 'left-0 bg-gradient-to-r from-slate-950/28 via-slate-950/8 to-transparent'
+        }`}
+      />
+      {/* Crisp subtle page sheen along outer edge */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-y-0 w-px bg-white/35 ${
+          isRtl ? 'left-0' : 'right-0'
+        }`}
+      />
+    </div>
+  );
+}
+
 export default function LibraryView({
   books,
   loading,
@@ -18,12 +103,36 @@ export default function LibraryView({
   onOpenBook,
   onOpenSample,
 }: LibraryViewProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [directionFilter, setDirectionFilter] = useState<'all' | ReadingDirection>('all');
+
   const title = siteSettings.siteTitle?.trim() || 'مكتبة الكتب التفاعلية';
+
+  const hasMixedDirections = useMemo(() => {
+    const dirs = new Set(books.map((b) => b.direction));
+    return dirs.size > 1;
+  }, [books]);
+
+  const showToolbar = books.length >= 3 || hasMixedDirections;
+
+  const filteredBooks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return books.filter((book) => {
+      if (directionFilter !== 'all' && book.direction !== directionFilter) return false;
+      if (!q) return true;
+      const haystack = `${book.title} ${book.author || ''} ${book.subtitle || ''}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [books, searchQuery, directionFilter]);
+
+  const isFiltering = searchQuery.trim().length > 0 || directionFilter !== 'all';
+  const featuredBook = !loading && !isFiltering && books.length >= 2 ? books[0] : null;
+  const shelfBooks = featuredBook ? filteredBooks.slice(1) : filteredBooks;
 
   return (
     <div dir="rtl" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      {/* Clean Library Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+      {/* Clean Sticky Library Header */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/90">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             {siteSettings.logoUrl ? (
@@ -48,39 +157,87 @@ export default function LibraryView({
             </h1>
           </div>
 
-          <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+          <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
             {loading ? 'جارٍ التحديث...' : `${books.length} ${books.length === 1 ? 'كتاب' : 'كتب'}`}
           </span>
         </div>
       </header>
 
       {/* Main Books Shelf */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-        <div className="space-y-1.5">
-          <h2
-            className="text-2xl sm:text-3xl font-bold text-slate-900"
-            style={{ fontFamily: 'var(--font-display)' }}
-          >
-            الإصدارات التفاعلية
-          </h2>
-          <p className="text-sm text-slate-600 max-w-2xl">
-            اختر الكتاب لفتح الصفحات التفاعلية مع الشروحات والوسائط والتمارين.
-          </p>
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-8 sm:space-y-10">
+        {/* Heading + Optional Search/Filter Toolbar */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <h2
+              className="text-2xl sm:text-3xl font-bold text-slate-900"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              الإصدارات التفاعلية
+            </h2>
+            <p className="text-sm text-slate-600 max-w-xl">
+              اختر الكتاب لفتح الصفحات التفاعلية مع الشروحات والوسائط والتمارين.
+            </p>
+          </div>
+
+          {showToolbar && !loading && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 pointer-events-none absolute top-1/2 -translate-y-1/2 right-3" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ابحث عن كتاب أو مؤلف..."
+                  className="w-full sm:w-56 pr-9 pl-8 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-600"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="مسح البحث"
+                    className="absolute top-1/2 -translate-y-1/2 left-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {hasMixedDirections && (
+                <div className="inline-flex rounded-xl bg-slate-200/70 p-1 shrink-0">
+                  {(
+                    [
+                      { id: 'all', label: 'الكل' },
+                      { id: 'rtl', label: 'عربي' },
+                      { id: 'ltr', label: 'إنجليزي' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setDirectionFilter(item.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        directionFilter === item.id
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
+        {/* Loading Skeletons (Portrait 3:4 Books) */}
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {[1, 2, 3].map((item) => (
-              <div
-                key={item}
-                className="h-56 rounded-2xl border border-slate-200 bg-white p-6 flex flex-col justify-between animate-pulse"
-              >
-                <div className="space-y-3">
-                  <div className="h-4 w-20 bg-slate-200 rounded" />
-                  <div className="h-6 w-3/4 bg-slate-200 rounded" />
-                  <div className="h-4 w-full bg-slate-100 rounded" />
-                </div>
-                <div className="h-10 w-full bg-slate-200 rounded-xl" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+            {[1, 2, 3, 4].map((item) => (
+              <div key={item} className="space-y-3 animate-pulse">
+                <div className="aspect-[3/4] w-full rounded-lg bg-slate-200" />
+                <div className="h-4 w-4/5 bg-slate-200 rounded" />
+                <div className="h-3 w-1/2 bg-slate-100 rounded" />
               </div>
             ))}
           </div>
@@ -105,77 +262,123 @@ export default function LibraryView({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {books.map((book) => (
-              <article
-                key={book.id}
-                onClick={() => onOpenBook(book.id)}
-                className="group bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col justify-between hover:border-sky-300 hover:shadow-md transition-all cursor-pointer"
+          <>
+            {/* Featured Latest Book Showcase */}
+            {featuredBook && (
+              <section
+                onClick={() => onOpenBook(featuredBook.id)}
+                className="group relative rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-7 md:p-8 shadow-xs hover:border-sky-300 hover:shadow-md transition-all cursor-pointer overflow-hidden"
               >
-                <div>
-                  <div className="relative aspect-[4/3] w-full bg-slate-100 border-b border-slate-100 overflow-hidden">
-                    {book.coverUrl ? (
-                      <ResilientImage
-                        src={book.coverUrl}
-                        alt={book.title}
-                        compactFallback
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-sky-950 p-5 flex flex-col justify-between text-white">
-                        <div className="flex items-center justify-between text-sky-300/90">
-                          <BookOpen className="w-5 h-5" />
-                          <span className="text-[11px] font-semibold">
-                            {book.direction === 'rtl' ? 'عربي' : 'إنجليزي'}
-                          </span>
-                        </div>
-                        <div
-                          className="text-lg font-bold line-clamp-2 leading-snug"
-                          style={{ fontFamily: 'var(--font-display)' }}
-                        >
-                          {book.title}
-                        </div>
-                      </div>
-                    )}
-                    <span className="absolute top-3 left-3 text-[11px] font-semibold text-slate-800 bg-white/95 border border-slate-200/80 px-2.5 py-0.5 rounded-lg shadow-2xs">
-                      {book.direction === 'rtl' ? 'تصفح عربي' : 'تصفح إنجليزي'}
-                    </span>
+                <div className="pointer-events-none absolute -top-24 -left-24 w-64 h-64 rounded-full bg-sky-50/80 blur-2xl" />
+                <div className="relative flex flex-col sm:flex-row items-center gap-6 sm:gap-8 md:gap-10">
+                  <div className="w-40 sm:w-44 md:w-48 shrink-0">
+                    <BookCoverArt book={featuredBook} index={0} priority />
                   </div>
 
-                  <div className="p-5 pb-3 space-y-1.5">
+                  <div className="flex-1 text-center sm:text-right space-y-3 min-w-0">
+                    <div className="flex items-center justify-center sm:justify-start gap-2 text-xs text-slate-500 font-medium">
+                      <span className="text-sky-700 font-semibold">أحدث إصدار</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{featuredBook.direction === 'rtl' ? 'تصفح عربي' : 'تصفح إنجليزي'}</span>
+                    </div>
+
                     <h3
-                      className="text-xl font-bold text-slate-900 group-hover:text-sky-700 transition-colors line-clamp-2"
+                      className="text-2xl sm:text-3xl font-bold text-slate-900 group-hover:text-sky-800 transition-colors leading-snug"
                       style={{ fontFamily: 'var(--font-display)' }}
                     >
-                      {book.title}
+                      {featuredBook.title}
                     </h3>
-                    {book.author && (
-                      <p className="text-xs font-medium text-slate-500">{book.author}</p>
+
+                    {featuredBook.author && (
+                      <p className="text-sm font-medium text-slate-500">{featuredBook.author}</p>
                     )}
-                    {book.subtitle && (
-                      <p className="text-sm text-slate-600 leading-relaxed line-clamp-2">
-                        {book.subtitle}
+
+                    {featuredBook.subtitle && (
+                      <p className="text-sm sm:text-[15px] text-slate-600 leading-relaxed max-w-2xl line-clamp-3">
+                        {featuredBook.subtitle}
                       </p>
                     )}
+
+                    <div className="pt-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenBook(featuredBook.id);
+                        }}
+                        className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold group-hover:bg-sky-600 transition-colors cursor-pointer"
+                      >
+                        <span>اقرأ الكتاب الآن</span>
+                        <ArrowLeft className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
+              </section>
+            )}
 
-                <div className="px-5 pb-5 pt-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenBook(book.id);
-                    }}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold group-hover:bg-sky-600 transition-colors cursor-pointer"
-                  >
-                    <span>فتح الكتاب</span>
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
+            {/* Empty Search State */}
+            {filteredBooks.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-12 px-4 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-700">
+                  لا توجد كتب مطابقة للبحث الحالي
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setDirectionFilter('all');
+                  }}
+                  className="text-xs font-semibold text-sky-700 hover:text-sky-900 underline cursor-pointer"
+                >
+                  عرض جميع الكتب
+                </button>
+              </div>
+            ) : shelfBooks.length > 0 ? (
+              <section className="space-y-4">
+                {featuredBook && (
+                  <h3 className="text-sm font-bold text-slate-700">جميع الإصدارات</h3>
+                )}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-7 sm:gap-x-6 sm:gap-y-9">
+                  {shelfBooks.map((book, idx) => (
+                    <article
+                      key={book.id}
+                      onClick={() => onOpenBook(book.id)}
+                      className="group flex flex-col cursor-pointer"
+                    >
+                      <BookCoverArt
+                        book={book}
+                        index={featuredBook ? idx + 1 : idx}
+                      />
+
+                      <div className="pt-3.5 flex-1 flex flex-col justify-between gap-2">
+                        <div className="space-y-1">
+                          <h3
+                            className="text-base sm:text-lg font-bold text-slate-900 group-hover:text-sky-700 transition-colors line-clamp-2 leading-snug"
+                            style={{ fontFamily: 'var(--font-display)' }}
+                          >
+                            {book.title}
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-500">
+                            {book.author && <span className="truncate">{book.author}</span>}
+                            {book.author && <span aria-hidden="true">·</span>}
+                            <span>{book.direction === 'rtl' ? 'عربي' : 'إنجليزي'}</span>
+                          </div>
+                        </div>
+
+                        <div className="pt-1">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 group-hover:text-sky-700 transition-colors">
+                            <span>فتح الكتاب</span>
+                            <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-1" />
+                          </span>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
                 </div>
-              </article>
-            ))}
-          </div>
+              </section>
+            ) : null}
+          </>
         )}
       </main>
 

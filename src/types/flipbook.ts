@@ -16,6 +16,15 @@ export interface SpokeExerciseLink {
   url?: string;
 }
 
+export type HotspotBadgePosition =
+  | 'top-right'
+  | 'top-left'
+  | 'middle-right'
+  | 'center'
+  | 'middle-left'
+  | 'bottom-right'
+  | 'bottom-left';
+
 export interface HotspotItem {
   id: string;
   pageNumber: number; // 1-indexed PDF page number
@@ -25,6 +34,8 @@ export interface HotspotItem {
   height: number; // Percentage 0..100
   title: string;
   badgeLabel?: string;
+  showBadgeLabel?: boolean;
+  badgePosition?: HotspotBadgePosition;
   kind: HotspotKind;
   indicatorStyle: HotspotIndicatorStyle;
   description?: string;

@@ -11,6 +11,7 @@ import {
   Play,
 } from 'lucide-react';
 import type { HotspotItem, HotspotKind, ReadingDirection } from '../types/flipbook';
+import { getBadgePositionClass, getVisibleBadgeText } from '../utils/hotspotBadge';
 
 interface DisplayPageSlot {
   key: string;
@@ -70,8 +71,7 @@ function HotspotButtonsLayer({
                 : 'border border-sky-600/45 bg-sky-500/[0.04] hover:bg-sky-500/14 hover:border-sky-600 active:bg-sky-500/24';
 
         const showChip = spot.indicatorStyle !== 'invisible';
-        const showLabel =
-          spot.indicatorStyle === 'badge' || spot.indicatorStyle === 'badge_only';
+        const visibleBadgeText = getVisibleBadgeText(spot);
 
         return (
           <button
@@ -98,7 +98,9 @@ function HotspotButtonsLayer({
           >
             {showChip && (
               <span
-                className={`absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-semibold shadow-sm transition-transform duration-150 whitespace-nowrap ${
+                className={`absolute ${getBadgePositionClass(spot.badgePosition)} inline-flex items-center gap-1 ${
+                  visibleBadgeText ? 'px-2 py-1' : 'p-1.5'
+                } rounded-md text-[10px] sm:text-[11px] font-semibold shadow-sm transition-transform duration-150 whitespace-nowrap ${
                   isFlashing ? 'scale-[1.06]' : 'group-hover:scale-[1.04]'
                 } ${
                   spot.kind === 'exercise'
@@ -111,7 +113,7 @@ function HotspotButtonsLayer({
                 }`}
               >
                 {getKindIcon(spot.kind)}
-                {showLabel && <span>{spot.badgeLabel || spot.title}</span>}
+                {visibleBadgeText && <span>{visibleBadgeText}</span>}
               </span>
             )}
           </button>
