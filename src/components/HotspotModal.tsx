@@ -44,6 +44,7 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
 
   const [transparent3d, setTransparent3d] = useState(true);
   const [autoRotate3d, setAutoRotate3d] = useState(false);
+  const [mediaPending, setMediaPending] = useState(false);
   const [modelState, setModelState] = useState<Model3DLoadingState>({
     loading: false,
     progress: null,
@@ -53,12 +54,44 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
   const modelViewerRef = useRef<Model3DViewerHandle | null>(null);
   const abortController = useMemo(() => new AbortController(), [hotspot?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const images = hotspot?.images || [];
+  const activeImg = images[selectedImageIdx];
+  const resolvedVideo = resolveVideoSource(hotspot?.videoUrl);
+  const resolvedAudio = resolveAudioUrl(hotspot?.audioUrl);
+  const resolvedModel3d = resolveModel3dSource(hotspot?.model3dUrl);
+
+  const hasNonGlbMedia = Boolean(
+    hotspot &&
+      (images.length > 0 ||
+        resolvedVideo ||
+        resolvedAudio ||
+        (resolvedModel3d && resolvedModel3d.mode === 'iframe'))
+  );
+
   // Cleanup abort controller on unmount
   useEffect(() => {
     return () => {
       abortController.abort();
     };
   }, [abortController]);
+
+  // Reset & arm unified blocking loader whenever a hotspot opens
+  useEffect(() => {
+    setSelectedImageIdx(0);
+    setWorkingImageUrls({});
+    setZoomedImageUrl(null);
+    setAudioError(false);
+    setExerciseToast(null);
+    if (!hotspot || !hasNonGlbMedia) {
+      setMediaPending(false);
+      return;
+    }
+    setMediaPending(true);
+    const safetyTimer = window.setTimeout(() => {
+      setMediaPending(false);
+    }, 5500);
+    return () => window.clearTimeout(safetyTimer);
+  }, [hotspot?.id, hasNonGlbMedia]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Prevent mobile pull-to-refresh / background page scroll while modal is open
   useEffect(() => {
@@ -75,11 +108,14 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
 
   if (!hotspot) return null;
 
-  const images = hotspot.images || [];
-  const activeImg = images[selectedImageIdx];
-  const resolvedVideo = resolveVideoSource(hotspot.videoUrl);
-  const resolvedAudio = resolveAudioUrl(hotspot.audioUrl);
-  const resolvedModel3d = resolveModel3dSource(hotspot.model3dUrl);
+  const pendingMediaLabel =
+    resolvedModel3d?.mode === 'iframe'
+      ? 'جارٍ تحميل المجسم ثلاثي الأبعاد'
+      : resolvedVideo
+        ? 'جارٍ تحميل فيديو الشرح'
+        : images.length > 0
+          ? 'جارٍ تحميل الصورة'
+          : 'جارٍ تحميل الشرح الصوتي';
 
   const hasOtherRichContent = Boolean(
     hotspot.description?.trim() ||
@@ -107,9 +143,12 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
     );
   };
 
-  // Touch-blocking full-screen overlay while a GLB/GLTF 3D model is downloading/parsing
+  // Touch-blocking full-screen overlay while a hotspot's media is loading
+  const showGlbLoader = resolvedModel3d?.mode === 'glb' && modelState.loading;
+  const showGeneralLoader = !showGlbLoader && mediaPending;
+
   const blocking3dLoader =
-    resolvedModel3d?.mode === 'glb' && modelState.loading ? (
+    showGlbLoader || showGeneralLoader ? (
       <div
         dir="rtl"
         onClick={(e) => e.stopPropagation()}
@@ -120,14 +159,16 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
         <div className="w-full max-w-xs rounded-2xl bg-white border border-slate-200 shadow-2xl p-6 text-center space-y-4">
           <div className="w-11 h-11 rounded-full border-3 border-slate-200 border-t-sky-600 animate-spin mx-auto" />
           <div className="space-y-1">
-            <p className="text-sm font-bold text-slate-900">جارٍ تحميل المجسم ثلاثي الأبعاد</p>
+            <p className="text-sm font-bold text-slate-900">
+              {showGlbLoader ? 'جارٍ تحميل المجسم ثلاثي الأبعاد' : pendingMediaLabel}
+            </p>
             <p className="text-xs text-slate-500">
-              {modelState.progress !== null
+              {showGlbLoader && modelState.progress !== null
                 ? `تم تحميل ${modelState.progress}% — يرجى الانتظار قليلاً`
-                : 'يرجى الانتظار لحين اكتمال تجهيز المجسم...'}
+                : 'يرجى الانتظار لحظة حتى يكتمل التجهيز...'}
             </p>
           </div>
-          {modelState.progress !== null && (
+          {showGlbLoader && modelState.progress !== null && (
             <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
               <div
                 className="h-full bg-sky-600 transition-all duration-150"
@@ -337,9 +378,11 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
                     key={`${selectedImageIdx}-${activeImg.url}`}
                     src={activeImg.url}
                     alt={activeImg.caption || hotspot.title}
-                    onLoadedSrc={(workingSrc) =>
-                      setWorkingImageUrls((prev) => ({ ...prev, [selectedImageIdx]: workingSrc }))
-                    }
+                    onLoadedSrc={(workingSrc) => {
+                      setWorkingImageUrls((prev) => ({ ...prev, [selectedImageIdx]: workingSrc }));
+                      setMediaPending(false);
+                    }}
+                    onAllFailed={() => setMediaPending(false)}
                     onClick={() => {
                       const url = workingImageUrls[selectedImageIdx];
                       if (url) setZoomedImageUrl(url);
@@ -403,12 +446,20 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
                     <iframe
                       src={resolvedVideo.src}
                       title={hotspot.title}
+                      onLoad={() => setMediaPending(false)}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen
                       className="w-full h-full border-0"
                     />
                   ) : (
-                    <video controls className="w-full h-full" src={resolvedVideo.src}>
+                    <video
+                      controls
+                      onLoadedData={() => setMediaPending(false)}
+                      onCanPlay={() => setMediaPending(false)}
+                      onError={() => setMediaPending(false)}
+                      className="w-full h-full"
+                      src={resolvedVideo.src}
+                    >
                       المتصفح لا يدعم تشغيل الفيديو.
                     </video>
                   )}
@@ -427,7 +478,12 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
                     controls
                     preload="metadata"
                     src={resolvedAudio}
-                    onError={() => setAudioError(true)}
+                    onLoadedMetadata={() => setMediaPending(false)}
+                    onCanPlay={() => setMediaPending(false)}
+                    onError={() => {
+                      setAudioError(true);
+                      setMediaPending(false);
+                    }}
                     className="w-full"
                   />
                   {audioError && (
@@ -463,6 +519,7 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
                     <iframe
                       src={resolvedModel3d.src}
                       title={hotspot.title}
+                      onLoad={() => setMediaPending(false)}
                       allow="autoplay; fullscreen; xr-spatial-tracking"
                       allowFullScreen
                       className="w-full h-full border-0"

@@ -8,6 +8,7 @@ interface ResilientImageProps {
   className?: string;
   onClick?: () => void;
   onLoadedSrc?: (workingSrc: string) => void;
+  onAllFailed?: () => void;
   compactFallback?: boolean;
 }
 
@@ -17,6 +18,7 @@ export default function ResilientImage({
   className = '',
   onClick,
   onLoadedSrc,
+  onAllFailed,
   compactFallback = false,
 }: ResilientImageProps) {
   const candidates = useMemo(() => getImageCandidates(src), [src]);
@@ -25,8 +27,10 @@ export default function ResilientImage({
 
   useEffect(() => {
     setAttemptIndex(0);
-    setFailedAll(candidates.length === 0);
-  }, [src, candidates.length]);
+    const noCandidates = candidates.length === 0;
+    setFailedAll(noCandidates);
+    if (noCandidates) onAllFailed?.();
+  }, [src, candidates.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeSrc = candidates[attemptIndex] || '';
 
@@ -61,6 +65,7 @@ export default function ResilientImage({
           setAttemptIndex((idx) => idx + 1);
         } else {
           setFailedAll(true);
+          onAllFailed?.();
         }
       }}
       className={className}

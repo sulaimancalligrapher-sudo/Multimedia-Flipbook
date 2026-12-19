@@ -1833,8 +1833,9 @@ export default function AdminWorkspace({
                 </div>
                 <div className="text-xs text-slate-700 space-y-2 leading-relaxed">
                   <p>
-                    <strong>الخطة الأولى (مباشرة):</strong> داخل محرر Apps Script، اختر الدالة{' '}
-                    <span className="font-mono bg-slate-100 px-1 rounded">authorizeDrive</span> من القائمة العلوية، ثم اضغط <strong>تشغيل (Run)</strong> ووافق على الأذونات، ثم أعد نشر نسخة جديدة.
+                    <strong>الخطة الأولى (مباشرة):</strong> انسخ الكود المحدث، ثم داخل محرر Apps Script اختر الدالة{' '}
+                    <span className="font-mono bg-slate-100 px-1 rounded">authorizeDrive</span> من القائمة العلوية، واضغط <strong>تشغيل (Run)</strong> ووافق على إذن الكتابة الكاملة (تأكد من ظهور{' '}
+                    <span className="font-mono bg-slate-100 px-1 rounded">Drive WRITE authorized successfully</span> في السجل)، ثم انشر نسخة جديدة.
                   </p>
                   <p>
                     <strong>الخطة الثانية (إذا لم تظهر رسالة الأذونات):</strong> افتح إعدادات المشروع (أيقونة الترس) ← فعّل خيار <strong>إظهار ملف بيان appsscript.json</strong> ← افتحه من القائمة الجانبية واستبدل محتواه بالكود التالي، ثم احفظ وأعد تشغيل{' '}

@@ -49,11 +49,14 @@ const BOOKS_HEADERS = [
 const HOTSPOTS_BASE_HEADERS = ['bookId', 'pageNumber', 'updatedAt'];
 
 /**
- * شغّل هذه الدالة يدوياً مرة واحدة من داخل محرر Apps Script لمنح صلاحية Google Drive
+ * شغّل هذه الدالة يدوياً مرة واحدة من داخل محرر Apps Script لمنح صلاحية الكتابة الكاملة على Google Drive
+ * (تُنشئ مجلد اختبار مؤقت ثم تنقله لسلة المهملات فوراً لإجبار Google على طلب صلاحية الكتابة الكاملة)
  */
 function authorizeDrive() {
+  const probeFolder = DriveApp.createFolder('__flipbook_auth_probe_' + Date.now());
+  probeFolder.setTrashed(true);
   const root = DriveApp.getRootFolder();
-  Logger.log('Drive authorized successfully: ' + root.getName());
+  Logger.log('Drive WRITE authorized successfully: ' + root.getName());
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   Logger.log('Sheet authorized successfully: ' + ss.getName());
 }

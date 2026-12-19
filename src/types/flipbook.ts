@@ -2,7 +2,7 @@ export type ReadingDirection = 'rtl' | 'ltr';
 
 export type HotspotKind = 'rich' | 'image' | 'video' | 'audio' | 'model3d' | 'exercise';
 
-export type HotspotIndicatorStyle = 'badge' | 'subtle' | 'invisible';
+export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';
 
 export interface HotspotImage {
   url: string;

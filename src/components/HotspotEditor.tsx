@@ -506,6 +506,7 @@ export default function HotspotEditor({
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:outline-none focus:border-sky-600"
                 >
                   <option value="badge">شارة واضحة بعنوان</option>
+                  <option value="badge_only">شارة واضحة فقط (منطقة نقر مخفية بدون إطار)</option>
                   <option value="subtle">أيقونة هادئة وإطار</option>
                   <option value="invisible">منطقة نقر مخفية فوق التصميم</option>
                 </select>
