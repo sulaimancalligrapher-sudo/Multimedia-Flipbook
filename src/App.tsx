@@ -6,6 +6,8 @@ import {
   Columns2,
   FileText,
   ListOrdered,
+  Maximize2,
+  Minimize2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -75,6 +77,7 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [singlePageMode, setSinglePageMode] = useState<boolean>(false);
   const [zoom, setZoom] = useState<number>(1);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [indexOpen, setIndexOpen] = useState<boolean>(false);
   const [activeHotspot, setActiveHotspot] = useState<HotspotItem | null>(null);
   const [loadingStatus, setLoadingStatus] = useState<string>('');
@@ -108,6 +111,48 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [indexOpen]);
+
+  // Sync fullscreen state when user exits via ESC or browser controls
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen((prev) => (prev ? false : prev));
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen && !document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen]);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      try {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {
+        // Fallback CSS full-viewport mode remains active (e.g. iPhone Safari)
+      }
+    } else {
+      setIsFullscreen(false);
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [isFullscreen]);
 
   const navigate = useCallback((toPath: string) => {
     setIndexOpen(false);
@@ -382,148 +427,223 @@ export default function App() {
   const direction = config?.direction || siteSettings.defaultDirection || 'rtl';
 
   return (
-    <div dir="rtl" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      {/* Clean Subscriber Reader Top Bar: Logo + Book Title + Index Popover + View/Zoom Controls */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Right Zone: Back to Library + Logo + Book Title */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => navigate('/library')}
-              title="العودة إلى المكتبة"
-              aria-label="العودة إلى المكتبة"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
-            >
-              <ArrowRight className="w-4 h-4" />
-            </button>
-
-            {siteSettings.logoUrl ? (
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center p-0.5">
-                <ResilientImage
-                  src={siteSettings.logoUrl}
-                  alt={siteSettings.siteTitle || 'الشعار'}
-                  compactFallback
-                  className="w-full h-full object-contain"
-                />
-              </div>
-            ) : (
-              <div className="hidden sm:flex w-9 h-9 rounded-xl bg-slate-100 text-slate-700 items-center justify-center shrink-0">
-                <BookOpen className="w-4 h-4" />
-              </div>
-            )}
-
-            <h1
-              className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 truncate"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
+    <div
+      dir="rtl"
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-40 flex flex-col bg-[#eef2f6] text-slate-900 overflow-hidden'
+          : 'min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900'
+      }
+    >
+      {/* Fullscreen Floating Minimal Controls (only Exit + Page Counter) */}
+      {isFullscreen && (
+        <div className="shrink-0 z-40 flex items-center justify-between px-3 h-11 bg-white/95 border-b border-slate-200/80">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-bold text-slate-900 truncate">
               {config?.title || 'الكتاب التعليمي'}
-            </h1>
+            </span>
+            {numPages > 0 && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
+                {currentPage}/{numPages}
+              </span>
+            )}
           </div>
-
-          {/* Left Zone: Index Popover + Spread/Single + Zoom */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Page Index Popover Button (Icon + Page Count only) */}
-            <div ref={indexPopoverRef} className="relative">
-              <button
-                type="button"
-                disabled={numPages === 0}
-                onClick={() => setIndexOpen((o) => !o)}
-                aria-label="فهرس الصفحات"
-                title="فهرس الصفحات"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ListOrdered className="w-4 h-4" />
-                <span className="font-mono tabular-nums text-xs">
-                  {numPages > 0 ? `${currentPage}/${numPages}` : '1/1'}
-                </span>
-              </button>
-
-              {indexOpen && numPages > 0 && (
-                <div className="absolute left-0 mt-2 w-64 sm:w-72 max-h-80 overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl p-3 z-50 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700 border-b border-slate-100 pb-2">
-                    <span>فهرس الصفحات</span>
-                    <span className="font-mono text-slate-500">{numPages} صفحة</span>
-                  </div>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => {
-                      const isCurrent = pageNum === currentPage;
-                      const spotCount = hotspotCountsByPage[pageNum] || 0;
-                      return (
-                        <button
-                          key={pageNum}
-                          type="button"
-                          onClick={() => {
-                            setCurrentPage(pageNum);
-                            setIndexOpen(false);
-                          }}
-                          className={`relative py-2 rounded-lg text-xs font-mono tabular-nums font-semibold transition-colors cursor-pointer ${
-                            isCurrent
-                              ? 'bg-sky-600 text-white'
-                              : 'bg-slate-50 text-slate-700 hover:bg-slate-200/80 border border-slate-200/80'
-                          }`}
-                        >
-                          {pageNum}
-                          {spotCount > 0 && (
-                            <span
-                              title={`${spotCount} تفاعل`}
-                              className={`absolute top-1 left-1 w-1.5 h-1.5 rounded-full ${
-                                isCurrent ? 'bg-white' : 'bg-sky-500'
-                              }`}
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Single / Two-page toggle (desktop/landscape screens >= md) */}
-            <button
-              type="button"
-              onClick={() => setSinglePageMode((v) => !v)}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {singlePageMode ? (
-                <FileText className="w-3.5 h-3.5 text-sky-600" />
-              ) : (
-                <Columns2 className="w-3.5 h-3.5 text-sky-600" />
-              )}
-              <span>{singlePageMode ? 'صفحة واحدة' : 'صفحتان'}</span>
-            </button>
-
-            {/* Zoom Controls */}
-            <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 overflow-hidden">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center rounded-lg bg-slate-50 border border-slate-200 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
                 aria-label="تصغير"
-                className="px-2 sm:px-2.5 py-1.5 sm:py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                className="px-2 py-1 text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
-              <span className="hidden sm:inline px-1.5 text-xs font-mono tabular-nums text-slate-700">
-                {Math.round(zoom * 100)}%
-              </span>
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
                 aria-label="تكبير"
-                className="px-2 sm:px-2.5 py-1.5 sm:py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                className="px-2 py-1 text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              aria-label="الخروج من ملء الشاشة"
+              title="الخروج من ملء الشاشة"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>إنهاء</span>
+            </button>
           </div>
         </div>
-      </header>
+      )}
+
+      {/* Clean Subscriber Reader Top Bar: Logo + Book Title + Index Popover + View/Zoom/Fullscreen Controls */}
+      {!isFullscreen && (
+        <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+            {/* Right Zone: Back to Library + Logo + Book Title */}
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => navigate('/library')}
+                title="العودة إلى المكتبة"
+                aria-label="العودة إلى المكتبة"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              {siteSettings.logoUrl ? (
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center p-0.5">
+                  <ResilientImage
+                    src={siteSettings.logoUrl}
+                    alt={siteSettings.siteTitle || 'الشعار'}
+                    compactFallback
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="hidden sm:flex w-9 h-9 rounded-xl bg-slate-100 text-slate-700 items-center justify-center shrink-0">
+                  <BookOpen className="w-4 h-4" />
+                </div>
+              )}
+
+              <h1
+                className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 truncate"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                {config?.title || 'الكتاب التعليمي'}
+              </h1>
+            </div>
+
+            {/* Left Zone: Index Popover + Spread/Single + Zoom + Fullscreen */}
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              {/* Page Index Popover Button (Icon + Page Count only) */}
+              <div ref={indexPopoverRef} className="relative">
+                <button
+                  type="button"
+                  disabled={numPages === 0}
+                  onClick={() => setIndexOpen((o) => !o)}
+                  aria-label="فهرس الصفحات"
+                  title="فهرس الصفحات"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ListOrdered className="w-4 h-4" />
+                  <span className="font-mono tabular-nums text-xs">
+                    {numPages > 0 ? `${currentPage}/${numPages}` : '1/1'}
+                  </span>
+                </button>
+
+                {indexOpen && numPages > 0 && (
+                  <div className="absolute left-0 mt-2 w-64 sm:w-72 max-h-80 overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl p-3 z-50 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700 border-b border-slate-100 pb-2">
+                      <span>فهرس الصفحات</span>
+                      <span className="font-mono text-slate-500">{numPages} صفحة</span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => {
+                        const isCurrent = pageNum === currentPage;
+                        const spotCount = hotspotCountsByPage[pageNum] || 0;
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => {
+                              setCurrentPage(pageNum);
+                              setIndexOpen(false);
+                            }}
+                            className={`relative py-2 rounded-lg text-xs font-mono tabular-nums font-semibold transition-colors cursor-pointer ${
+                              isCurrent
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-slate-50 text-slate-700 hover:bg-slate-200/80 border border-slate-200/80'
+                            }`}
+                          >
+                            {pageNum}
+                            {spotCount > 0 && (
+                              <span
+                                title={`${spotCount} تفاعل`}
+                                className={`absolute top-1 left-1 w-1.5 h-1.5 rounded-full ${
+                                  isCurrent ? 'bg-white' : 'bg-sky-500'
+                                }`}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Single / Two-page toggle (desktop/landscape screens >= md) */}
+              <button
+                type="button"
+                onClick={() => setSinglePageMode((v) => !v)}
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {singlePageMode ? (
+                  <FileText className="w-3.5 h-3.5 text-sky-600" />
+                ) : (
+                  <Columns2 className="w-3.5 h-3.5 text-sky-600" />
+                )}
+                <span>{singlePageMode ? 'صفحة واحدة' : 'صفحتان'}</span>
+              </button>
+
+              {/* Zoom Controls */}
+              <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
+                  aria-label="تصغير"
+                  className="px-2 sm:px-2.5 py-1.5 sm:py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <span className="hidden sm:inline px-1.5 text-xs font-mono tabular-nums text-slate-700">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
+                  aria-label="تكبير"
+                  className="px-2 sm:px-2.5 py-1.5 sm:py-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Fullscreen Reader Button (especially prominent for mobile & tablet) */}
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                aria-label="ملء الشاشة"
+                title="ملء الشاشة"
+                className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-sky-700 shrink-0 cursor-pointer"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </header>
+      )}
 
       {/* Main Book Stage: Tight padding on mobile/tablet so book displays large and clear */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-1 sm:px-3 md:px-6 py-2 sm:py-4">
-        <section id="reader-stage" className="space-y-3">
-          {loadError && (
+      <main
+        className={
+          isFullscreen
+            ? 'flex-1 w-full min-h-0 flex flex-col overflow-auto'
+            : 'flex-1 w-full max-w-7xl mx-auto px-1 sm:px-3 md:px-6 py-2 sm:py-4'
+        }
+      >
+        <section
+          id="reader-stage"
+          className={isFullscreen ? 'flex-1 flex flex-col min-h-0' : 'space-y-3'}
+        >
+          {loadError && !isFullscreen && (
             <div className="mx-1 sm:mx-0 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-4">
               <span>{loadError}</span>
               <button
@@ -553,6 +673,7 @@ export default function App() {
               zoom={zoom}
               showHotspots={siteSettings.defaultShowHotspots}
               currentPage={currentPage}
+              isFullscreen={isFullscreen}
               onPageChange={setCurrentPage}
               onSelectHotspot={setActiveHotspot}
             />
@@ -561,7 +682,7 @@ export default function App() {
       </main>
 
       {/* Icon-Only Social Channels Footer */}
-      <SocialFooter socialLinks={siteSettings.socialLinks} />
+      {!isFullscreen && <SocialFooter socialLinks={siteSettings.socialLinks} />}
 
       <HotspotModal
         key={activeHotspot?.id || 'closed'}

@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycby-FT1jOXD0bYA0davtPJQMHLsDo_NBgHRQkvogcSAPVuYKZQlTw0UXr9NgPqMxtknl/exec';
+  'https://script.google.com/macros/s/AKfycbzyO5AiyEYNzEbOQeCj_dU0biGNnvfl5NN52umwS9TwQUKpdgtPoNi83hBY5K7g9tCQ/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();

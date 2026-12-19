@@ -1,9 +1,29 @@
+export const APPS_SCRIPT_MANIFEST_SNIPPET = `{
+  "timeZone": "Asia/Riyadh",
+  "dependencies": {},
+  "exceptionLogging": "STACKDRIVER",
+  "runtimeVersion": "V8",
+  "oauthScopes": [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive"
+  ],
+  "webapp": {
+    "executeAs": "USER_DEPLOYING",
+    "access": "ANYONE_ANONYMOUS"
+  }
+}`;
+
 export function buildGoogleAppsScriptCode(adminSecret = ''): string {
   const safeSecret = adminSecret.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   return `/**
  * Google Apps Script Backend — Multimedia Flipbook Studio
  * ألصق هذا الكود في: الإضافات (Extensions) -> Apps Script داخل ملف Google Sheets جديد
  * ثم انشره: Deploy -> New deployment -> Web app -> Who has access: Anyone
+ *
+ * مهم جداً لتفعيل رفع الملفات لـ Google Drive (لمرة واحدة فقط):
+ * 1) من القائمة العلوية اختر الدالة authorizeDrive ثم اضغط تشغيل (Run) ووافق على الأذونات.
+ * 2) الخطة البديلة إذا لم تظهر رسالة الأذونات: افتح إعدادات المشروع (الترس) ← فعّل
+ *    "إظهار ملف بيان appsscript.json" ← أضف oauthScopes الخاصة بـ drive و spreadsheets.
  */
 
 const ADMIN_SECRET = '${safeSecret}';
@@ -27,6 +47,27 @@ const BOOKS_HEADERS = [
 
 // الهيكل الأفقي الجديد: صف واحد لكل صفحة في الكتاب، والنقاط تُضاف أفقياً hotspot_1, hotspot_2, ...
 const HOTSPOTS_BASE_HEADERS = ['bookId', 'pageNumber', 'updatedAt'];
+
+/**
+ * شغّل هذه الدالة يدوياً مرة واحدة من داخل محرر Apps Script لمنح صلاحية Google Drive
+ */
+function authorizeDrive() {
+  const root = DriveApp.getRootFolder();
+  Logger.log('Drive authorized successfully: ' + root.getName());
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  Logger.log('Sheet authorized successfully: ' + ss.getName());
+}
+
+function extractDriveFolderId(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  const m = raw.match(/\\/folders\\/([a-zA-Z0-9_-]+)/);
+  if (m && m[1]) return m[1];
+  const m2 = raw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m2 && m2[1]) return m2[1];
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(raw)) return raw;
+  return '';
+}
 
 function jsonResponse(obj) {
   return ContentService
@@ -192,6 +233,7 @@ function readSettingsObject(ss) {
   return {
     siteTitle: String(map.siteTitle || 'مكتبة الكتب التفاعلية'),
     logoUrl: String(map.logoUrl || ''),
+    driveFolderId: String(map.driveFolderId || ''),
     defaultShowHotspots:
       map.defaultShowHotspots === undefined
         ? true
@@ -200,6 +242,21 @@ function readSettingsObject(ss) {
     socialLinks: parseJsonSafe(map.socialLinksJson, []),
     updatedAt: String(map.updatedAt || '')
   };
+}
+
+function resolveUploadFolder(body, ss) {
+  const settings = readSettingsObject(ss);
+  const rawFolderId = extractDriveFolderId(body.folderId || settings.driveFolderId || '');
+  if (rawFolderId) {
+    try {
+      return DriveApp.getFolderById(rawFolderId);
+    } catch (err) {
+      throw new Error('تعذر الوصول لمجلد Drive بالمعرّف المحدد (' + rawFolderId + '). تأكد من صحة المعرّف ومن صلاحية authorizeDrive.');
+    }
+  }
+  const folderName = String(body.folderName || 'Flipbook_Media');
+  const folders = DriveApp.getFoldersByName(folderName);
+  return folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
 }
 
 function doGet(e) {
@@ -312,6 +369,7 @@ function doPost(e) {
       const entries = [
         ['siteTitle', String(settings.siteTitle || 'مكتبة الكتب التفاعلية'), now],
         ['logoUrl', String(settings.logoUrl || ''), now],
+        ['driveFolderId', extractDriveFolderId(settings.driveFolderId || ''), now],
         ['defaultShowHotspots', settings.defaultShowHotspots !== false ? 'true' : 'false', now],
         ['defaultDirection', String(settings.defaultDirection || 'rtl') === 'ltr' ? 'ltr' : 'rtl', now],
         ['socialLinksJson', JSON.stringify(Array.isArray(settings.socialLinks) ? settings.socialLinks : []), now],
@@ -398,7 +456,7 @@ function doPost(e) {
 
     if (action === 'uploadMedia') {
       const rawName = String(body.fileName || ('media-' + Date.now()));
-      const fileName = rawName.replace(/[\\/:*?"<>|]/g, '_');
+      const fileName = rawName.replace(/[\\\\/:*?"<>|]/g, '_');
       const mimeType = String(body.mimeType || '').toLowerCase();
       const base64Data = String(body.base64Data || '');
       const lowerName = fileName.toLowerCase();
@@ -407,10 +465,7 @@ function doPost(e) {
         return jsonResponse({ success: false, error: 'يُسمح برفع الصور والصوتيات وملفات GLB/GLTF فقط' });
       }
 
-      const folderName = String(body.folderName || 'Flipbook_Media');
-      const folders = DriveApp.getFoldersByName(folderName);
-      const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
-
+      const folder = resolveUploadFolder(body, ss);
       const bytes = Utilities.base64Decode(base64Data);
       const effectiveMime = is3d && (!mimeType || mimeType === 'application/octet-stream')
         ? (lowerName.endsWith('.gltf') ? 'model/gltf+json' : 'model/gltf-binary')
@@ -423,6 +478,7 @@ function doPost(e) {
       return jsonResponse({
         success: true,
         fileId: fileId,
+        folderName: folder.getName(),
         viewUrl: 'https://drive.google.com/file/d/' + fileId + '/view',
         directUrl: mimeType.indexOf('image/') === 0
           ? 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1600'

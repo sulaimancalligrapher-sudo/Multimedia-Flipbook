@@ -228,7 +228,7 @@ export async function checkMediaLink(
 
 export async function uploadMediaToDrive(
   token: string,
-  params: { fileName: string; mimeType: string; base64Data: string },
+  params: { fileName: string; mimeType: string; base64Data: string; folderId?: string },
   scriptUrl?: string
 ): Promise<{
   success: boolean;
@@ -245,6 +245,7 @@ export async function uploadMediaToDrive(
       fileName: params.fileName,
       mimeType: params.mimeType,
       base64Data: params.base64Data,
+      ...(params.folderId?.trim() ? { folderId: params.folderId.trim() } : {}),
     },
     scriptUrl
   ) as Promise<{

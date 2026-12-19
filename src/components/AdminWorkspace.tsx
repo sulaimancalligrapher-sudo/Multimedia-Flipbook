@@ -27,7 +27,10 @@ import type {
   SiteSettings,
   SocialIconKey,
 } from '../types/flipbook';
-import { buildGoogleAppsScriptCode } from '../utils/appsScriptTemplate';
+import {
+  APPS_SCRIPT_MANIFEST_SNIPPET,
+  buildGoogleAppsScriptCode,
+} from '../utils/appsScriptTemplate';
 import { resolvePdfFetchUrl } from '../utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from '../utils/pdfEngine';
 import {
@@ -138,6 +141,7 @@ export default function AdminWorkspace({
   const [scriptUrlOverride, setScriptUrlOverride] = useState('');
   const [scriptSecretForTemplate, setScriptSecretForTemplate] = useState('');
   const [copiedScript, setCopiedScript] = useState(false);
+  const [copiedManifest, setCopiedManifest] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [copiedLibraryLink, setCopiedLibraryLink] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<SiteSettings>(siteSettings);
@@ -585,12 +589,14 @@ export default function AdminWorkspace({
     }
     try {
       const base64Data = await fileToBase64(file);
+      const effectiveFolderId = (settingsDraft.driveFolderId || siteSettings.driveFolderId || '').trim();
       const res = await uploadMediaToDrive(
         adminToken,
         {
           fileName: file.name,
           mimeType: file.type || 'application/octet-stream',
           base64Data,
+          ...(effectiveFolderId ? { folderId: effectiveFolderId } : {}),
         },
         scriptUrlOverride
       );
@@ -1529,6 +1535,25 @@ export default function AdminWorkspace({
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  معرّف مجلد حفظ الملفات في Google Drive (اختياري)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={settingsDraft.driveFolderId || ''}
+                  onChange={(e) =>
+                    setSettingsDraft((prev) => ({ ...prev, driveFolderId: e.target.value }))
+                  }
+                  placeholder="مثال: 1AbCdEfGhIjKlMnOpQrStUvWxYz أو رابط المجلد"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
+                />
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  عند إدخال معرّف المجلد (أو رابطه)، تُرفع جميع الأغلفة والصور والصوتيات وملفات 3D داخله مباشرة. وإن تركته فارغاً يُستخدم مجلد <span className="font-mono">Flipbook_Media</span> تلقائياً.
+                </p>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1796,6 +1821,45 @@ export default function AdminWorkspace({
                   <div>ADMIN_PASSCODE=your-admin-password</div>
                   <div>SHEETS_ADMIN_SECRET=optional-matching-secret</div>
                   <div>SESSION_SECRET=any-long-random-string</div>
+                </div>
+              </div>
+
+              {/* Drive Authorization Plan A & Plan B */}
+              <div className="bg-white rounded-2xl border border-amber-200 p-6 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-amber-900">
+                    تفعيل إذن الرفع إلى Google Drive (مرة واحدة)
+                  </h3>
+                </div>
+                <div className="text-xs text-slate-700 space-y-2 leading-relaxed">
+                  <p>
+                    <strong>الخطة الأولى (مباشرة):</strong> داخل محرر Apps Script، اختر الدالة{' '}
+                    <span className="font-mono bg-slate-100 px-1 rounded">authorizeDrive</span> من القائمة العلوية، ثم اضغط <strong>تشغيل (Run)</strong> ووافق على الأذونات، ثم أعد نشر نسخة جديدة.
+                  </p>
+                  <p>
+                    <strong>الخطة الثانية (إذا لم تظهر رسالة الأذونات):</strong> افتح إعدادات المشروع (أيقونة الترس) ← فعّل خيار <strong>إظهار ملف بيان appsscript.json</strong> ← افتحه من القائمة الجانبية واستبدل محتواه بالكود التالي، ثم احفظ وأعد تشغيل{' '}
+                    <span className="font-mono bg-slate-100 px-1 rounded">authorizeDrive</span> ثم انشر نسخة جديدة:
+                  </p>
+                </div>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(APPS_SCRIPT_MANIFEST_SNIPPET);
+                      setCopiedManifest(true);
+                      setTimeout(() => setCopiedManifest(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-semibold hover:bg-amber-700 mb-2 cursor-pointer"
+                  >
+                    {copiedManifest ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedManifest ? 'تم النسخ!' : 'نسخ appsscript.json'}</span>
+                  </button>
+                  <pre
+                    dir="ltr"
+                    className="p-3 rounded-xl bg-slate-950 text-slate-200 text-[11px] font-mono overflow-x-auto leading-relaxed"
+                  >
+                    {APPS_SCRIPT_MANIFEST_SNIPPET}
+                  </pre>
                 </div>
               </div>
             </div>

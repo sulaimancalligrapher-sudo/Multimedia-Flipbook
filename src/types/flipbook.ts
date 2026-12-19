@@ -83,6 +83,7 @@ export interface SocialLinkItem {
 export interface SiteSettings {
   siteTitle: string;
   logoUrl: string;
+  driveFolderId?: string;
   defaultShowHotspots: boolean;
   defaultDirection: ReadingDirection;
   socialLinks: SocialLinkItem[];
