@@ -140,8 +140,39 @@ export default function App() {
   const settingsLoadedRef = useRef<boolean>(false);
   const sessionVerifiedRef = useRef<boolean>(false);
 
+  const modalHistoryPushedRef = useRef<boolean>(false);
+
+  const openHotspotModal = useCallback((spot: HotspotItem) => {
+    setActiveHotspot(spot);
+    if (!modalHistoryPushedRef.current) {
+      window.history.pushState({ ...(window.history.state || {}), flipbookModal: 'hotspot', hotspotId: spot.id }, '');
+      modalHistoryPushedRef.current = true;
+    }
+  }, []);
+
+  const closeHotspotModal = useCallback(() => {
+    if (modalHistoryPushedRef.current) {
+      modalHistoryPushedRef.current = false;
+      setActiveHotspot(null);
+      const st = window.history.state as { flipbookModal?: string } | null;
+      if (st?.flipbookModal === 'hotspot') {
+        window.history.back();
+      }
+      return;
+    }
+    setActiveHotspot(null);
+  }, []);
+
   useEffect(() => {
-    const onPopState = () => setRoute(parseRouteFromLocation());
+    const onPopState = (ev: PopStateEvent) => {
+      const st = ev.state as { flipbookModal?: string } | null;
+      if (modalHistoryPushedRef.current && st?.flipbookModal !== 'hotspot') {
+        modalHistoryPushedRef.current = false;
+        setActiveHotspot(null);
+        return;
+      }
+      setRoute(parseRouteFromLocation());
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -852,7 +883,7 @@ export default function App() {
               currentPage={currentPage}
               isFullscreen={isFullscreen}
               onPageChange={setCurrentPage}
-              onSelectHotspot={setActiveHotspot}
+              onSelectHotspot={openHotspotModal}
             />
           )}
         </section>
@@ -868,7 +899,7 @@ export default function App() {
         subscriber={subscriber}
         subscriberToken={subscriberToken}
         adminToken={adminToken}
-        onClose={() => setActiveHotspot(null)}
+        onClose={closeHotspotModal}
       />
     </div>
   );

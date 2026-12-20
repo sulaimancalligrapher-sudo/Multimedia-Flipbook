@@ -8,6 +8,8 @@ export type HotspotKind =
   | 'model3d'
   | 'exercise'
   | 'interactive_video'
+  | 'image_homework'
+  | 'audio_homework'
   | 'spoke_video';
 
 export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';

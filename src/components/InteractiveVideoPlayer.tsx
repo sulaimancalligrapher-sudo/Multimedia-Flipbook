@@ -57,6 +57,7 @@ interface InteractiveVideoPlayerProps {
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   adminToken?: string | null;
+  mode?: 'full' | 'image' | 'audio';
 }
 
 interface YTPlayerInstance {
@@ -235,8 +236,14 @@ export default function InteractiveVideoPlayer({
   subscriber,
   subscriberToken,
   adminToken,
+  mode = 'full',
 }: InteractiveVideoPlayerProps) {
-  const [activeTab, setActiveTab] = useState<'study' | 'image' | 'audio'>('study');
+  const isStandaloneImage = mode === 'image';
+  const isStandaloneAudio = mode === 'audio';
+  const isFullVideoMode = mode === 'full';
+  const [activeTab, setActiveTab] = useState<'study' | 'image' | 'audio'>(() =>
+    mode === 'image' ? 'image' : mode === 'audio' ? 'audio' : 'study'
+  );
   const [progress, setProgress] = useState<VideoStudentProgress>({
     lessonId: lesson.id,
     topic: lesson.topic,
@@ -337,8 +344,8 @@ export default function InteractiveVideoPlayer({
   );
   const helperImageUrl = useMemo(() => resolveImageUrl(lesson.image), [lesson.image]);
 
-  const showImageTab = lesson.allowUpload !== 'لا';
-  const showAudioTab = lesson.allowRecording !== 'لا';
+  const showImageTab = isStandaloneImage || (isFullVideoMode && lesson.allowUpload !== 'لا');
+  const showAudioTab = isStandaloneAudio || (isFullVideoMode && lesson.allowRecording !== 'لا');
   const isAudioVerifyMode =
     lesson.audioHomeworkMode === 'verify' && Boolean(lesson.audioHomeworkTarget?.trim());
   const isRetryUnlocked =
@@ -445,7 +452,7 @@ export default function InteractiveVideoPlayer({
     setStatusNotice(null);
     setImageFeedback(null);
     setAudioFeedback(null);
-    setActiveTab('study');
+    setActiveTab(isStandaloneImage ? 'image' : isStandaloneAudio ? 'audio' : 'study');
     setProgress({
       lessonId: lesson.id,
       topic: lesson.topic,
@@ -459,8 +466,9 @@ export default function InteractiveVideoPlayer({
     void loadProgress().catch(() => {});
   }, [lesson.id, lesson.retryCount, lesson.title, lesson.topic, loadProgress]);
 
-  // Track fullscreen & mobile/tablet orientation changes (matching spoke-2)
+  // Track fullscreen & mobile/tablet orientation changes (matching spoke-2, video mode only)
   useEffect(() => {
+    if (!isFullVideoMode) return;
     const checkLandscape = () => {
       const landscape = isTouchLandscapeViewport();
       setIsMobileLandscape(landscape);
@@ -494,7 +502,7 @@ export default function InteractiveVideoPlayer({
       window.removeEventListener('orientationchange', checkLandscape);
       document.removeEventListener('fullscreenchange', onFsChange);
     };
-  }, []);
+  }, [isFullVideoMode]);
 
   const stopCamera = useCallback(() => {
     if (cameraStreamRef.current) {
@@ -621,9 +629,9 @@ export default function InteractiveVideoPlayer({
     checkTriggersRef.current = checkTimestampTriggers;
   }, [checkTimestampTriggers]);
 
-  // Mount YouTube IFrame API player once per youtubeId with controls disabled
+  // Mount YouTube IFrame API player once per youtubeId with controls disabled (full video mode only)
   useEffect(() => {
-    if (!youtubeId || useDriveEmbedFallback) {
+    if (!isFullVideoMode || !youtubeId || useDriveEmbedFallback) {
       if (ytPlayerRef.current) {
         try {
           ytPlayerRef.current.destroy();
@@ -714,7 +722,7 @@ export default function InteractiveVideoPlayer({
       }
       ytPlayerRef.current = null;
     };
-  }, [youtubeId, useDriveEmbedFallback]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isFullVideoMode, youtubeId, useDriveEmbedFallback]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Custom player controls
   const playVideo = () => {
@@ -1401,7 +1409,7 @@ export default function InteractiveVideoPlayer({
             </button>
           )}
 
-          {totalQsCount > 0 && (
+          {isFullVideoMode && totalQsCount > 0 && (
             <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-extrabold text-slate-800 whitespace-nowrap font-mono">
               الأسئلة: {answeredCount}/{totalQsCount} • {progress.videoScore}%
             </div>
@@ -1504,7 +1512,8 @@ export default function InteractiveVideoPlayer({
         </div>
       )}
 
-      {/* Main Video Stage with Transparent Shield + Custom Controls */}
+      {/* Main Video Stage with Transparent Shield + Custom Controls (full mode only) */}
+      {isFullVideoMode && (
       <div
         ref={stageWrapperRef}
         className={
@@ -1823,9 +1832,11 @@ export default function InteractiveVideoPlayer({
             </div>
           ))}
       </div>
+      )}
 
-      {/* 3 Companion Tabs Card (exact spoke-2 order) */}
+      {/* 3 Companion Tabs Card (exact spoke-2 order; single focused panel in standalone image/audio modes) */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+        {isFullVideoMode && (
         <div
           className={`grid gap-1 p-1.5 bg-slate-100 border-b border-slate-200 ${
             showImageTab && showAudioTab
@@ -1882,9 +1893,10 @@ export default function InteractiveVideoPlayer({
             </button>
           )}
         </div>
+        )}
 
         <div className="p-4 sm:p-5 space-y-5">
-          {hasAnyProgress && !isFullyCompleted && (
+          {isFullVideoMode && hasAnyProgress && !isFullyCompleted && (
             <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex flex-wrap items-center gap-2">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>هذا الدرس غير مكتمل بعد، المتبقي:</span>

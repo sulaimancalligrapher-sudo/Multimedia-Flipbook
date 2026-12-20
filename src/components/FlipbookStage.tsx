@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import HTMLFlipBook from 'react-pageflip';
 import {
   Box,
+  Camera,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
   Headphones,
   Image as ImageIcon,
   Layers,
+  Mic,
   MonitorPlay,
   Play,
 } from 'lucide-react';
@@ -32,6 +34,10 @@ function getKindIcon(kind: HotspotKind) {
     case 'interactive_video':
     case 'spoke_video':
       return <MonitorPlay className="w-3.5 h-3.5 shrink-0" />;
+    case 'image_homework':
+      return <Camera className="w-3.5 h-3.5 shrink-0" />;
+    case 'audio_homework':
+      return <Mic className="w-3.5 h-3.5 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3.5 h-3.5 shrink-0" />;
     case 'image':

@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Camera,
   ExternalLink,
   Eye,
   Headphones,
   Image as ImageIcon,
   Layers,
   Maximize2,
+  Mic,
   Minimize2,
   MonitorPlay,
   Play,
@@ -76,16 +78,20 @@ export default function HotspotModal({
   const resolvedVideo = resolveVideoSource(hotspot?.videoUrl);
   const resolvedAudio = resolveAudioUrl(hotspot?.audioUrl);
   const resolvedModel3d = resolveModel3dSource(hotspot?.model3dUrl);
+  const isImageHomeworkHotspot = hotspot?.kind === 'image_homework';
+  const isAudioHomeworkHotspot = hotspot?.kind === 'audio_homework';
   const isInteractiveVideoHotspot =
     hotspot?.kind === 'interactive_video' || hotspot?.kind === 'spoke_video';
+  const isLessonLinkedHotspot =
+    isInteractiveVideoHotspot || isImageHomeworkHotspot || isAudioHomeworkHotspot;
   const matchedVideoLesson = useMemo(() => {
-    if (!isInteractiveVideoHotspot) return null;
+    if (!isLessonLinkedHotspot) return null;
     if (hotspot?.videoLessonId) {
       const exact = videoLessons.find((l) => l.id === hotspot.videoLessonId);
       if (exact) return exact;
     }
     return videoLessons[0] || null;
-  }, [isInteractiveVideoHotspot, hotspot?.videoLessonId, videoLessons]);
+  }, [isLessonLinkedHotspot, hotspot?.videoLessonId, videoLessons]);
   const safeExerciseUrl = useMemo(
     () => safeExternalUrl(hotspot?.exercise?.url),
     [hotspot?.exercise?.url]
@@ -93,7 +99,7 @@ export default function HotspotModal({
 
   const hasNonGlbMedia = Boolean(
     hotspot &&
-      !isInteractiveVideoHotspot &&
+      !isLessonLinkedHotspot &&
       (images.length > 0 ||
         resolvedVideo ||
         resolvedAudio ||
@@ -210,8 +216,13 @@ export default function HotspotModal({
       </div>
     ) : null;
 
-  // FULL-HEIGHT NATIVE INTERACTIVE VIDEO MODAL (title-only top bar)
-  if (isInteractiveVideoHotspot) {
+  // FULL-HEIGHT NATIVE LESSON-LINKED MODAL (video / image homework / audio homework, title-only top bar)
+  if (isLessonLinkedHotspot) {
+    const playerMode: 'full' | 'image' | 'audio' = isImageHomeworkHotspot
+      ? 'image'
+      : isAudioHomeworkHotspot
+        ? 'audio'
+        : 'full';
     return (
       <div
         dir="rtl"
@@ -220,10 +231,20 @@ export default function HotspotModal({
         aria-labelledby="hotspot-modal-title"
         className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 sm:p-4 overscroll-contain"
       >
-        <div className="flex flex-col flex-1 min-h-0 w-full max-w-6xl mx-auto bg-white sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
+        <div
+          className={`flex flex-col w-full mx-auto bg-white sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200 ${
+            playerMode === 'full' ? 'flex-1 min-h-0 max-w-6xl' : 'max-h-[92dvh] max-w-2xl my-auto'
+          }`}
+        >
           <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
             <div className="flex items-center gap-2 min-w-0">
-              <MonitorPlay className="w-4 h-4 text-sky-600 shrink-0" />
+              {isImageHomeworkHotspot ? (
+                <Camera className="w-4 h-4 text-sky-600 shrink-0" />
+              ) : isAudioHomeworkHotspot ? (
+                <Mic className="w-4 h-4 text-sky-600 shrink-0" />
+              ) : (
+                <MonitorPlay className="w-4 h-4 text-sky-600 shrink-0" />
+              )}
               <h2
                 id="hotspot-modal-title"
                 className="text-sm sm:text-base font-bold text-slate-900 truncate"
@@ -249,12 +270,13 @@ export default function HotspotModal({
                 subscriber={subscriber}
                 subscriberToken={subscriberToken}
                 adminToken={adminToken}
+                mode={playerMode}
               />
             ) : (
-              <div className="h-full min-h-[280px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
+              <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
                 <MonitorPlay className="w-10 h-10 text-slate-300" />
                 <p className="text-sm font-bold text-slate-800">
-                  لم يُربَط درس فيديو تفاعلي بهذه النقطة بعد
+                  لم يُربَط درس بهذه النقطة بعد
                 </p>
                 <p className="text-xs text-slate-500 max-w-sm">
                   يمكن للمشرف إضافة الدروس من تبويب «الفيديو التفاعلي» ثم اختيار الدرس مباشرة في محرر التفاعلات.

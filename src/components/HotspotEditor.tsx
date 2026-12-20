@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Headphones,
   Image as ImageIcon,
   Layers,
+  Mic,
   MonitorPlay,
   Play,
   Plus,
@@ -40,6 +42,10 @@ function renderPreviewKindIcon(kind: HotspotKind) {
     case 'interactive_video':
     case 'spoke_video':
       return <MonitorPlay className="w-3 h-3 shrink-0" />;
+    case 'image_homework':
+      return <Camera className="w-3 h-3 shrink-0" />;
+    case 'audio_homework':
+      return <Mic className="w-3 h-3 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3 h-3 shrink-0" />;
     case 'image':
@@ -151,10 +157,20 @@ export default function HotspotEditor({
     return videoLessons.find((l) => l.id === selectedHotspot.videoLessonId) || null;
   }, [selectedHotspot?.videoLessonId, videoLessons]);
 
+  const getLessonKindGroup = (kind?: HotspotKind): 'video' | 'image_homework' | 'audio_homework' | null => {
+    if (kind === 'interactive_video' || kind === 'spoke_video') return 'video';
+    if (kind === 'image_homework') return 'image_homework';
+    if (kind === 'audio_homework') return 'audio_homework';
+    return null;
+  };
+
+  const selectedLessonGroup = getLessonKindGroup(selectedHotspot?.kind);
+
   const usedVideoLessonsMap = useMemo(() => {
     const map = new Map<string, { hotspotIds: string[]; pages: number[] }>();
+    if (!selectedLessonGroup) return map;
     for (const hs of hotspots) {
-      if ((hs.kind === 'interactive_video' || hs.kind === 'spoke_video') && hs.videoLessonId) {
+      if (getLessonKindGroup(hs.kind) === selectedLessonGroup && hs.videoLessonId) {
         const prev = map.get(hs.videoLessonId) || { hotspotIds: [], pages: [] };
         prev.hotspotIds.push(hs.id);
         if (!prev.pages.includes(hs.pageNumber)) {
@@ -165,7 +181,7 @@ export default function HotspotEditor({
       }
     }
     return map;
-  }, [hotspots]);
+  }, [hotspots, selectedLessonGroup]);
 
   const usedLessonsCount = useMemo(() => {
     return videoLessons.filter((l) => usedVideoLessonsMap.has(l.id)).length;
@@ -594,12 +610,18 @@ export default function HotspotEditor({
                   }
                   onChange={(e) => {
                     const nextKind = e.target.value as HotspotKind;
+                    const nextGroup = getLessonKindGroup(nextKind);
                     if (
-                      nextKind === 'interactive_video' &&
+                      nextGroup &&
                       !selectedHotspot.videoLessonId &&
                       videoLessons.length > 0
                     ) {
-                      const firstUnused = videoLessons.find((l) => !usedVideoLessonsMap.has(l.id));
+                      const usedInNextGroup = new Set(
+                        hotspots
+                          .filter((hs) => getLessonKindGroup(hs.kind) === nextGroup && hs.videoLessonId)
+                          .map((hs) => hs.videoLessonId as string)
+                      );
+                      const firstUnused = videoLessons.find((l) => !usedInNextGroup.has(l.id));
                       updateSelected({
                         kind: nextKind,
                         videoLessonId: (firstUnused || videoLessons[0]).id,
@@ -614,6 +636,8 @@ export default function HotspotEditor({
                   <option value="image">تكبير / صور شرح</option>
                   <option value="video">تشغيل فيديو</option>
                   <option value="interactive_video">فيديو تفاعلي</option>
+                  <option value="image_homework">تصوير صورة (واجب مرتبط بدرس)</option>
+                  <option value="audio_homework">تسجيل صوت (واجب مرتبط بدرس)</option>
                   <option value="audio">تشغيل صوت</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
                   <option value="exercise">رابط خارجي لتمرين</option>
@@ -638,13 +662,24 @@ export default function HotspotEditor({
               </div>
             </div>
 
-            {(selectedHotspot.kind === 'interactive_video' ||
-              selectedHotspot.kind === 'spoke_video') && (
+            {selectedLessonGroup && (
               <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
-                    <MonitorPlay className="w-4 h-4 text-sky-700 shrink-0" />
-                    <span>اختر درس الفيديو التفاعلي</span>
+                    {selectedLessonGroup === 'image_homework' ? (
+                      <Camera className="w-4 h-4 text-sky-700 shrink-0" />
+                    ) : selectedLessonGroup === 'audio_homework' ? (
+                      <Mic className="w-4 h-4 text-sky-700 shrink-0" />
+                    ) : (
+                      <MonitorPlay className="w-4 h-4 text-sky-700 shrink-0" />
+                    )}
+                    <span>
+                      {selectedLessonGroup === 'image_homework'
+                        ? 'اختر عنوان الدرس لحفظ الصورة في صفه'
+                        : selectedLessonGroup === 'audio_homework'
+                          ? 'اختر عنوان الدرس لحفظ الصوت في صفه'
+                          : 'اختر درس الفيديو التفاعلي'}
+                    </span>
                   </label>
                   {videoLessons.length > 0 && (
                     <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
@@ -660,20 +695,16 @@ export default function HotspotEditor({
                         const qCount =
                           (lesson.questions?.length || 0) + (lesson.audioQuestions?.length || 0);
                         const isSelectedHere = selectedHotspot.videoLessonId === lesson.id;
-                        const usage = usedVideoLessonsMap.get(lesson.id);
-                        const otherPages = usage
-                          ? hotspots
-                              .filter(
-                                (hs) =>
-                                  hs.id !== selectedHotspot.id &&
-                                  (hs.kind === 'interactive_video' ||
-                                    hs.kind === 'spoke_video') &&
-                                  hs.videoLessonId === lesson.id
-                              )
-                              .map((hs) => hs.pageNumber)
-                              .filter((p, idx, arr) => arr.indexOf(p) === idx)
-                              .sort((a, b) => a - b)
-                          : [];
+                        const otherPages = hotspots
+                          .filter(
+                            (hs) =>
+                              hs.id !== selectedHotspot.id &&
+                              getLessonKindGroup(hs.kind) === selectedLessonGroup &&
+                              hs.videoLessonId === lesson.id
+                          )
+                          .map((hs) => hs.pageNumber)
+                          .filter((p, idx, arr) => arr.indexOf(p) === idx)
+                          .sort((a, b) => a - b);
                         const isUsedElsewhere = otherPages.length > 0;
 
                         return (
@@ -713,7 +744,17 @@ export default function HotspotEditor({
                                   }`}
                                 >
                                   {lesson.topic ? `${lesson.topic}` : 'بدون موضوع'}
-                                  {qCount > 0 ? ` • ${qCount} سؤال` : ' • بدون أسئلة'}
+                                  {selectedLessonGroup === 'video'
+                                    ? qCount > 0
+                                      ? ` • ${qCount} سؤال`
+                                      : ' • بدون أسئلة'
+                                    : selectedLessonGroup === 'audio_homework'
+                                      ? lesson.audioHomeworkMode === 'verify'
+                                        ? ' • تحقق تلقائي من النطق'
+                                        : ' • تسجيل حر'
+                                      : lesson.uploadTitle
+                                        ? ` • ${lesson.uploadTitle}`
+                                        : ' • عمود الصورة'}
                                 </div>
                               </div>
                             </div>
@@ -749,20 +790,40 @@ export default function HotspotEditor({
 
                     {selectedVideoLesson && (
                       <p className="text-[11px] text-sky-900 bg-white/75 border border-sky-200 rounded-lg px-2.5 py-2 leading-relaxed">
-                        سيفتح الدرس «<strong>{selectedVideoLesson.title}</strong>» مباشرة داخل نافذة الكتاب
-                        {selectedVideoLesson.questions.length > 0
-                          ? ` مع ${selectedVideoLesson.questions.length} سؤال فيديو`
-                          : ''}
-                        {selectedVideoLesson.audioQuestions.length > 0
-                          ? ` و${selectedVideoLesson.audioQuestions.length} سؤال صوتي`
-                          : ''}
-                        .
+                        {selectedLessonGroup === 'image_homework' ? (
+                          <>
+                            ستُرفع الصورة وتُحفظ مباشرة في صف الدرس «
+                            <strong>{selectedVideoLesson.title}</strong>» داخل عمود الصورة في ورقة{' '}
+                            <strong>فيديو_الإجابات</strong>.
+                          </>
+                        ) : selectedLessonGroup === 'audio_homework' ? (
+                          <>
+                            سيُرفع التسجيل الصوتي ويُحفظ مباشرة في صف الدرس «
+                            <strong>{selectedVideoLesson.title}</strong>» داخل عمود الصوت في ورقة{' '}
+                            <strong>فيديو_الإجابات</strong>
+                            {selectedVideoLesson.audioHomeworkMode === 'verify'
+                              ? ' مع تفعيل التدقيق التلقائي للنطق.'
+                              : '.'}
+                          </>
+                        ) : (
+                          <>
+                            سيفتح الدرس «<strong>{selectedVideoLesson.title}</strong>» مباشرة داخل
+                            نافذة الكتاب
+                            {selectedVideoLesson.questions.length > 0
+                              ? ` مع ${selectedVideoLesson.questions.length} سؤال فيديو`
+                              : ''}
+                            {selectedVideoLesson.audioQuestions.length > 0
+                              ? ` و${selectedVideoLesson.audioQuestions.length} سؤال صوتي`
+                              : ''}
+                            .
+                          </>
+                        )}
                       </p>
                     )}
                   </>
                 ) : (
                   <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 leading-relaxed">
-                    لا توجد دروس فيديو تفاعلي محفوظة بعد. أضف درسك الأول من تبويب{' '}
+                    لا توجد دروس محفوظة بعد. أضف درساً من تبويب{' '}
                     <strong>«الفيديو التفاعلي»</strong> في أعلى لوحة التحكم ليظهر هنا.
                   </p>
                 )}
