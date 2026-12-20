@@ -1,19 +1,33 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowLeft,
   Award,
+  BookOpen,
+  Camera,
   CheckCircle2,
+  Clock,
   ExternalLink,
-  Headphones,
+  HelpCircle,
   Image as ImageIcon,
-  Layers,
+  Loader2,
+  Lock,
+  Maximize2,
   Mic,
+  Minimize2,
   Pause,
   Play,
+  RefreshCw,
+  RotateCcw,
+  Send,
   Square,
+  SwitchCamera,
   Upload,
   Volume2,
+  VolumeX,
   X,
   XCircle,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   SubscriberProfile,
@@ -23,7 +37,13 @@ import type {
   VideoStudentProgress,
   VideoTimestampQuestion,
 } from '../types/flipbook';
-import { resolveAudioUrl, resolveVideoSource } from '../utils/mediaLinks';
+import {
+  detectSpeechPulseAnalysis,
+  getSupportedAudioMimeType,
+  isSpeechRecognitionSupported,
+  verifyVideoAudioPronunciation,
+} from '../utils/arabicSpeechVerify';
+import { resolveAudioUrl, resolveImageUrl, resolveVideoSource } from '../utils/mediaLinks';
 import {
   completeVideoLesson,
   fetchVideoProgress,
@@ -39,6 +59,45 @@ interface InteractiveVideoPlayerProps {
   adminToken?: string | null;
 }
 
+interface YTPlayerInstance {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (sec: number, allowSeekAhead?: boolean) => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  setVolume: (vol: number) => void;
+  mute: () => void;
+  unMute: () => void;
+  destroy: () => void;
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript?: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal?: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike | undefined;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex?: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
 declare global {
   interface Window {
     YT?: {
@@ -46,6 +105,8 @@ declare global {
         el: HTMLElement | string,
         opts: {
           videoId: string;
+          width?: string;
+          height?: string;
           playerVars?: Record<string, string | number>;
           events?: {
             onReady?: (e: { target: YTPlayerInstance }) => void;
@@ -59,15 +120,6 @@ declare global {
   }
 }
 
-interface YTPlayerInstance {
-  playVideo: () => void;
-  pauseVideo: () => void;
-  seekTo: (sec: number, allowSeekAhead?: boolean) => void;
-  getCurrentTime: () => number;
-  getDuration: () => number;
-  destroy: () => void;
-}
-
 let ytApiPromise: Promise<void> | null = null;
 function loadYouTubeIframeApi(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
@@ -79,10 +131,12 @@ function loadYouTubeIframeApi(): Promise<void> {
       if (prev) prev();
       resolve();
     };
-    const script = document.createElement('script');
-    script.src = 'https://www.youtube.com/iframe_api';
-    script.async = true;
-    document.head.appendChild(script);
+    if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+      const script = document.createElement('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.async = true;
+      document.head.appendChild(script);
+    }
   });
   return ytApiPromise;
 }
@@ -91,16 +145,44 @@ function extractYouTubeId(url?: string): string | null {
   const raw = String(url || '').trim();
   if (!raw) return null;
   const m =
-    raw.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/) ||
-    null;
+    raw.match(
+      /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/
+    ) || null;
   return m ? m[1] : null;
 }
 
-function formatSeconds(sec: number): string {
-  const total = Math.max(0, Math.floor(sec));
+function extractDriveFileId(url?: string): string | null {
+  const raw = String(url || '').trim();
+  if (!raw) return null;
+  const m = raw.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || raw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : null;
+}
+
+function formatTime(sec: number): string {
+  const total = Math.max(0, Math.floor(sec || 0));
   const m = Math.floor(total / 60);
   const s = total % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function getAnsweredEntry(
+  answered: Record<string, VideoAnsweredQuestionEntry>,
+  type: 'video' | 'audio',
+  q: VideoTimestampQuestion,
+  idx: number
+): VideoAnsweredQuestionEntry | undefined {
+  return (
+    answered[`${type}:${q.id}`] ||
+    answered[`${type === 'audio' ? 'aq' : 'vq'}_${idx}`] ||
+    answered[q.id]
+  );
+}
+
+interface PronunciationState {
+  status: 'pass' | 'warn' | 'unsupported';
+  spoken: string;
+  score: number;
+  noSpeech?: boolean;
 }
 
 export default function InteractiveVideoPlayer({
@@ -122,102 +204,275 @@ export default function InteractiveVideoPlayer({
   });
   const [correction, setCorrection] = useState<VideoCorrectionEntry | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [refreshingSync, setRefreshingSync] = useState(false);
+  const [showCorrections, setShowCorrections] = useState(false);
+  const [zoomedImg, setZoomedImg] = useState<string | null>(null);
 
-  // Playback & anti-seek
-  const ytContainerRef = useRef<HTMLDivElement | null>(null);
+  // Stage / fullscreen / playback
+  const stageWrapperRef = useRef<HTMLDivElement | null>(null);
+  const ytHostRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const htmlVideoRef = useRef<HTMLVideoElement | null>(null);
+  const explainAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [useDriveEmbedFallback, setUseDriveEmbedFallback] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [maxWatchedTime, setMaxWatchedTime] = useState(0);
-  const [seekWarning, setSeekWarning] = useState<string | null>(null);
+  const [volume, setVolume] = useState(100);
+  const [isMuted, setIsMuted] = useState(false);
+  const [seekNotice, setSeekNotice] = useState<string | null>(null);
 
   // Active timestamped question modal
   const [activeQuestion, setActiveQuestion] = useState<{
     question: VideoTimestampQuestion;
     type: 'video' | 'audio';
     key: string;
+    index: number;
   } | null>(null);
-  const [selectedOption, setSelectedOption] = useState<string>('');
-  const [feedback, setFeedback] = useState<{ isCorrect: boolean; correctAnswer: string } | null>(null);
+  const [selectedOption, setSelectedOption] = useState('');
+  const [textAnswer, setTextAnswer] = useState('');
+  const [submittedModalState, setSubmittedModalState] = useState<{
+    answer: string;
+    isCorrect: boolean | null;
+  } | null>(null);
+  const [playingQuestionAudio, setPlayingQuestionAudio] = useState(false);
+  const questionAudioRef = useRef<HTMLAudioElement | null>(null);
   const triggeredKeysRef = useRef<Set<string>>(new Set());
 
-  // Homework upload & voice recording
+  // Image Homework + Live Camera
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
+  const [capturedImageData, setCapturedImageData] = useState<string | null>(null);
+  const [capturedImageMime, setCapturedImageMime] = useState('image/jpeg');
   const [uploadingImage, setUploadingImage] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
-  const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
-  const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [imageFeedback, setImageFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [retryImageReplaced, setRetryImageReplaced] = useState(false);
+
+  // Audio Homework + Speech Verification
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
+  const audioChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
-  const [submittingLesson, setSubmittingLesson] = useState(false);
-  const [showCorrections, setShowCorrections] = useState(false);
+  const speechRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const finalTranscriptRef = useRef('');
+  const interimTranscriptRef = useRef('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordElapsed, setRecordElapsed] = useState(0);
+  const [recordedAudioBlob, setRecordedAudioBlob] = useState<Blob | null>(null);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [isVerifyingPronunciation, setIsVerifyingPronunciation] = useState(false);
+  const [pronunciationResult, setPronunciationResult] = useState<PronunciationState | null>(null);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [audioFeedback, setAudioFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [retryAudioReplaced, setRetryAudioReplaced] = useState(false);
+
+  // Lesson completion
+  const [completing, setCompleting] = useState(false);
 
   const youtubeId = useMemo(() => extractYouTubeId(lesson.videoUrl), [lesson.videoUrl]);
   const resolvedVideo = useMemo(() => resolveVideoSource(lesson.videoUrl), [lesson.videoUrl]);
+  const driveEmbedUrl = useMemo(() => {
+    const id = extractDriveFileId(lesson.videoUrl);
+    return id ? `https://drive.google.com/file/d/${id}/preview` : null;
+  }, [lesson.videoUrl]);
   const resolvedExplainAudio = useMemo(
     () => resolveAudioUrl(lesson.explainSound),
     [lesson.explainSound]
   );
+  const helperImageUrl = useMemo(() => resolveImageUrl(lesson.image), [lesson.image]);
 
-  // Load saved progress & corrections from our own Google Sheets
+  const showImageTab = lesson.allowUpload !== 'لا';
+  const showAudioTab = lesson.allowRecording !== 'لا';
+  const isAudioVerifyMode =
+    lesson.audioHomeworkMode === 'verify' && Boolean(lesson.audioHomeworkTarget?.trim());
+  const isRetryUnlocked =
+    progress.completed === 'إعادة' ||
+    Number(lesson.retryCount || 0) > Number(progress.retryResetCount ?? lesson.retryCount ?? 0);
+
+  const allVideoQsAnswered = useMemo(() => {
+    if (lesson.questions.length === 0) return true;
+    return lesson.questions.every((q, idx) =>
+      Boolean(getAnsweredEntry(progress.answeredQuestions, 'video', q, idx))
+    );
+  }, [lesson.questions, progress.answeredQuestions]);
+
+  const answeredVideoCount = useMemo(() => {
+    return lesson.questions.filter((q, idx) =>
+      Boolean(getAnsweredEntry(progress.answeredQuestions, 'video', q, idx))
+    ).length;
+  }, [lesson.questions, progress.answeredQuestions]);
+
+  const answeredAudioCount = useMemo(() => {
+    return lesson.audioQuestions.filter((q, idx) =>
+      Boolean(getAnsweredEntry(progress.answeredQuestions, 'audio', q, idx))
+    ).length;
+  }, [lesson.audioQuestions, progress.answeredQuestions]);
+
+  const totalQsCount = lesson.questions.length + lesson.audioQuestions.length;
+  const answeredCount = answeredVideoCount + answeredAudioCount;
+
+  const videoDone = progress.completed === 'تم' || progress.completed === 'فيديو_تم';
+  const imageDone = Boolean(progress.imageLink);
+  const audioDone = Boolean(progress.recordingLink);
+  const isFullyCompleted =
+    (progress.completed === 'تم' || progress.completed === 'فيديو_تم') &&
+    (!showImageTab || imageDone) &&
+    (!showAudioTab || audioDone);
+  const hasAnyProgress =
+    answeredCount > 0 || imageDone || audioDone || Boolean(progress.completed);
+
+  // Seek stays locked on first watch until all video timestamp questions are answered or lesson done
+  const isSeekLocked =
+    lesson.questions.length > 0 && !allVideoQsAnswered && progress.completed !== 'تم';
+
+  // Keep refs updated so YouTube interval never suffers stale closures
+  const isSeekLockedRef = useRef(isSeekLocked);
+  const maxWatchedRef = useRef(maxWatchedTime);
+  const activeQuestionRef = useRef(activeQuestion);
+  const progressRef = useRef(progress);
   useEffect(() => {
-    let cancelled = false;
+    isSeekLockedRef.current = isSeekLocked;
+  }, [isSeekLocked]);
+  useEffect(() => {
+    maxWatchedRef.current = maxWatchedTime;
+  }, [maxWatchedTime]);
+  useEffect(() => {
+    activeQuestionRef.current = activeQuestion;
+  }, [activeQuestion]);
+  useEffect(() => {
+    progressRef.current = progress;
+  }, [progress]);
+
+  const loadProgress = useCallback(async () => {
+    if (!subscriberToken && !adminToken) return;
+    const res = await fetchVideoProgress(subscriberToken, adminToken);
+    if (!res.success) return;
+    const found = res.answers.find((a) => a.lessonId === lesson.id);
+    if (found) {
+      const merged: VideoStudentProgress = {
+        lessonId: lesson.id,
+        topic: found.topic || lesson.topic,
+        title: found.title || lesson.title,
+        completed: found.completed || '',
+        videoScore: Number(found.videoScore) || 0,
+        explainAudioScore: Number(found.explainAudioScore) || 0,
+        answeredQuestions: found.answeredQuestions || {},
+        retryResetCount: found.retryResetCount ?? lesson.retryCount,
+        imageLink: found.imageLink,
+        recordingLink: found.recordingLink,
+        updatedAt: found.updatedAt,
+      };
+      setProgress(merged);
+      Object.keys(merged.answeredQuestions).forEach((k) => triggeredKeysRef.current.add(k));
+    }
+    const corr = res.corrections.find((c) => c.lessonTitle.trim() === lesson.title.trim());
+    setCorrection(corr || null);
+  }, [adminToken, lesson.id, lesson.retryCount, lesson.title, lesson.topic, subscriberToken]);
+
+  // Reset state when switching lesson
+  useEffect(() => {
     triggeredKeysRef.current.clear();
     setActiveQuestion(null);
     setMaxWatchedTime(0);
+    maxWatchedRef.current = 0;
     setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(false);
+    setUseDriveEmbedFallback(false);
+    setRetryImageReplaced(false);
+    setRetryAudioReplaced(false);
+    setCapturedImageData(null);
+    setRecordedAudioBlob(null);
+    setRecordedAudioUrl(null);
+    setPronunciationResult(null);
+    setLiveTranscript('');
+    setStatusNotice(null);
+    setImageFeedback(null);
+    setAudioFeedback(null);
+    setActiveTab('study');
+    setProgress({
+      lessonId: lesson.id,
+      topic: lesson.topic,
+      title: lesson.title,
+      completed: '',
+      videoScore: 0,
+      explainAudioScore: 0,
+      answeredQuestions: {},
+      retryResetCount: lesson.retryCount,
+    });
+    void loadProgress().catch(() => {});
+  }, [lesson.id, lesson.retryCount, lesson.title, lesson.topic, loadProgress]);
 
-    if (!subscriberToken && !adminToken) return;
-    fetchVideoProgress(subscriberToken, adminToken)
-      .then((res) => {
-        if (cancelled || !res.success) return;
-        const found = res.answers.find((a) => a.lessonId === lesson.id);
-        if (found) {
-          setProgress({
-            lessonId: lesson.id,
-            topic: found.topic || lesson.topic,
-            title: found.title || lesson.title,
-            completed: found.completed || '',
-            videoScore: Number(found.videoScore) || 0,
-            explainAudioScore: Number(found.explainAudioScore) || 0,
-            answeredQuestions: found.answeredQuestions || {},
-            retryResetCount: found.retryResetCount ?? lesson.retryCount,
-            imageLink: found.imageLink,
-            recordingLink: found.recordingLink,
-            updatedAt: found.updatedAt,
-          });
-          Object.keys(found.answeredQuestions || {}).forEach((k) =>
-            triggeredKeysRef.current.add(k)
-          );
-        }
-        const corr = res.corrections.find(
-          (c) => c.lessonTitle.trim() === lesson.title.trim()
-        );
-        if (corr) setCorrection(corr);
-      })
-      .catch(() => {
-        // ignore transient error
-      });
-
-    return () => {
-      cancelled = true;
+  // Track fullscreen changes
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
     };
-  }, [lesson.id, lesson.title, lesson.topic, lesson.retryCount, subscriberToken, adminToken]);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      cameraStreamRef.current = null;
+    }
+    setIsCameraOpen(false);
+  }, []);
+
+  const stopSpeechRecognizer = useCallback(() => {
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.onresult = null;
+        speechRecRef.current.onerror = null;
+        speechRecRef.current.onend = null;
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+    }
+  }, []);
+
+  // Cleanup camera, recorder, speech recognizer, and object URLs on unmount
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      stopSpeechRecognizer();
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      mediaRecorderRef.current?.stream?.getTracks?.().forEach((t) => t.stop());
+      if (questionAudioRef.current) {
+        questionAudioRef.current.pause();
+        questionAudioRef.current = null;
+      }
+    };
+  }, [stopCamera, stopSpeechRecognizer]);
+
+  useEffect(() => {
+    return () => {
+      if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+    };
+  }, [recordedAudioUrl]);
+
+  // Stop camera when leaving image tab
+  useEffect(() => {
+    if (activeTab !== 'image') stopCamera();
+  }, [activeTab, stopCamera]);
 
   const computeScores = useCallback(
     (answered: Record<string, VideoAnsweredQuestionEntry>) => {
       const calc = (list: VideoTimestampQuestion[], type: 'video' | 'audio') => {
         if (list.length === 0) return 0;
         let correct = 0;
-        for (const q of list) {
-          const key = `${type}:${q.id}`;
-          if (answered[key]?.isCorrect) correct++;
-        }
+        list.forEach((q, idx) => {
+          const entry = getAnsweredEntry(answered, type, q, idx);
+          if (entry?.isCorrect) correct++;
+        });
         return Math.round((correct / list.length) * 100);
       };
       return {
@@ -225,60 +480,115 @@ export default function InteractiveVideoPlayer({
         explainAudioScore: calc(lesson.audioQuestions, 'audio'),
       };
     },
-    [lesson.questions, lesson.audioQuestions]
+    [lesson.audioQuestions, lesson.questions]
   );
+
+  const showSeekWarning = useCallback((msg: string) => {
+    setSeekNotice(msg);
+    window.setTimeout(() => setSeekNotice((prev) => (prev === msg ? null : prev)), 2800);
+  }, []);
 
   const checkTimestampTriggers = useCallback(
     (sec: number, type: 'video' | 'audio') => {
-      if (activeQuestion) return;
+      if (activeQuestionRef.current) return;
       const list = type === 'video' ? lesson.questions : lesson.audioQuestions;
-      for (const q of list) {
+      const answered = progressRef.current.answeredQuestions;
+
+      for (let i = 0; i < list.length; i++) {
+        const q = list[i];
         const key = `${type}:${q.id}`;
-        if (triggeredKeysRef.current.has(key) || progress.answeredQuestions[key]) continue;
+        const legacyKey = `${type === 'audio' ? 'aq' : 'vq'}_${i}`;
+        if (
+          triggeredKeysRef.current.has(key) ||
+          triggeredKeysRef.current.has(legacyKey) ||
+          getAnsweredEntry(answered, type, q, i)
+        ) {
+          continue;
+        }
         if (sec >= Number(q.time || 0)) {
           triggeredKeysRef.current.add(key);
           if (type === 'video') {
             ytPlayerRef.current?.pauseVideo?.();
-            videoRef.current?.pause();
+            htmlVideoRef.current?.pause();
           } else {
-            audioRef.current?.pause();
+            explainAudioRef.current?.pause();
           }
           setIsPlaying(false);
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
           setSelectedOption('');
-          setFeedback(null);
-          setActiveQuestion({ question: q, type, key });
+          setTextAnswer('');
+          setSubmittedModalState(null);
+          setActiveQuestion({ question: q, type, key, index: i });
           break;
         }
       }
     },
-    [activeQuestion, lesson.audioQuestions, lesson.questions, progress.answeredQuestions]
+    [lesson.audioQuestions, lesson.questions]
   );
 
-  // YouTube IFrame API setup & polling
+  const checkTriggersRef = useRef(checkTimestampTriggers);
   useEffect(() => {
-    if (!youtubeId || !ytContainerRef.current) return;
-    let disposed = false;
+    checkTriggersRef.current = checkTimestampTriggers;
+  }, [checkTimestampTriggers]);
+
+  // Mount YouTube IFrame API player once per youtubeId with controls disabled
+  useEffect(() => {
+    if (!youtubeId || useDriveEmbedFallback) {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        ytPlayerRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
     let pollId: number | null = null;
 
     void loadYouTubeIframeApi().then(() => {
-      if (disposed || !ytContainerRef.current || !window.YT?.Player) return;
-      ytPlayerRef.current = new window.YT.Player(ytContainerRef.current, {
+      if (cancelled || !ytHostRef.current || !window.YT?.Player) return;
+      ytHostRef.current.innerHTML = '';
+      const targetDiv = document.createElement('div');
+      ytHostRef.current.appendChild(targetDiv);
+
+      ytPlayerRef.current = new window.YT.Player(targetDiv, {
         videoId: youtubeId,
+        width: '100%',
+        height: '100%',
         playerVars: {
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
+          iv_load_policy: 3,
           enablejsapi: 1,
         },
         events: {
-          onReady: (e) => {
-            setDuration(e.target.getDuration() || 0);
+          onReady: (ev) => {
+            if (cancelled) return;
+            const dur = Number(ev.target.getDuration?.() || 0);
+            if (dur > 0) setDuration(dur);
+            try {
+              ev.target.setVolume(isMuted ? 0 : volume);
+            } catch {
+              // ignore
+            }
           },
-          onStateChange: (e) => {
-            const state = window.YT?.PlayerState;
-            if (state && e.data === state.PLAYING) {
+          onStateChange: (ev) => {
+            if (cancelled) return;
+            const YTState = window.YT?.PlayerState;
+            if (YTState && ev.data === YTState.PLAYING) {
               setIsPlaying(true);
-            } else {
+              const dur = Number(ev.target.getDuration?.() || 0);
+              if (dur > 0) setDuration(dur);
+            } else if (YTState && (ev.data === YTState.PAUSED || ev.data === YTState.ENDED)) {
               setIsPlaying(false);
             }
           },
@@ -291,23 +601,23 @@ export default function InteractiveVideoPlayer({
         const t = Number(p.getCurrentTime?.() || 0);
         const d = Number(p.getDuration?.() || 0);
         if (d > 0) setDuration(d);
-        setMaxWatchedTime((prev) => {
-          // Anti-seek forward lock for YouTube
-          if (t > prev + 2.5 && progress.completed !== 'تم') {
-            p.seekTo(prev, true);
-            setSeekWarning('يرجى مشاهدة الفيديو بالترتيب قبل التقديم.');
-            window.setTimeout(() => setSeekWarning(null), 2200);
-            return prev;
-          }
-          setCurrentTime(t);
-          checkTimestampTriggers(t, 'video');
-          return Math.max(prev, t);
-        });
-      }, 450);
+
+        if (isSeekLockedRef.current && t > maxWatchedRef.current + 2.5) {
+          p.seekTo(maxWatchedRef.current, true);
+          showSeekWarning('لا يمكن تقديم الفيديو في المشاهدة الأولى قبل الإجابة على الأسئلة الزمنية.');
+          return;
+        }
+        setCurrentTime(t);
+        if (t > maxWatchedRef.current) {
+          maxWatchedRef.current = t;
+          setMaxWatchedTime(t);
+        }
+        checkTriggersRef.current(t, 'video');
+      }, 350);
     });
 
     return () => {
-      disposed = true;
+      cancelled = true;
       if (pollId) window.clearInterval(pollId);
       try {
         ytPlayerRef.current?.destroy?.();
@@ -316,28 +626,141 @@ export default function InteractiveVideoPlayer({
       }
       ytPlayerRef.current = null;
     };
-  }, [youtubeId, progress.completed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [youtubeId, useDriveEmbedFallback]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Cleanup audio recorder on unmount
-  useEffect(() => {
-    return () => {
-      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
-      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-      mediaRecorderRef.current?.stream?.getTracks?.().forEach((t) => t.stop());
-    };
-  }, [recordedUrl]);
+  // Custom player controls
+  const playVideo = () => {
+    if (youtubeId && ytPlayerRef.current) {
+      ytPlayerRef.current.playVideo();
+      setIsPlaying(true);
+    } else if (htmlVideoRef.current) {
+      htmlVideoRef.current.play().catch(() => {});
+      setIsPlaying(true);
+    }
+  };
+
+  const pauseVideo = () => {
+    if (youtubeId && ytPlayerRef.current) {
+      ytPlayerRef.current.pauseVideo();
+      setIsPlaying(false);
+    } else if (htmlVideoRef.current) {
+      htmlVideoRef.current.pause();
+      setIsPlaying(false);
+    }
+  };
+
+  const togglePlayPause = () => {
+    if (isPlaying) pauseVideo();
+    else playVideo();
+  };
+
+  const seekVideoTo = (targetSec: number) => {
+    const clamped = Math.max(0, Math.min(duration || targetSec, targetSec));
+    if (isSeekLocked && clamped > maxWatchedRef.current + 0.5) {
+      showSeekWarning('لا يمكن تقديم الفيديو في المشاهدة الأولى قبل الإجابة على الأسئلة الزمنية.');
+      return;
+    }
+    if (youtubeId && ytPlayerRef.current) {
+      ytPlayerRef.current.seekTo(clamped, true);
+    } else if (htmlVideoRef.current) {
+      htmlVideoRef.current.currentTime = clamped;
+    }
+    setCurrentTime(clamped);
+  };
+
+  const handleVolumeChange = (val: number) => {
+    setVolume(val);
+    setIsMuted(val === 0);
+    if (youtubeId && ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.setVolume(val);
+        if (val === 0) ytPlayerRef.current.mute();
+        else ytPlayerRef.current.unMute();
+      } catch {
+        // ignore
+      }
+    } else if (htmlVideoRef.current) {
+      htmlVideoRef.current.volume = val / 100;
+      htmlVideoRef.current.muted = val === 0;
+    }
+  };
+
+  const toggleMute = () => {
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    if (youtubeId && ytPlayerRef.current) {
+      try {
+        if (nextMuted) ytPlayerRef.current.mute();
+        else ytPlayerRef.current.unMute();
+      } catch {
+        // ignore
+      }
+    } else if (htmlVideoRef.current) {
+      htmlVideoRef.current.muted = nextMuted;
+    }
+  };
+
+  const toggleFullscreen = () => {
+    if (!stageWrapperRef.current) return;
+    if (!document.fullscreenElement) {
+      stageWrapperRef.current.requestFullscreen?.().catch(() => {
+        setIsFullscreen(true);
+      });
+    } else {
+      document.exitFullscreen?.().catch(() => {
+        setIsFullscreen(false);
+      });
+    }
+  };
+
+  // Timestamp Question Modal actions
+  const handleCloseQuestionModal = () => {
+    const qType = activeQuestion?.type;
+    if (questionAudioRef.current) {
+      questionAudioRef.current.pause();
+      questionAudioRef.current = null;
+      setPlayingQuestionAudio(false);
+    }
+    setActiveQuestion(null);
+    setSubmittedModalState(null);
+    if (qType === 'video') {
+      playVideo();
+    } else if (qType === 'audio') {
+      explainAudioRef.current?.play().catch(() => {});
+    }
+  };
+
+  const handleRewatchBeforeQuestion = () => {
+    if (!activeQuestion) return;
+    const { type, key, question } = activeQuestion;
+    triggeredKeysRef.current.delete(key);
+    const backTo = Math.max(0, Number(question.time || 0) - 10);
+    setActiveQuestion(null);
+    setSubmittedModalState(null);
+    if (type === 'video') {
+      seekVideoTo(backTo);
+      playVideo();
+    } else if (explainAudioRef.current) {
+      explainAudioRef.current.currentTime = backTo;
+      explainAudioRef.current.play().catch(() => {});
+    }
+  };
 
   const handleSubmitQuestionAnswer = async () => {
-    if (!activeQuestion || !selectedOption) return;
+    if (!activeQuestion) return;
     const q = activeQuestion.question;
+    const hasOptions = Array.isArray(q.options) && q.options.length > 0;
+    const chosen = (hasOptions ? selectedOption : textAnswer).trim();
+    if (!chosen) return;
+
     const isCorrect = q.correctAnswer
-      ? selectedOption.trim() === q.correctAnswer.trim()
+      ? chosen === q.correctAnswer.trim()
       : null;
 
     const entry: VideoAnsweredQuestionEntry = {
       questionKey: activeQuestion.key,
       question: q.question,
-      selectedAnswer: selectedOption,
+      selectedAnswer: chosen,
       isCorrect,
       type: activeQuestion.type,
       answeredAt: new Date().toISOString(),
@@ -345,16 +768,13 @@ export default function InteractiveVideoPlayer({
 
     const nextAnswered = { ...progress.answeredQuestions, [entry.questionKey]: entry };
     const scores = computeScores(nextAnswered);
-
-    setProgress((prev) => ({
-      ...prev,
+    const nextProgress: VideoStudentProgress = {
+      ...progress,
       ...scores,
       answeredQuestions: nextAnswered,
-    }));
-
-    if (lesson.showResult === 'نعم' && isCorrect !== null) {
-      setFeedback({ isCorrect, correctAnswer: q.correctAnswer });
-    }
+    };
+    setProgress(nextProgress);
+    setSubmittedModalState({ answer: chosen, isCorrect });
 
     if (subscriberToken) {
       void saveVideoAnswer(subscriberToken, {
@@ -374,127 +794,418 @@ export default function InteractiveVideoPlayer({
         }
       });
     }
+  };
 
-    if (lesson.showResult !== 'نعم' || isCorrect === null) {
-      closeQuestionAndResume();
+  const handleToggleQuestionAudio = () => {
+    if (!activeQuestion?.question.audio) return;
+    const src = resolveAudioUrl(activeQuestion.question.audio);
+    if (!src) return;
+    if (questionAudioRef.current) {
+      questionAudioRef.current.pause();
+      questionAudioRef.current = null;
+      if (playingQuestionAudio) {
+        setPlayingQuestionAudio(false);
+        return;
+      }
+    }
+    const audio = new Audio(src);
+    questionAudioRef.current = audio;
+    audio.onended = () => setPlayingQuestionAudio(false);
+    audio.onerror = () => setPlayingQuestionAudio(false);
+    audio.play().then(() => setPlayingQuestionAudio(true)).catch(() => setPlayingQuestionAudio(false));
+  };
+
+  // Live Camera Capture for Image Homework
+  const startCamera = async (facing: 'environment' | 'user' = cameraFacing) => {
+    stopCamera();
+    setImageFeedback(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setImageFeedback({
+        ok: false,
+        text: 'المتصفح لا يدعم التصوير المباشر بالكاميرا. يمكنك رفع الصورة من جهازك بدلاً من ذلك.',
+      });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      setIsCameraOpen(true);
+      window.setTimeout(() => {
+        if (cameraVideoRef.current) {
+          cameraVideoRef.current.srcObject = stream;
+          cameraVideoRef.current.play().catch(() => {});
+        }
+      }, 60);
+    } catch {
+      setImageFeedback({
+        ok: false,
+        text: 'تعذر تشغيل الكاميرا. يرجى السماح بصلاحية الكاميرا أو اختيار صورة من الجهاز.',
+      });
     }
   };
 
-  const closeQuestionAndResume = () => {
-    const qType = activeQuestion?.type;
-    setActiveQuestion(null);
-    setFeedback(null);
-    if (qType === 'video') {
-      ytPlayerRef.current?.playVideo?.();
-      void videoRef.current?.play?.();
-    } else if (qType === 'audio') {
-      void audioRef.current?.play?.();
-    }
+  const captureCameraSnapshot = () => {
+    const videoEl = cameraVideoRef.current;
+    if (!videoEl) return;
+    const w = videoEl.videoWidth || 1280;
+    const h = videoEl.videoHeight || 720;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(videoEl, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    setCapturedImageData(dataUrl);
+    setCapturedImageMime('image/jpeg');
+    setImageFeedback(null);
+    stopCamera();
   };
 
-  const handleUploadHomeworkImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !subscriberToken) return;
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCapturedImageData(reader.result);
+        setCapturedImageMime(file.type || 'image/jpeg');
+        setImageFeedback(null);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const persistProgressSnapshot = async (patch: Partial<VideoStudentProgress>) => {
+    if (!subscriberToken) return;
+    const merged: VideoStudentProgress = { ...progressRef.current, ...patch };
+    const allReqDone =
+      (merged.completed === 'تم' || allVideoQsAnswered) &&
+      (!showImageTab || Boolean(merged.imageLink)) &&
+      (!showAudioTab || Boolean(merged.recordingLink));
+    const nextCompleted: 'تم' | 'فيديو_تم' | 'إعادة' = allReqDone
+      ? 'تم'
+      : merged.completed === 'إعادة'
+        ? 'إعادة'
+        : 'فيديو_تم';
+    const res = await completeVideoLesson(subscriberToken, {
+      lessonId: lesson.id,
+      topic: lesson.topic,
+      title: lesson.title,
+      completed: nextCompleted,
+      videoScore: merged.videoScore,
+      explainAudioScore: merged.explainAudioScore,
+      answeredQuestions: merged.answeredQuestions,
+      retryResetCount: merged.retryResetCount,
+      imageLink: merged.imageLink,
+      recordingLink: merged.recordingLink,
+    });
+    if (res.success) {
+      setProgress((prev) => ({ ...prev, ...patch, completed: nextCompleted }));
+    }
+  };
+
+  const handleUploadImageHomework = async () => {
+    if (!capturedImageData) return;
+    if (!subscriberToken) {
+      setImageFeedback({
+        ok: false,
+        text: 'وضع المعاينة: سجّل دخولك كمشترك لرفع صورة الواجب وحفظها في حسابك.',
+      });
+      return;
+    }
     setUploadingImage(true);
-    setStatusNotice(null);
+    setImageFeedback(null);
     try {
+      const resBlob = await fetch(capturedImageData).then((r) => r.blob());
+      const ext = capturedImageMime.includes('png') ? 'png' : 'jpg';
       const res = await uploadVideoHomework(
         subscriberToken,
-        file,
-        `hw-img-${subscriber?.id || 's'}-${lesson.id}-${Date.now()}.${file.name.split('.').pop() || 'jpg'}`,
-        file.type || 'image/jpeg'
+        resBlob,
+        `hw-img-${subscriber?.id || 's'}-${lesson.id}-${Date.now()}.${ext}`,
+        capturedImageMime
       );
       if (res.success && res.url) {
-        setProgress((p) => ({ ...p, imageLink: res.url }));
-        setStatusNotice({ ok: true, text: 'تم رفع صورة الواجب بنجاح.' });
+        setProgress((prev) => ({ ...prev, imageLink: res.url }));
+        await persistProgressSnapshot({ imageLink: res.url });
+        setCapturedImageData(null);
+        if (isRetryUnlocked) setRetryImageReplaced(true);
+        setImageFeedback({
+          ok: true,
+          text: 'تم رفع صورة الواجب وحفظها بنجاح! (تم قفل الإرسال)',
+        });
       } else {
-        setStatusNotice({ ok: false, text: res.error || 'تعذر رفع الصورة.' });
+        setImageFeedback({ ok: false, text: res.error || 'تعذر رفع صورة الواجب.' });
       }
+    } catch {
+      setImageFeedback({ ok: false, text: 'تعذر تجهيز صورة الواجب للرفع.' });
     } finally {
       setUploadingImage(false);
     }
   };
 
-  const toggleRecording = async () => {
-    if (isRecording) {
-      mediaRecorderRef.current?.stop();
-      setIsRecording(false);
-      if (recordTimerRef.current) {
-        window.clearInterval(recordTimerRef.current);
-        recordTimerRef.current = null;
-      }
-      return;
-    }
-
+  // Audio Recording + Automatic Pronunciation Verification
+  const runPronunciationVerification = async (blob: Blob, targetText: string, capturedSpeech: string) => {
+    const cleanTarget = targetText.trim();
+    if (!cleanTarget) return;
+    setIsVerifyingPronunciation(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      recordChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(recordChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-        if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-        setRecordedBlob(blob);
-        setRecordedUrl(URL.createObjectURL(blob));
-      };
-      mediaRecorderRef.current = recorder;
-      setRecordingSeconds(0);
-      recorder.start();
-      setIsRecording(true);
-      recordTimerRef.current = window.setInterval(() => {
-        setRecordingSeconds((s) => {
-          if (lesson.maxRecordingTime > 0 && s + 1 >= lesson.maxRecordingTime) {
-            recorder.stop();
-            setIsRecording(false);
-            if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
-          }
-          return s + 1;
+      const pulse = await detectSpeechPulseAnalysis(blob).catch(() => ({
+        pulses: 1,
+        totalDuration: 1,
+        speechDuration: 0.8,
+      }));
+      if (pulse.speechDuration < 0.08 && pulse.pulses === 0) {
+        setPronunciationResult({
+          status: 'warn',
+          spoken: '',
+          score: 0,
+          noSpeech: true,
         });
-      }, 1000);
-    } catch {
-      setStatusNotice({ ok: false, text: 'يرجى السماح بصلاحية الميكروفون للتسجيل.' });
+        return;
+      }
+
+      const cleanSpoken = capturedSpeech.trim();
+      if (!isSpeechRecognitionSupported() && !cleanSpoken) {
+        setPronunciationResult({
+          status: 'unsupported',
+          spoken: '',
+          score: 0,
+        });
+        return;
+      }
+
+      if (!cleanSpoken) {
+        setPronunciationResult({
+          status: 'warn',
+          spoken: '',
+          score: 0,
+          noSpeech: true,
+        });
+        return;
+      }
+
+      const res = verifyVideoAudioPronunciation(cleanTarget, cleanSpoken);
+      setPronunciationResult({
+        status: res.matched ? 'pass' : 'warn',
+        spoken: res.cleanSpoken,
+        score: res.score,
+      });
+    } finally {
+      setIsVerifyingPronunciation(false);
     }
   };
 
-  const handleUploadRecordedAudio = async () => {
-    if (!recordedBlob || !subscriberToken) return;
-    setUploadingAudio(true);
-    setStatusNotice(null);
+  const stopRecording = () => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      if (isAudioVerifyMode) {
+        setIsVerifyingPronunciation(true);
+      }
+      window.setTimeout(() => {
+        stopSpeechRecognizer();
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+        } catch {
+          if (isAudioVerifyMode) setIsVerifyingPronunciation(false);
+        }
+      }, 350);
+    } else {
+      stopSpeechRecognizer();
+      if (isAudioVerifyMode) setIsVerifyingPronunciation(false);
+    }
+    setIsRecording(false);
+  };
+
+  const startRecording = async () => {
+    if (isVerifyingPronunciation) return;
+    setAudioFeedback(null);
+    setPronunciationResult(null);
+    setLiveTranscript('');
+    finalTranscriptRef.current = '';
+    interimTranscriptRef.current = '';
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setAudioFeedback({
+        ok: false,
+        text: 'المتصفح لا يدعم تسجيل الصوت. يرجى استخدام متصفح حديث.',
+      });
+      return;
+    }
+
+    const targetForVerify = lesson.audioHomeworkTarget?.trim() || '';
+
     try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = getSupportedAudioMimeType();
+      let recorder: MediaRecorder;
+      try {
+        recorder = preferredMime
+          ? new MediaRecorder(stream, { mimeType: preferredMime })
+          : new MediaRecorder(stream);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
+
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      setRecordElapsed(0);
+      setRecordedAudioBlob(null);
+      if (recordedAudioUrl) {
+        URL.revokeObjectURL(recordedAudioUrl);
+        setRecordedAudioUrl(null);
+      }
+
+      // Start Web Speech API alongside MediaRecorder in verify mode
+      if (isAudioVerifyMode && isSpeechRecognitionSupported()) {
+        try {
+          const w = window as unknown as {
+            SpeechRecognition?: new () => SpeechRecognitionLike;
+            webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+          };
+          const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+          if (SpeechRec) {
+            const rec = new SpeechRec();
+            rec.lang = 'ar-SA';
+            rec.continuous = true;
+            rec.interimResults = true;
+            rec.maxAlternatives = 1;
+            rec.onresult = (ev) => {
+              let finalText = '';
+              let interimText = '';
+              for (let i = 0; i < ev.results.length; i++) {
+                const res = ev.results[i];
+                const transcript = res?.[0]?.transcript || '';
+                if (res?.isFinal) finalText += `${transcript} `;
+                else interimText += `${transcript} `;
+              }
+              finalTranscriptRef.current = finalText.trim();
+              interimTranscriptRef.current = interimText.trim();
+              setLiveTranscript(`${finalText}${interimText}`.trim());
+            };
+            rec.onerror = () => {
+              // fallback handled cleanly in runPronunciationVerification
+            };
+            speechRecRef.current = rec;
+            rec.start();
+          }
+        } catch {
+          // ignore speech recognition start errors
+        }
+      }
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const mime = recorder.mimeType || preferredMime || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        audioChunksRef.current = [];
+        setRecordedAudioBlob(blob);
+        setRecordedAudioUrl(URL.createObjectURL(blob));
+
+        if (isAudioVerifyMode && targetForVerify) {
+          const spokenCombined = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim();
+          void runPronunciationVerification(blob, targetForVerify, spokenCombined);
+        }
+      };
+
+      recorder.start(200);
+      setIsRecording(true);
+      const maxSec = lesson.maxRecordingTime || 60;
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordElapsed((prev) => {
+          const next = prev + 1;
+          if (maxSec > 0 && next >= maxSec) {
+            stopRecording();
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      setAudioFeedback({
+        ok: false,
+        text: 'تعذر الوصول إلى الميكروفون. يرجى تفعيل صلاحية الميكروفون في المتصفح.',
+      });
+    }
+  };
+
+  const handleAudioFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPronunciationResult(null);
+    setIsVerifyingPronunciation(false);
+    setAudioFeedback(null);
+    if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+    setRecordedAudioBlob(file);
+    setRecordedAudioUrl(URL.createObjectURL(file));
+  };
+
+  const handleUploadAudioHomework = async () => {
+    if (!recordedAudioBlob) return;
+    if (!subscriberToken) {
+      setAudioFeedback({
+        ok: false,
+        text: 'وضع المعاينة: سجّل دخولك كمشترك لإرسال التسجيل الصوتي وحفظه في حسابك.',
+      });
+      return;
+    }
+    setUploadingAudio(true);
+    setAudioFeedback(null);
+    try {
+      const ext = recordedAudioBlob.type.includes('mp4') ? 'm4a' : 'webm';
       const res = await uploadVideoHomework(
         subscriberToken,
-        recordedBlob,
-        `hw-audio-${subscriber?.id || 's'}-${lesson.id}-${Date.now()}.webm`,
-        recordedBlob.type || 'audio/webm'
+        recordedAudioBlob,
+        `hw-audio-${subscriber?.id || 's'}-${lesson.id}-${Date.now()}.${ext}`,
+        recordedAudioBlob.type || 'audio/webm'
       );
       if (res.success && res.url) {
-        setProgress((p) => ({ ...p, recordingLink: res.url }));
-        setStatusNotice({ ok: true, text: 'تم رفع التسجيل الصوتي بنجاح.' });
+        setProgress((prev) => ({ ...prev, recordingLink: res.url }));
+        await persistProgressSnapshot({ recordingLink: res.url });
+        setRecordedAudioBlob(null);
+        setRecordedAudioUrl(null);
+        setPronunciationResult(null);
+        setLiveTranscript('');
+        if (isRetryUnlocked) setRetryAudioReplaced(true);
+        setAudioFeedback({
+          ok: true,
+          text: 'تم رفع التسجيل الصوتي وحفظه بنجاح! (تم قفل الإرسال)',
+        });
       } else {
-        setStatusNotice({ ok: false, text: res.error || 'تعذر رفع التسجيل الصوتي.' });
+        setAudioFeedback({ ok: false, text: res.error || 'تعذر رفع التسجيل الصوتي.' });
       }
     } finally {
       setUploadingAudio(false);
     }
   };
 
-  const handleCompleteLesson = async () => {
+  const handleFinishLesson = async () => {
     if (!subscriberToken) {
       setStatusNotice({ ok: false, text: 'وضع المعاينة: سجّل دخولك كمشترك لحفظ الإجابات.' });
       return;
     }
-    setSubmittingLesson(true);
+    setCompleting(true);
     setStatusNotice(null);
     try {
+      const nextCompleted: 'تم' | 'فيديو_تم' =
+        (!showImageTab || imageDone) && (!showAudioTab || audioDone) ? 'تم' : 'فيديو_تم';
       const res = await completeVideoLesson(subscriberToken, {
         lessonId: lesson.id,
         topic: lesson.topic,
         title: lesson.title,
-        completed: 'تم',
+        completed: nextCompleted,
         videoScore: progress.videoScore,
         explainAudioScore: progress.explainAudioScore,
         answeredQuestions: progress.answeredQuestions,
@@ -503,468 +1214,1250 @@ export default function InteractiveVideoPlayer({
         recordingLink: progress.recordingLink,
       });
       if (res.success) {
-        setProgress((p) => ({ ...p, completed: 'تم' }));
-        setStatusNotice({ ok: true, text: 'تم حفظ إجاباتك وإكمال الدرس في ورقة فيديو_الإجابات.' });
+        setProgress((p) => ({ ...p, completed: nextCompleted }));
+        setStatusNotice({
+          ok: true,
+          text:
+            nextCompleted === 'تم'
+              ? 'تم توثيق إكمال جميع أجزاء الدرس وحفظها بنجاح!'
+              : 'تم تسجيل إجابات الفيديو بنجاح! يمكنك إكمال الواجبات المتبقية من التبويبات.',
+        });
       } else {
         setStatusNotice({ ok: false, text: res.error || 'تعذر حفظ إكمال الدرس.' });
       }
     } finally {
-      setSubmittingLesson(false);
+      setCompleting(false);
     }
   };
 
-  const totalQs = lesson.questions.length + lesson.audioQuestions.length;
-  const answeredCount = Object.keys(progress.answeredQuestions).length;
+  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const isImageLocked = Boolean(progress.imageLink) && (!isRetryUnlocked || retryImageReplaced);
+  const isAudioLocked = Boolean(progress.recordingLink) && (!isRetryUnlocked || retryAudioReplaced);
+  const canSubmitAudio =
+    !isAudioVerifyMode || (!isVerifyingPronunciation && pronunciationResult !== null);
 
   return (
-    <div dir="rtl" className="p-4 sm:p-5 space-y-4">
-      {/* Top Status Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+    <div dir="rtl" className="p-3 sm:p-5 space-y-4">
+      {/* Top Action Bar (matching spoke-2 order) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-white rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex flex-col min-w-0 pr-1">
           {lesson.topic && (
-            <span className="font-semibold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
-              {lesson.topic}
-            </span>
+            <span className="text-[11px] font-bold text-indigo-600 truncate">{lesson.topic}</span>
           )}
-          <span className="font-mono text-slate-700">
-            الأسئلة: {answeredCount}/{totalQs} · {progress.videoScore}%
-          </span>
-          {progress.completed === 'تم' && (
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              مكتمل
-            </span>
+          <h3 className="text-sm font-extrabold text-slate-900 truncate max-w-md">
+            {lesson.title}
+          </h3>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCorrections((v) => !v)}
+            className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
+          >
+            <Award className="w-3.5 h-3.5 text-amber-600" />
+            <span>تصحيح المعلم</span>
+          </button>
+
+          {(subscriberToken || adminToken) && (
+            <button
+              type="button"
+              disabled={refreshingSync}
+              onClick={async () => {
+                setRefreshingSync(true);
+                try {
+                  await loadProgress();
+                } finally {
+                  setRefreshingSync(false);
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap"
+              title="مزامنة وتحديث الإجابات والتصحيحات"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${refreshingSync ? 'animate-spin text-indigo-600' : ''}`}
+              />
+              <span className="hidden sm:inline">تحديث</span>
+            </button>
+          )}
+
+          {totalQsCount > 0 && (
+            <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-extrabold text-slate-800 whitespace-nowrap font-mono">
+              الأسئلة: {answeredCount}/{totalQsCount} • {progress.videoScore}%
+            </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCorrections((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
-        >
-          <Award className="w-3.5 h-3.5 text-amber-600" />
-          <span>تصحيح المعلم</span>
-        </button>
       </div>
 
       {!subscriber && (
-        <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+        <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
           وضع المعاينة: عند فتح الكتاب بحساب مشترك ستُحفظ إجاباته وواجباته مباشرة في ورقة فيديو_الإجابات.
         </div>
       )}
 
       {statusNotice && (
         <div
-          className={`px-3.5 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+          className={`px-3.5 py-2.5 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
             statusNotice.ok
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-700'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
           }`}
         >
-          {statusNotice.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
+          {statusNotice.ok ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+          ) : (
+            <XCircle className="w-4 h-4 shrink-0 text-rose-600" />
+          )}
           <span>{statusNotice.text}</span>
         </div>
       )}
 
-      {/* Teacher Corrections Drawer */}
+      {/* Teacher Correction Drawer */}
       {showCorrections && (
-        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">تصحيح المعلم لهذا الدرس</h3>
+            <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+              <Award className="w-4 h-4 text-amber-600" />
+              <span>تصحيح المعلم لهذا الدرس</span>
+            </h4>
             <button
               type="button"
               onClick={() => setShowCorrections(false)}
               className="p-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+              aria-label="إغلاق التصحيح"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
           {!correction ? (
-            <p className="text-xs text-slate-600">لم يصدر تصحيح من المعلم لهذا الدرس بعد.</p>
+            <p className="text-xs font-medium text-slate-600">
+              لم يصدر تصحيح من المعلم لهذا الدرس بعد.
+            </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-white border border-amber-100 space-y-1">
-                <div className="font-bold text-slate-800">تصحيح الصورة</div>
-                <div>الحالة: {correction.imageStatus || '—'} · الدرجة: {correction.imageScore || '—'}</div>
-                {correction.imageNotes && <p className="text-slate-600">{correction.imageNotes}</p>}
+              <div className="p-3 rounded-xl bg-white border border-amber-200 space-y-2">
+                <div className="font-extrabold text-slate-900">تصحيح الصورة</div>
+                <div className="text-slate-700">
+                  الحالة: <strong>{correction.imageStatus || '—'}</strong> · الدرجة:{' '}
+                  <strong>{correction.imageScore || '—'}</strong>
+                </div>
+                {correction.imageNotes && (
+                  <p className="text-slate-600 leading-relaxed">{correction.imageNotes}</p>
+                )}
                 {correction.correctedImage && (
-                  <a
-                    href={correction.correctedImage}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-sky-700 underline"
-                  >
-                    <span>عرض الصورة المصححة</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <div className="space-y-1.5">
+                    <ResilientImage
+                      src={correction.correctedImage}
+                      alt="الصورة المصححة"
+                      onClick={() =>
+                        setZoomedImg(
+                          resolveImageUrl(correction.correctedImage) || correction.correctedImage || null
+                        )
+                      }
+                      className="w-full max-h-40 object-contain rounded-lg border border-slate-200 bg-slate-50 cursor-zoom-in"
+                    />
+                    <a
+                      href={correction.correctedImage}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-indigo-700 font-bold underline"
+                    >
+                      <span>فتح الصورة المصححة</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
                 )}
               </div>
-              <div className="p-3 rounded-lg bg-white border border-amber-100 space-y-1">
-                <div className="font-bold text-slate-800">تصحيح التسجيل الصوتي</div>
-                <div>الحالة: {correction.audioStatus || '—'} · الدرجة: {correction.audioScore || '—'}</div>
-                {correction.audioNotes && <p className="text-slate-600">{correction.audioNotes}</p>}
+
+              <div className="p-3 rounded-xl bg-white border border-amber-200 space-y-2">
+                <div className="font-extrabold text-slate-900">تصحيح التسجيل الصوتي</div>
+                <div className="text-slate-700">
+                  الحالة: <strong>{correction.audioStatus || '—'}</strong> · الدرجة:{' '}
+                  <strong>{correction.audioScore || '—'}</strong>
+                </div>
+                {correction.audioNotes && (
+                  <p className="text-slate-600 leading-relaxed">{correction.audioNotes}</p>
+                )}
               </div>
             </div>
           )}
         </div>
       )}
 
-      {/* Video Player Stage */}
-      <div className="space-y-2">
-        <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
-          {youtubeId ? (
-            <div ref={ytContainerRef} className="w-full h-full" />
-          ) : resolvedVideo?.mode === 'iframe' ? (
+      {/* Main Video Stage with Transparent Shield + Custom Controls */}
+      <div
+        ref={stageWrapperRef}
+        className={
+          isFullscreen
+            ? 'fixed inset-0 z-[80] w-screen h-[100dvh] bg-black flex flex-col overflow-hidden rounded-none border-0'
+            : 'bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 shadow-xl flex flex-col'
+        }
+      >
+        <div
+          className={
+            isFullscreen
+              ? 'relative flex-1 min-h-0 w-full bg-black flex items-center justify-center overflow-hidden'
+              : 'relative w-full aspect-video bg-black flex items-center justify-center overflow-hidden'
+          }
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {youtubeId && !useDriveEmbedFallback ? (
+            <>
+              <div
+                ref={ytHostRef}
+                className="w-full h-full [&>div]:w-full [&>div]:h-full [&_iframe]:w-full [&_iframe]:h-full pointer-events-none select-none"
+              />
+              {/* Transparent Protective Shield blocking direct touch/clicks on YouTube */}
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                onContextMenu={(e) => e.preventDefault()}
+                aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل الفيديو'}
+                className="absolute inset-0 z-10 w-full h-full bg-transparent flex items-center justify-center cursor-pointer group select-none touch-manipulation"
+              >
+                {!isPlaying && (
+                  <span className="w-16 h-16 rounded-full bg-indigo-600/90 text-white flex items-center justify-center shadow-2xl group-hover:scale-105 transition-transform">
+                    <Play className="w-7 h-7 fill-white" />
+                  </span>
+                )}
+              </button>
+            </>
+          ) : resolvedVideo?.mode === 'video' && resolvedVideo.src && !useDriveEmbedFallback ? (
+            <>
+              <video
+                ref={htmlVideoRef}
+                src={resolvedVideo.src}
+                playsInline
+                onLoadedMetadata={() => {
+                  if (htmlVideoRef.current) setDuration(htmlVideoRef.current.duration || 0);
+                }}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onTimeUpdate={(e) => {
+                  const t = e.currentTarget.currentTime;
+                  if (isSeekLockedRef.current && t > maxWatchedRef.current + 2.5) {
+                    e.currentTarget.currentTime = maxWatchedRef.current;
+                    showSeekWarning(
+                      'لا يمكن تقديم الفيديو في المشاهدة الأولى قبل الإجابة على الأسئلة الزمنية.'
+                    );
+                    return;
+                  }
+                  setCurrentTime(t);
+                  if (t > maxWatchedRef.current) {
+                    maxWatchedRef.current = t;
+                    setMaxWatchedTime(t);
+                  }
+                  checkTriggersRef.current(t, 'video');
+                }}
+                onError={() => {
+                  if (driveEmbedUrl) setUseDriveEmbedFallback(true);
+                }}
+                className="w-full h-full max-w-full max-h-full object-contain pointer-events-none select-none"
+              />
+              {/* Transparent Protective Shield on HTML5 Video */}
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                onContextMenu={(e) => e.preventDefault()}
+                aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل الفيديو'}
+                className="absolute inset-0 z-10 w-full h-full bg-transparent flex items-center justify-center cursor-pointer group select-none touch-manipulation"
+              >
+                {!isPlaying && (
+                  <span className="w-16 h-16 rounded-full bg-indigo-600/90 text-white flex items-center justify-center shadow-2xl group-hover:scale-105 transition-transform">
+                    <Play className="w-7 h-7 fill-white" />
+                  </span>
+                )}
+              </button>
+            </>
+          ) : (useDriveEmbedFallback && driveEmbedUrl) || resolvedVideo?.mode === 'iframe' ? (
             <iframe
-              src={resolvedVideo.src}
+              src={(useDriveEmbedFallback && driveEmbedUrl) || resolvedVideo?.src || ''}
               title={lesson.title}
               allow="autoplay; fullscreen; encrypted-media"
               allowFullScreen
               className="w-full h-full border-0"
             />
-          ) : resolvedVideo?.src ? (
-            <video
-              ref={videoRef}
-              controls
-              src={resolvedVideo.src}
-              className="w-full h-full"
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
-              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-              onTimeUpdate={(e) => {
-                const t = e.currentTarget.currentTime;
-                setCurrentTime(t);
-                setMaxWatchedTime((prev) => Math.max(prev, t));
-                checkTimestampTriggers(t, 'video');
-              }}
-              onSeeking={(e) => {
-                const v = e.currentTarget;
-                if (v.currentTime > maxWatchedTime + 2 && progress.completed !== 'تم') {
-                  v.currentTime = maxWatchedTime;
-                  setSeekWarning('يرجى مشاهدة الفيديو بالترتيب قبل التقديم.');
-                  window.setTimeout(() => setSeekWarning(null), 2200);
-                }
-              }}
-            />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-slate-400 text-sm">
-              لم يُضف رابط فيديو لهذا الدرس بعد.
+            <div className="text-slate-400 text-sm font-bold p-6 text-center">
+              لا يوجد رابط فيديو صالح لهذا الدرس حالياً.
+            </div>
+          )}
+
+          {seekNotice && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold shadow-lg flex items-center gap-1.5 max-w-[92%] text-center">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>{seekNotice}</span>
             </div>
           )}
         </div>
 
-        {(youtubeId || (resolvedVideo?.mode === 'video' && duration > 0)) && (
-          <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
-            <span>
-              {formatSeconds(currentTime)} / {formatSeconds(duration)}
-            </span>
-            <span>{seekWarning || (isPlaying ? 'قيد التشغيل...' : 'متوقف')}</span>
+        {/* Custom Controls Bar (for YouTube & HTML5 video) */}
+        {!useDriveEmbedFallback && (youtubeId || resolvedVideo?.mode === 'video') && (
+          <div className="shrink-0 bg-slate-900/95 text-white px-3.5 sm:px-4 py-2.5 space-y-2 border-t border-slate-800">
+            {/* Timeline Scrub + Answered Question Green Dots Only */}
+            <div dir="ltr" className="relative h-5 flex items-center">
+              <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden relative">
+                <div
+                  className="h-full bg-indigo-500 transition-all duration-150"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+              {duration > 0 &&
+                lesson.questions.map((q, idx) => {
+                  const answered = Boolean(
+                    getAnsweredEntry(progress.answeredQuestions, 'video', q, idx)
+                  );
+                  if (!answered) return null;
+                  const pct = Math.min(99, Math.max(1, (Number(q.time || 0) / duration) * 100));
+                  return (
+                    <span
+                      key={q.id || idx}
+                      style={{ left: `${pct}%` }}
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full border-2 border-slate-900 pointer-events-none bg-emerald-400"
+                    />
+                  );
+                })}
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, Math.floor(duration))}
+                value={Math.floor(currentTime)}
+                onChange={(e) => seekVideoTo(Number(e.target.value))}
+                aria-label="شريط تقدم الفيديو"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+            </div>
+
+            {/* Control Buttons */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={togglePlayPause}
+                  className="w-9 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center transition-colors cursor-pointer"
+                  title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                  aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                >
+                  {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-white" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => seekVideoTo(currentTime - 10)}
+                  className="px-2.5 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  title="ترجيع 10 ثوانٍ"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>-10ث</span>
+                </button>
+                <span className="text-xs font-mono text-slate-300 px-1 tabular-nums">
+                  {formatTime(currentTime)} / {formatTime(duration)}
+                </span>
+                {isSeekLocked && (
+                  <span
+                    className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-300 font-bold"
+                    title="التقديم مقفل حتى إتمام الأسئلة الزمنية"
+                  >
+                    <Lock className="w-3 h-3" />
+                    <span>مقفل للمشاهدة الأولى</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {driveEmbedUrl && !youtubeId && (
+                  <button
+                    type="button"
+                    onClick={() => setUseDriveEmbedFallback(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>مشغل Drive</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  aria-label={isMuted ? 'إلغاء الكتم' : 'كتم الصوت'}
+                >
+                  {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={isMuted ? 0 : volume}
+                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                  aria-label="مستوى الصوت"
+                  className="hidden sm:block w-16 md:w-20 accent-indigo-500 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  title={isFullscreen ? 'تصغير الشاشة' : 'ملء الشاشة'}
+                  aria-label={isFullscreen ? 'تصغير الشاشة' : 'ملء الشاشة'}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>
 
-      {/* Companion Tabs */}
-      <div className="border-t border-slate-100 pt-3 space-y-3">
-        <div className="flex flex-wrap gap-1.5">
+      {/* 3 Companion Tabs Card (exact spoke-2 order) */}
+      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+        <div
+          className={`grid gap-1 p-1.5 bg-slate-100 border-b border-slate-200 ${
+            showImageTab && showAudioTab
+              ? 'grid-cols-3'
+              : showImageTab || showAudioTab
+                ? 'grid-cols-2'
+                : 'grid-cols-1'
+          }`}
+        >
           <button
             type="button"
             onClick={() => setActiveTab('study')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-              activeTab === 'study' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            className={`py-2.5 px-2 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeTab === 'study'
+                ? 'bg-white text-indigo-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
-            <span>التعليمات والأسئلة</span>
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span className="truncate">الدرس والأسئلة</span>
           </button>
-          {lesson.image && (
+
+          {showImageTab && (
             <button
               type="button"
               onClick={() => setActiveTab('image')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                activeTab === 'image' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              className={`py-2.5 px-2 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                activeTab === 'image'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>الصورة المساعدة</span>
+              <ImageIcon className="w-4 h-4 shrink-0" />
+              <span className="truncate">واجب الصورة</span>
+              {progress.imageLink && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
             </button>
           )}
-          {resolvedExplainAudio && (
+
+          {showAudioTab && (
             <button
               type="button"
               onClick={() => setActiveTab('audio')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                activeTab === 'audio' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              className={`py-2.5 px-2 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                activeTab === 'audio'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Headphones className="w-3.5 h-3.5" />
-              <span>الصوت التوضيحي</span>
+              <Mic className="w-4 h-4 shrink-0" />
+              <span className="truncate">الواجب الصوتي</span>
+              {progress.recordingLink && (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              )}
             </button>
           )}
         </div>
 
-        {activeTab === 'study' && (
-          <div className="space-y-3">
-            {lesson.instruction && (
-              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-slate-50 rounded-xl border border-slate-200 p-3">
-                {lesson.instruction}
-              </p>
-            )}
-            {lesson.questions.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {lesson.questions.map((q, idx) => {
-                  const key = `video:${q.id}`;
-                  const ans = progress.answeredQuestions[key];
-                  return (
-                    <button
-                      key={q.id}
-                      type="button"
-                      onClick={() => {
-                        ytPlayerRef.current?.pauseVideo?.();
-                        videoRef.current?.pause();
-                        setSelectedOption(ans?.selectedAnswer || '');
-                        setFeedback(null);
-                        setActiveQuestion({ question: q, type: 'video', key });
-                      }}
-                      className={`text-right p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 cursor-pointer ${
-                        ans
-                          ? ans.isCorrect
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                            : 'bg-red-50 border-red-200 text-red-900'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <span className="truncate font-medium">
-                        {idx + 1}. {q.question}
-                      </span>
-                      <span className="font-mono text-[11px] shrink-0">
-                        {formatSeconds(q.time)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'image' && lesson.image && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-2">
-            <ResilientImage
-              src={lesson.image}
-              alt={lesson.title}
-              className="w-full max-h-[340px] object-contain mx-auto rounded-lg"
-            />
-          </div>
-        )}
-
-        {activeTab === 'audio' && resolvedExplainAudio && (
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-              <Volume2 className="w-4 h-4 text-sky-600" />
-              <span>الشرح الصوتي المرافق للدرس</span>
-            </div>
-            <audio
-              ref={audioRef}
-              controls
-              src={resolvedExplainAudio}
-              className="w-full"
-              onTimeUpdate={(e) => checkTimestampTriggers(e.currentTarget.currentTime, 'audio')}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Homework Submission Section */}
-      {(lesson.allowUpload === 'نعم' || lesson.allowRecording === 'نعم') && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
-          {lesson.allowUpload === 'نعم' && (
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="text-xs font-bold text-slate-900">
-                {lesson.uploadTitle || 'رفع صورة الواجب'}
-              </div>
-              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-sky-700 hover:bg-sky-50 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingImage ? 'جارٍ الرفع...' : 'اختيار / تصوير صورة'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  disabled={uploadingImage || !subscriberToken}
-                  onChange={handleUploadHomeworkImage}
-                  className="hidden"
-                />
-              </label>
-              {progress.imageLink && (
-                <a
-                  href={progress.imageLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block text-[11px] text-emerald-700 underline"
-                >
-                  تم إرفاق صورة الواجب — معاينة
-                </a>
+        <div className="p-4 sm:p-5 space-y-5">
+          {hasAnyProgress && !isFullyCompleted && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex flex-wrap items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>هذا الدرس غير مكتمل بعد، المتبقي:</span>
+              {!videoDone && (
+                <span className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-amber-900">
+                  إنهاء الفيديو والأسئلة
+                </span>
+              )}
+              {showImageTab && !imageDone && (
+                <span className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-amber-900">
+                  لم يُرسل واجب الصورة
+                </span>
+              )}
+              {showAudioTab && !audioDone && (
+                <span className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-amber-900">
+                  لم يُرسل الواجب الصوتي
+                </span>
               )}
             </div>
           )}
 
-          {lesson.allowRecording === 'نعم' && (
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="text-xs font-bold text-slate-900">
-                {lesson.audioHomeworkPrompt || 'تسجيل واجب صوتي'}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+          {/* TAB 1: STUDY & QUESTIONS */}
+          {activeTab === 'study' && (
+            <div className="space-y-5">
+              {lesson.instruction && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800 leading-relaxed font-medium">
+                  {lesson.instruction}
+                </div>
+              )}
+
+              {helperImageUrl && (
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold text-slate-600">صورة توضيحية للدرس:</div>
+                  <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 max-w-md">
+                    <ResilientImage
+                      src={lesson.image || ''}
+                      alt={lesson.title}
+                      onClick={() => setZoomedImg(helperImageUrl)}
+                      className="w-full max-h-60 object-contain cursor-zoom-in mx-auto"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setZoomedImg(helperImageUrl)}
+                      className="absolute bottom-2 left-2 p-2 rounded-xl bg-slate-900/75 text-white hover:bg-slate-900 cursor-pointer"
+                      aria-label="تكبير الصورة"
+                    >
+                      <ZoomIn className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {resolvedExplainAudio && (
+                <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                  <div className="text-xs font-extrabold text-indigo-900 flex items-center gap-1.5">
+                    <Volume2 className="w-4 h-4 text-indigo-600" />
+                    <span>تسجيل شرح المعلم المرفق بالدرس</span>
+                  </div>
+                  <audio
+                    ref={explainAudioRef}
+                    controls
+                    src={resolvedExplainAudio}
+                    onTimeUpdate={(e) => checkTriggersRef.current(e.currentTarget.currentTime, 'audio')}
+                    className="w-full h-10"
+                  />
+                </div>
+              )}
+
+              {!lesson.instruction && !helperImageUrl && !resolvedExplainAudio && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-600 font-semibold text-center">
+                  شاهد الفيديو بتركيز؛ ستظهر الأسئلة التفاعلية تلقائياً أثناء العرض.
+                </div>
+              )}
+
+              {/* Completion Footer */}
+              <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-slate-600 font-semibold flex items-center gap-2">
+                  {isFullyCompleted ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-emerald-800 font-extrabold">
+                        تم إكمال جميع أجزاء هذا الدرس ({progress.videoScore}%)
+                      </span>
+                    </>
+                  ) : videoDone ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-emerald-800 font-extrabold">
+                        تم توثيق إجابات الفيديو ({progress.videoScore}%)
+                      </span>
+                    </>
+                  ) : !allVideoQsAnswered ? (
+                    <>
+                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span>أجب عن جميع أسئلة الفيديو الزمنية لتوثيق الدرس</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>جاهز لتسجيل إجابات الفيديو وتوثيق الدرس</span>
+                    </>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  disabled={!subscriberToken}
-                  onClick={() => void toggleRecording()}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${
-                    isRecording
-                      ? 'bg-red-600 text-white hover:bg-red-700'
-                      : 'bg-white border border-slate-200 text-slate-800 hover:bg-slate-100'
+                  disabled={completing || (videoDone && isFullyCompleted)}
+                  onClick={() => void handleFinishLesson()}
+                  className={`px-6 py-3 rounded-2xl text-sm font-extrabold flex items-center justify-center gap-2 shadow-xs transition-all min-h-[44px] ${
+                    videoDone && isFullyCompleted
+                      ? 'bg-emerald-100 text-emerald-800 border-2 border-emerald-400 cursor-default'
+                      : 'bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white cursor-pointer'
                   }`}
                 >
-                  {isRecording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-sky-600" />}
-                  <span>{isRecording ? `إيقاف (${formatSeconds(recordingSeconds)})` : 'بدء التسجيل'}</span>
+                  {completing ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>
+                    {videoDone && isFullyCompleted
+                      ? 'تم تسجيل إجابات الفيديو ✓'
+                      : 'إنهاء وتوثيق الدرس'}
+                  </span>
                 </button>
-                {recordedUrl && !isRecording && (
-                  <button
-                    type="button"
-                    disabled={uploadingAudio || !subscriberToken}
-                    onClick={() => void handleUploadRecordedAudio()}
-                    className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
-                  >
-                    {uploadingAudio ? 'جارٍ الرفع...' : 'رفع التسجيل'}
-                  </button>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: IMAGE HOMEWORK WITH LIVE CAMERA */}
+          {activeTab === 'image' && showImageTab && (
+            <div className="space-y-4">
+              <div>
+                <h4 className="text-base font-extrabold text-slate-900">
+                  {lesson.uploadTitle || 'تسليم واجب الصورة'}
+                </h4>
+                {!isImageLocked && (
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    التقط صورة واضحة لواجبك مباشرة عبر الكاميرا أو اختر صورة من جهازك.
+                  </p>
                 )}
               </div>
-              {recordedUrl && <audio controls src={recordedUrl} className="w-full h-9" />}
-              {progress.recordingLink && (
-                <a
-                  href={progress.recordingLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block text-[11px] text-emerald-700 underline"
+
+              {isImageLocked ? (
+                <div className="p-3.5 rounded-2xl bg-emerald-100/80 border border-emerald-300 text-xs sm:text-sm font-extrabold text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                  <span>تم تسليم صورة الواجب وحفظها بنجاح ✓ (الإرسال مقفل)</span>
+                </div>
+              ) : (
+                <>
+                  {isRetryUnlocked && progress.imageLink && (
+                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+                      سبق تسليم صورة لهذا الدرس — يمكنك إرسال صورة جديدة لاستبدالها أو الإبقاء على الحالية.
+                    </div>
+                  )}
+
+                  {/* Side-by-side Live Camera & Upload Buttons (matching spoke-2) */}
+                  <div className="grid grid-cols-2 gap-3 max-w-sm">
+                    {!isCameraOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => void startCamera(cameraFacing)}
+                        className="h-16 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white flex flex-col items-center justify-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer"
+                      >
+                        <Camera className="w-6 h-6" />
+                        <span className="text-[11px] font-bold">فتح الكاميرا</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={stopCamera}
+                        className="h-16 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white flex flex-col items-center justify-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer"
+                      >
+                        <X className="w-6 h-6" />
+                        <span className="text-[11px] font-bold">إغلاق الكاميرا</span>
+                      </button>
+                    )}
+
+                    <label className="h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 border-2 border-slate-300 flex flex-col items-center justify-center gap-1 transition-transform active:scale-95 cursor-pointer">
+                      <Upload className="w-6 h-6" />
+                      <span className="text-[11px] font-bold">رفع من الجهاز</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImageFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
+
+              {/* Live Camera Viewport */}
+              {!isImageLocked && isCameraOpen && (
+                <div className="rounded-2xl overflow-hidden bg-black border border-slate-800 max-w-lg">
+                  <video
+                    ref={cameraVideoRef}
+                    playsInline
+                    muted
+                    className="w-full max-h-80 object-contain bg-black"
+                  />
+                  <div className="p-3 bg-slate-900 flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = cameraFacing === 'environment' ? 'user' : 'environment';
+                        setCameraFacing(next);
+                        void startCamera(next);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <SwitchCamera className="w-4 h-4" />
+                      <span>تبديل الكاميرا</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={captureCameraSnapshot}
+                      className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>التقاط الصورة</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Pending Image Preview */}
+              {!isImageLocked && capturedImageData && (
+                <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 max-w-lg">
+                  <img
+                    src={capturedImageData}
+                    alt="معاينة الواجب"
+                    className="w-full max-h-64 object-contain rounded-xl bg-white border border-slate-200"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCapturedImageData(null)}
+                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="button"
+                      disabled={uploadingImage}
+                      onClick={() => void handleUploadImageHomework()}
+                      className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-2 cursor-pointer disabled:opacity-70"
+                    >
+                      {uploadingImage ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      <span>{uploadingImage ? 'جارٍ الرفع...' : 'حفظ وإرسال الصورة'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Previously Uploaded Image */}
+              {progress.imageLink && !capturedImageData && (
+                <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2 max-w-lg">
+                  <div className="text-xs font-extrabold text-emerald-800 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>الصورة المسلَّمة لهذا الدرس</span>
+                  </div>
+                  <ResilientImage
+                    src={progress.imageLink}
+                    alt="الواجب المسلم"
+                    onClick={() =>
+                      setZoomedImg(resolveImageUrl(progress.imageLink) || progress.imageLink || null)
+                    }
+                    className="w-full max-h-56 object-contain rounded-xl bg-white border border-emerald-200 cursor-zoom-in"
+                  />
+                </div>
+              )}
+
+              {imageFeedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs font-bold ${
+                    imageFeedback.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
                 >
-                  تم إرفاق التسجيل الصوتي — استماع
-                </a>
+                  {imageFeedback.text}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: AUDIO HOMEWORK WITH PRONUNCIATION VERIFICATION */}
+          {activeTab === 'audio' && showAudioTab && (
+            <div className="space-y-4">
+              <div>
+                <h4 className="text-base font-extrabold text-slate-900">تسجيل الواجب الصوتي</h4>
+                {!isAudioLocked && (
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    الحد الأقصى للتسجيل: {lesson.maxRecordingTime || 60} ثانية
+                  </p>
+                )}
+              </div>
+
+              {/* Prompt Card (shown in BOTH free mode if prompt set and verify mode) */}
+              {(lesson.audioHomeworkPrompt?.trim() || isAudioVerifyMode) && !isAudioLocked && (
+                <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2 max-w-xl">
+                  {lesson.audioHomeworkPrompt?.trim() && (
+                    <div className="text-xs sm:text-sm font-bold text-amber-950">
+                      {lesson.audioHomeworkPrompt}
+                    </div>
+                  )}
+                  {isAudioVerifyMode && (
+                    <>
+                      <div className="text-[11px] font-bold text-amber-800">النص المطلوب نطقه:</div>
+                      <div
+                        className="p-3 rounded-xl bg-white border border-amber-200 text-lg sm:text-xl font-extrabold text-slate-900 leading-relaxed text-center"
+                        dir="rtl"
+                      >
+                        {lesson.audioHomeworkTarget}
+                      </div>
+                      <p className="text-[11px] font-semibold text-amber-900">
+                        اضغط زر التسجيل وانطق النص المطلوب؛ وعند الإيقاف سيتم التحقق من نطقك تلقائياً
+                        قبل إرساله للمعلم.
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {isAudioLocked ? (
+                <div className="p-3.5 rounded-2xl bg-emerald-100/80 border border-emerald-300 text-xs sm:text-sm font-extrabold text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                  <span>تم تسليم الواجب الصوتي وحفظه بنجاح ✓ (الإرسال مقفل)</span>
+                </div>
+              ) : (
+                <>
+                  {isRetryUnlocked && progress.recordingLink && (
+                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+                      سبق تسليم تسجيل صوتي لهذا الدرس — يمكنك تسجيل بديل جديد أو الإبقاء على التسجيل الحالي.
+                    </div>
+                  )}
+
+                  {/* Waiting / Analyzing Banner */}
+                  {isVerifyingPronunciation && (
+                    <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-400 shadow-xs max-w-lg animate-pulse">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs sm:text-sm font-extrabold text-amber-950">
+                            جارٍ تحليل وتدقيق النطق تلقائياً...
+                          </div>
+                          <p className="text-[11px] font-bold text-amber-800 mt-0.5">
+                            يرجى الانتظار حتى تكتمل النتيجة — تم قفل الأزرار مؤقتاً.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Mic Button (alone in verify mode, side-by-side with file upload in free mode) */}
+                  <div
+                    className={`space-y-2 max-w-sm transition-opacity ${
+                      isVerifyingPronunciation ? 'pointer-events-none opacity-50 select-none' : ''
+                    }`}
+                    aria-disabled={isVerifyingPronunciation}
+                  >
+                    <div className={`grid gap-3 ${isAudioVerifyMode ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                      {!isRecording ? (
+                        <button
+                          type="button"
+                          onClick={() => void startRecording()}
+                          disabled={isVerifyingPronunciation || uploadingAudio}
+                          className="h-16 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center gap-2 shadow-xs transition-transform active:scale-95 cursor-pointer disabled:opacity-50"
+                        >
+                          {isVerifyingPronunciation ? (
+                            <Loader2 className="w-6 h-6 animate-spin" />
+                          ) : (
+                            <Mic className="w-6 h-6" />
+                          )}
+                          <span className="text-xs sm:text-sm font-extrabold">
+                            {isVerifyingPronunciation
+                              ? 'جارٍ تحليل النطق...'
+                              : recordedAudioUrl
+                                ? 'إعادة التسجيل والتحقق'
+                                : 'بدء التسجيل الصوتي'}
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={stopRecording}
+                          disabled={isVerifyingPronunciation}
+                          className="h-16 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center gap-2 shadow-xs ring-2 ring-rose-500 transition-transform active:scale-95 cursor-pointer"
+                        >
+                          <Square className="w-6 h-6 fill-rose-500 text-rose-500 animate-pulse" />
+                          <span className="text-xs sm:text-sm font-extrabold">إيقاف التسجيل</span>
+                        </button>
+                      )}
+
+                      {!isAudioVerifyMode && (
+                        <label
+                          className={`h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 border-2 border-slate-300 flex flex-col items-center justify-center gap-1 transition-transform active:scale-95 ${
+                            isVerifyingPronunciation ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+                          }`}
+                        >
+                          <Upload className="w-5 h-5" />
+                          <span className="text-[11px] font-bold">رفع ملف صوتي</span>
+                          <input
+                            type="file"
+                            accept="audio/*"
+                            disabled={isVerifyingPronunciation}
+                            onChange={handleAudioFileUpload}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    {isRecording && (
+                      <div className="space-y-1.5">
+                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-rose-50 border border-rose-200 text-xs font-mono font-extrabold text-rose-700">
+                          <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
+                          <span>
+                            {formatTime(recordElapsed)} / {formatTime(lesson.maxRecordingTime || 60)}
+                          </span>
+                        </div>
+                        {isAudioVerifyMode && liveTranscript && (
+                          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800">
+                            <span className="text-slate-500 font-bold">المسموع الآن: </span>
+                            <span className="font-extrabold">{liveTranscript}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Recorded Audio Preview + Verification Result */}
+              {!isAudioLocked && recordedAudioUrl && (
+                <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 max-w-lg">
+                  <audio controls src={recordedAudioUrl} className="w-full h-10" />
+
+                  {isAudioVerifyMode && !isVerifyingPronunciation && pronunciationResult && (
+                    <div
+                      className={`p-3 rounded-xl border text-xs font-bold space-y-1.5 ${
+                        pronunciationResult.status === 'pass'
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                          : 'bg-amber-50 border-amber-300 text-amber-950'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {pronunciationResult.status === 'pass' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        )}
+                        <span>
+                          {pronunciationResult.status === 'pass'
+                            ? `نطق سليم ومطابق للمطلوب! (${pronunciationResult.score}%) يمكنك الآن إرسال الواجب للمعلم.`
+                            : pronunciationResult.status === 'unsupported'
+                              ? 'متصفحك لا يدعم التدقيق التلقائي للنطق — يمكنك إرسال التسجيل للمعلم الآن للمراجعة.'
+                              : pronunciationResult.noSpeech
+                                ? 'لم يُسمع صوت واضح في التسجيل، أعد التسجيل وتحدث بوضوح قرب الميكروفون.'
+                                : `نطق غير مطابق تماماً (${pronunciationResult.score}%) — يمكنك إعادة التسجيل مرة أخرى أو إرسال التسجيل الحالي للمعلم الآن.`}
+                        </span>
+                      </div>
+                      {pronunciationResult.spoken && (
+                        <div className="text-[11px] opacity-90">
+                          النطق المسموع:{' '}
+                          <span className="font-extrabold">{pronunciationResult.spoken}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={isVerifyingPronunciation || uploadingAudio}
+                      onClick={() => {
+                        setRecordedAudioBlob(null);
+                        setRecordedAudioUrl(null);
+                        setPronunciationResult(null);
+                        setLiveTranscript('');
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-40"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        isVerifyingPronunciation ||
+                        uploadingAudio ||
+                        !recordedAudioBlob ||
+                        !canSubmitAudio
+                      }
+                      onClick={() => void handleUploadAudioHomework()}
+                      className={`px-5 py-2 rounded-xl text-white text-xs font-extrabold flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
+                        pronunciationResult?.status === 'warn'
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      {uploadingAudio ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      <span>
+                        {uploadingAudio
+                          ? 'جارٍ الإرسال...'
+                          : pronunciationResult?.status === 'warn'
+                            ? 'إرسال التسجيل للمعلم الآن'
+                            : 'حفظ وإرسال التسجيل'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Previously Uploaded Audio */}
+              {progress.recordingLink && !recordedAudioUrl && (
+                <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2 max-w-lg">
+                  <div className="text-xs font-extrabold text-emerald-800 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>التسجيل الصوتي المسلَّم لهذا الدرس</span>
+                  </div>
+                  <audio
+                    controls
+                    src={resolveAudioUrl(progress.recordingLink) || progress.recordingLink}
+                    className="w-full h-10"
+                  />
+                  <a
+                    href={progress.recordingLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 underline"
+                  >
+                    <span>فتح الملف الصوتي</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
+
+              {audioFeedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs font-bold ${
+                    audioFeedback.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {audioFeedback.text}
+                </div>
               )}
             </div>
           )}
         </div>
-      )}
-
-      {/* Save Completion Footer */}
-      <div className="flex justify-end pt-2 border-t border-slate-100">
-        <button
-          type="button"
-          disabled={submittingLesson}
-          onClick={() => void handleCompleteLesson()}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
-        >
-          <CheckCircle2 className="w-4 h-4" />
-          <span>{submittingLesson ? 'جارٍ الحفظ...' : progress.completed === 'تم' ? 'تحديث حفظ الدرس' : 'إنهاء وحفظ الدرس'}</span>
-        </button>
       </div>
 
-      {/* Timestamp Question Overlay */}
+      {/* Question Modal Overlay (matching spoke-2 VideoQuestionModal) */}
       {activeQuestion && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4">
-          <div
-            dir="rtl"
-            className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-sky-700">
-                <Pause className="w-4 h-4" />
-                <span>سؤال تفاعلي عند الثانية {formatSeconds(activeQuestion.question.time)}</span>
+        <div
+          dir="rtl"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/75 p-4"
+        >
+          <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-5 py-3.5 bg-indigo-600 text-white flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
+                <HelpCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  {activeQuestion.type === 'audio' ? 'سؤال صوتي تفاعلي' : 'سؤال فيديو تفاعلي'}
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={closeQuestionAndResume}
-                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
-                aria-label="إغلاق السؤال"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 text-xs font-mono font-bold">
+                <Clock className="w-3.5 h-3.5" />
+                {formatTime(activeQuestion.question.time)}
+              </span>
             </div>
 
-            <p className="text-base font-bold text-slate-900 leading-relaxed">
-              {activeQuestion.question.question}
-            </p>
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-4">
+              <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-relaxed">
+                {activeQuestion.question.question}
+              </p>
 
-            {activeQuestion.question.image && (
-              <ResilientImage
-                src={activeQuestion.question.image}
-                alt="صورة السؤال"
-                className="w-full max-h-48 object-contain rounded-xl border border-slate-200 bg-slate-50"
-              />
-            )}
-
-            {activeQuestion.question.audio && (
-              <audio controls src={resolveAudioUrl(activeQuestion.question.audio)} className="w-full" />
-            )}
-
-            <div className="space-y-2">
-              {activeQuestion.question.options.map((opt, idx) => (
+              {activeQuestion.question.audio && (
                 <button
-                  key={idx}
                   type="button"
-                  disabled={Boolean(feedback)}
-                  onClick={() => setSelectedOption(opt)}
-                  className={`w-full text-right px-3.5 py-2.5 rounded-xl border text-sm font-medium transition-colors cursor-pointer ${
-                    selectedOption === opt
-                      ? 'border-sky-600 bg-sky-50 text-sky-900'
-                      : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                  onClick={handleToggleQuestionAudio}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold cursor-pointer"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  <span>{playingQuestionAudio ? 'إيقاف الصوت' : 'استمع لصوت السؤال'}</span>
+                </button>
+              )}
+
+              {activeQuestion.question.image && (
+                <div className="relative group rounded-2xl overflow-hidden border border-slate-200 bg-slate-50">
+                  <ResilientImage
+                    src={activeQuestion.question.image}
+                    alt="صورة السؤال"
+                    onClick={() =>
+                      setZoomedImg(
+                        resolveImageUrl(activeQuestion.question.image) ||
+                          activeQuestion.question.image ||
+                          null
+                      )
+                    }
+                    className="w-full max-h-56 object-contain cursor-zoom-in mx-auto"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setZoomedImg(
+                        resolveImageUrl(activeQuestion.question.image) ||
+                          activeQuestion.question.image ||
+                          null
+                      )
+                    }
+                    className="absolute bottom-2 left-2 p-2 rounded-xl bg-slate-900/75 text-white hover:bg-slate-900 cursor-pointer"
+                    aria-label="تكبير صورة السؤال"
+                  >
+                    <ZoomIn className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {!submittedModalState ? (
+                <div className="space-y-2.5">
+                  {activeQuestion.question.options && activeQuestion.question.options.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-2.5">
+                      {activeQuestion.question.options.map((opt, idx) => {
+                        const isSelected = selectedOption === opt;
+                        return (
+                          <button
+                            key={`${idx}-${opt}`}
+                            type="button"
+                            onClick={() => setSelectedOption(opt)}
+                            className={`w-full text-right px-4 py-3 rounded-2xl border-2 text-sm sm:text-base font-bold transition-all cursor-pointer flex items-center justify-between gap-3 min-h-[48px] ${
+                              isSelected
+                                ? 'bg-indigo-50 border-indigo-600 text-indigo-950 shadow-xs'
+                                : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="flex-1 leading-snug">{opt}</span>
+                            <span
+                              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                isSelected ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300'
+                              }`}
+                            >
+                              {isSelected && <span className="w-2 h-2 rounded-full bg-white" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-600 block">
+                        اكتب إجابتك هنا:
+                      </label>
+                      <input
+                        type="text"
+                        value={textAnswer}
+                        onChange={(e) => setTextAnswer(e.target.value)}
+                        placeholder="اكتب الإجابة..."
+                        className="w-full px-4 py-3 rounded-2xl border-2 border-slate-200 focus:border-indigo-500 focus:outline-none text-sm sm:text-base font-bold text-slate-900"
+                        autoFocus
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={`p-4 rounded-2xl border space-y-2 ${
+                    lesson.showResult === 'نعم' && submittedModalState.isCorrect === true
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : lesson.showResult === 'نعم' && submittedModalState.isCorrect === false
+                        ? 'bg-rose-50 border-rose-200 text-rose-950'
+                        : 'bg-blue-50 border-blue-200 text-blue-950'
                   }`}
                 >
-                  {opt}
-                </button>
-              ))}
+                  <div className="flex items-center gap-2 font-extrabold text-base">
+                    {lesson.showResult === 'نعم' && submittedModalState.isCorrect === true ? (
+                      <>
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                        <span>أحسنت! إجابة صحيحة</span>
+                      </>
+                    ) : lesson.showResult === 'نعم' && submittedModalState.isCorrect === false ? (
+                      <>
+                        <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                        <span>إجابة غير مطابقة</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0" />
+                        <span>تم تسجيل إجابتك بنجاح</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="text-xs sm:text-sm space-y-1">
+                    <div>
+                      <span className="text-slate-500 font-semibold">إجابتك: </span>
+                      <span className="font-bold">{submittedModalState.answer}</span>
+                    </div>
+                    {lesson.showResult === 'نعم' &&
+                      submittedModalState.isCorrect === false &&
+                      activeQuestion.question.correctAnswer && (
+                        <div>
+                          <span className="text-slate-500 font-semibold">الإجابة الصحيحة: </span>
+                          <span className="font-extrabold text-emerald-700">
+                            {activeQuestion.question.correctAnswer}
+                          </span>
+                        </div>
+                      )}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {feedback && (
-              <div
-                className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-                  feedback.isCorrect
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-red-50 border-red-200 text-red-700'
-                }`}
-              >
-                {feedback.isCorrect ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>إجابة صحيحة! أحسنت.</span>
-                  </>
-                ) : (
-                  <>
-                    <XCircle className="w-4 h-4 shrink-0" />
-                    <span>الإجابة الصحيحة: {feedback.correctAnswer}</span>
-                  </>
-                )}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2">
-              {feedback ? (
-                <button
-                  type="button"
-                  onClick={closeQuestionAndResume}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 cursor-pointer"
-                >
-                  <Play className="w-4 h-4" />
-                  <span>متابعة المشاهدة</span>
-                </button>
+            {/* Modal Footer */}
+            <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+              {!submittedModalState ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRewatchBeforeQuestion}
+                    title="رجوع إلى النقطة السابقة لإعادة الاستماع"
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer min-h-[42px]"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>رجوع</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      activeQuestion.question.options?.length > 0
+                        ? !selectedOption
+                        : !textAnswer.trim()
+                    }
+                    onClick={() => void handleSubmitQuestionAnswer()}
+                    className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-extrabold flex items-center gap-2 shadow-xs cursor-pointer disabled:cursor-not-allowed min-h-[42px]"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>تأكيد الإجابة</span>
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
-                  disabled={!selectedOption}
-                  onClick={() => void handleSubmitQuestionAnswer()}
-                  className="px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
+                  onClick={handleCloseQuestionModal}
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-xs cursor-pointer min-h-[44px]"
                 >
-                  تأكيد الإجابة
+                  <span>متابعة الفيديو</span>
+                  <ArrowLeft className="w-4 h-4" />
                 </button>
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Image Zoom Lightbox */}
+      {zoomedImg && (
+        <div
+          onClick={() => setZoomedImg(null)}
+          className="fixed inset-0 z-[120] bg-slate-950/90 flex items-center justify-center p-4 cursor-zoom-out"
+        >
+          <img
+            src={zoomedImg}
+            alt="صورة مكبرة"
+            className="max-w-full max-h-[90dvh] rounded-2xl object-contain shadow-2xl"
+          />
+          <button
+            type="button"
+            onClick={() => setZoomedImg(null)}
+            className="absolute top-4 right-4 p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+            aria-label="إغلاق التكبير"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
       )}
     </div>

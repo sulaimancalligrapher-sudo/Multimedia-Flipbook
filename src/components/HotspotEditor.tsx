@@ -151,6 +151,26 @@ export default function HotspotEditor({
     return videoLessons.find((l) => l.id === selectedHotspot.videoLessonId) || null;
   }, [selectedHotspot?.videoLessonId, videoLessons]);
 
+  const usedVideoLessonsMap = useMemo(() => {
+    const map = new Map<string, { hotspotIds: string[]; pages: number[] }>();
+    for (const hs of hotspots) {
+      if ((hs.kind === 'interactive_video' || hs.kind === 'spoke_video') && hs.videoLessonId) {
+        const prev = map.get(hs.videoLessonId) || { hotspotIds: [], pages: [] };
+        prev.hotspotIds.push(hs.id);
+        if (!prev.pages.includes(hs.pageNumber)) {
+          prev.pages.push(hs.pageNumber);
+          prev.pages.sort((a, b) => a - b);
+        }
+        map.set(hs.videoLessonId, prev);
+      }
+    }
+    return map;
+  }, [hotspots]);
+
+  const usedLessonsCount = useMemo(() => {
+    return videoLessons.filter((l) => usedVideoLessonsMap.has(l.id)).length;
+  }, [videoLessons, usedVideoLessonsMap]);
+
   const getRelativePct = (clientX: number, clientY: number) => {
     const el = canvasBoxRef.current;
     if (!el) return { x: 0, y: 0 };
@@ -579,7 +599,11 @@ export default function HotspotEditor({
                       !selectedHotspot.videoLessonId &&
                       videoLessons.length > 0
                     ) {
-                      updateSelected({ kind: nextKind, videoLessonId: videoLessons[0].id });
+                      const firstUnused = videoLessons.find((l) => !usedVideoLessonsMap.has(l.id));
+                      updateSelected({
+                        kind: nextKind,
+                        videoLessonId: (firstUnused || videoLessons[0]).id,
+                      });
                     } else {
                       updateSelected({ kind: nextKind });
                     }
@@ -616,33 +640,115 @@ export default function HotspotEditor({
 
             {(selectedHotspot.kind === 'interactive_video' ||
               selectedHotspot.kind === 'spoke_video') && (
-              <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
-                <label className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
-                  <MonitorPlay className="w-4 h-4 text-sky-700 shrink-0" />
-                  <span>اختر درس الفيديو التفاعلي</span>
-                </label>
+              <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                    <MonitorPlay className="w-4 h-4 text-sky-700 shrink-0" />
+                    <span>اختر درس الفيديو التفاعلي</span>
+                  </label>
+                  {videoLessons.length > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                      مُستخدم: {usedLessonsCount} / {videoLessons.length}
+                    </span>
+                  )}
+                </div>
+
                 {videoLessons.length > 0 ? (
                   <>
-                    <select
-                      value={selectedHotspot.videoLessonId || ''}
-                      onChange={(e) => updateSelected({ videoLessonId: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-sky-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-sky-600"
-                    >
-                      <option value="">— اختر الدرس المطلوب تشغيله —</option>
+                    <div className="max-h-60 overflow-y-auto space-y-1.5 pl-0.5">
                       {videoLessons.map((lesson) => {
                         const qCount =
                           (lesson.questions?.length || 0) + (lesson.audioQuestions?.length || 0);
+                        const isSelectedHere = selectedHotspot.videoLessonId === lesson.id;
+                        const usage = usedVideoLessonsMap.get(lesson.id);
+                        const otherPages = usage
+                          ? hotspots
+                              .filter(
+                                (hs) =>
+                                  hs.id !== selectedHotspot.id &&
+                                  (hs.kind === 'interactive_video' ||
+                                    hs.kind === 'spoke_video') &&
+                                  hs.videoLessonId === lesson.id
+                              )
+                              .map((hs) => hs.pageNumber)
+                              .filter((p, idx, arr) => arr.indexOf(p) === idx)
+                              .sort((a, b) => a - b)
+                          : [];
+                        const isUsedElsewhere = otherPages.length > 0;
+
                         return (
-                          <option key={lesson.id} value={lesson.id}>
-                            {lesson.title || lesson.id}
-                            {lesson.topic ? ` — ${lesson.topic}` : ''}
-                            {qCount > 0 ? ` (${qCount} سؤال)` : ''}
-                          </option>
+                          <button
+                            key={lesson.id}
+                            type="button"
+                            onClick={() => updateSelected({ videoLessonId: lesson.id })}
+                            className={`w-full text-right px-3 py-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
+                              isSelectedHere
+                                ? 'bg-sky-600 border-sky-700 text-white shadow-xs'
+                                : isUsedElsewhere
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950 hover:bg-emerald-100'
+                                  : 'bg-white border-slate-200 text-slate-800 hover:border-sky-300 hover:bg-sky-50/70'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2 min-w-0 flex-1">
+                              <span className="mt-0.5 shrink-0">
+                                {isSelectedHere ? (
+                                  <CheckCircle2 className="w-4 h-4 text-white" />
+                                ) : isUsedElsewhere ? (
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                ) : (
+                                  <span className="w-4 h-4 rounded-full border-2 border-slate-300 block" />
+                                )}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-bold truncate">
+                                  {lesson.title || lesson.id}
+                                </div>
+                                <div
+                                  className={`text-[10px] truncate mt-0.5 ${
+                                    isSelectedHere
+                                      ? 'text-sky-100'
+                                      : isUsedElsewhere
+                                        ? 'text-emerald-700'
+                                        : 'text-slate-500'
+                                  }`}
+                                >
+                                  {lesson.topic ? `${lesson.topic}` : 'بدون موضوع'}
+                                  {qCount > 0 ? ` • ${qCount} سؤال` : ' • بدون أسئلة'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="shrink-0 flex flex-col items-end gap-0.5">
+                              {isSelectedHere ? (
+                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-white/20 text-white whitespace-nowrap">
+                                  مُختار هنا
+                                </span>
+                              ) : isUsedElsewhere ? (
+                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-600 text-white whitespace-nowrap">
+                                  مُستخدم
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 whitespace-nowrap">
+                                  متاح
+                                </span>
+                              )}
+                              {isUsedElsewhere && (
+                                <span
+                                  className={`text-[10px] font-semibold whitespace-nowrap ${
+                                    isSelectedHere ? 'text-sky-100' : 'text-emerald-800'
+                                  }`}
+                                >
+                                  ص {otherPages.join('، ')}
+                                </span>
+                              )}
+                            </div>
+                          </button>
                         );
                       })}
-                    </select>
+                    </div>
+
                     {selectedVideoLesson && (
-                      <p className="text-[11px] text-sky-800 leading-relaxed">
+                      <p className="text-[11px] text-sky-900 bg-white/75 border border-sky-200 rounded-lg px-2.5 py-2 leading-relaxed">
                         سيفتح الدرس «<strong>{selectedVideoLesson.title}</strong>» مباشرة داخل نافذة الكتاب
                         {selectedVideoLesson.questions.length > 0
                           ? ` مع ${selectedVideoLesson.questions.length} سؤال فيديو`
