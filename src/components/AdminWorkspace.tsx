@@ -1181,30 +1181,6 @@ export default function AdminWorkspace({
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700">
-                  معرّف البرنامج (Program ID)
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  list="available-programs-datalist"
-                  value={bookProgramIdInput}
-                  onChange={(e) => setBookProgramIdInput(e.target.value)}
-                  placeholder="مثال: prog_default أو اختر من القائمة"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
-                />
-                {availablePrograms.length > 0 && (
-                  <datalist id="available-programs-datalist">
-                    {availablePrograms.map((prog) => (
-                      <option key={prog} value={prog} />
-                    ))}
-                  </datalist>
-                )}
-                <p className="text-[11px] text-slate-500">
-                  كل مشترك مسجّل بنفس <span className="font-mono">ProgramId</span> في تبويب «المشتركين» سيُفتح له هذا الكتاب تلقائياً عند الدخول.
-                </p>
-              </div>
 
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                 <input
@@ -1289,14 +1265,6 @@ export default function AdminWorkspace({
                         <div className="font-bold text-slate-900 truncate">{book.title}</div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                           <span className="font-mono">{book.id}</span>
-                          {book.programId && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono text-sky-700 font-semibold">
-                                {book.programId}
-                              </span>
-                            </>
-                          )}
                           <span aria-hidden="true">·</span>
                           <span>{book.direction === 'rtl' ? 'عربي RTL' : 'إنجليزي LTR'}</span>
                           <span aria-hidden="true">·</span>

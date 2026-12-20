@@ -948,15 +948,13 @@ function isDisabledStatus(rawStatus: string): boolean {
 
 function pickBookForProgram(
   books: Array<Record<string, unknown>>,
-  programId: string
+  _programId: string
 ): Record<string, unknown> | null {
-  const normProg = normalizeArabicForMatch(programId);
-  if (!normProg) return null;
+  // Program-based filtering is intentionally postponed: open the first published book with a valid PDF
   const matched = books.find((b) => {
     const published = b.published === true || String(b.published).toLowerCase() === 'true';
     const pdfUrl = String(b.pdfUrl || '').trim();
-    const bookProg = normalizeArabicForMatch(String(b.programId || ''));
-    return published && Boolean(pdfUrl) && Boolean(bookProg) && bookProg === normProg;
+    return published && Boolean(pdfUrl);
   });
   return matched || null;
 }
@@ -1269,6 +1267,78 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
   }
 }
 
+function safeParseQuestionArray(raw: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  }
+  if (typeof raw !== 'string') return [];
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('[')) return [];
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeVideoLesson(raw: Record<string, unknown>): Record<string, unknown> {
+  const directQuestions = safeParseQuestionArray(raw.questions);
+  const directAudio = safeParseQuestionArray(raw.audioQuestions);
+  const startDateRaw = String(raw.startDate ?? '');
+  const endDateRaw = String(raw.endDate ?? '');
+
+  const shiftedQuestions = directQuestions.length === 0 ? safeParseQuestionArray(startDateRaw) : [];
+  const shiftedAudio = directAudio.length === 0 ? safeParseQuestionArray(endDateRaw) : [];
+
+  const finalQuestions = directQuestions.length > 0 ? directQuestions : shiftedQuestions;
+  const combinedAudioRaw = directAudio.length > 0 ? directAudio : shiftedAudio;
+
+  // Extract optional __audio_hw_cfg__ entry used by imported spoke-2 sheets
+  let audioHomeworkMode = String(raw.audioHomeworkMode || 'free') === 'verify' ? 'verify' : 'free';
+  let audioHomeworkPrompt = String(raw.audioHomeworkPrompt || '');
+  let audioHomeworkTarget = String(raw.audioHomeworkTarget || '');
+  let uploadTitle = String(raw.uploadTitle || '');
+  let retryCount = raw.retryCount === '' || raw.retryCount === undefined ? 2 : Number(raw.retryCount);
+
+  const isShiftedSchema = startDateRaw.trim().startsWith('[') || endDateRaw.trim().startsWith('[');
+  if (isShiftedSchema && !uploadTitle && audioHomeworkPrompt) {
+    uploadTitle = audioHomeworkPrompt;
+    audioHomeworkPrompt = '';
+  }
+  if (isShiftedSchema && /^\d+$/.test(audioHomeworkTarget.trim())) {
+    retryCount = Number(audioHomeworkTarget.trim());
+    audioHomeworkTarget = '';
+  }
+
+  const finalAudioQuestions: Array<Record<string, unknown>> = [];
+  for (const q of combinedAudioRaw) {
+    if (String(q.id || '') === '__audio_hw_cfg__') {
+      const opts = Array.isArray(q.options) ? q.options.map(String) : [];
+      if (opts.includes('verify')) audioHomeworkMode = 'verify';
+      if (q.question) audioHomeworkPrompt = String(q.question);
+      if (q.correctAnswer) audioHomeworkTarget = String(q.correctAnswer);
+    } else {
+      finalAudioQuestions.push(q);
+    }
+  }
+
+  return {
+    ...raw,
+    uploadTitle,
+    retryCount: Number.isFinite(retryCount) ? retryCount : 2,
+    audioHomeworkMode,
+    audioHomeworkPrompt,
+    audioHomeworkTarget,
+    startDate: startDateRaw.trim().startsWith('[') ? '' : startDateRaw,
+    endDate: endDateRaw.trim().startsWith('[') ? '' : endDateRaw,
+    questions: finalQuestions,
+    audioQuestions: finalAudioQuestions,
+  };
+}
+
 export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
 
@@ -1287,9 +1357,12 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
           });
           return;
         }
+        const rawLessons = Array.isArray(result.lessons)
+          ? (result.lessons as Array<Record<string, unknown>>)
+          : [];
         res.status(200).json({
           success: true,
-          lessons: Array.isArray(result.lessons) ? result.lessons : [],
+          lessons: rawLessons.map(normalizeVideoLesson),
         });
       } catch (err) {
         res.status(502).json({

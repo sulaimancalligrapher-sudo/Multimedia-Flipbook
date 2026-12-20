@@ -161,13 +161,8 @@ export function NoAssignedBookView({
               مرحباً {subscriber.name}
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              لا يوجد كتاب تفاعلي مخصص لبرنامجك الحالي بعد.
+              لا يوجد كتاب تفاعلي منشور حالياً.
             </p>
-            {subscriber.programId && (
-              <p className="text-[11px] font-mono text-slate-400">
-                Program ID: {subscriber.programId}
-              </p>
-            )}
           </div>
 
           <div className="flex flex-col gap-2.5 pt-2">
