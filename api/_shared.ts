@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbxGkD_oXUFHMb7TxcFbEi5l3s-w2DBmXjnmjBfIwX1_fK5LkUdckspCP9D2H8-PvmM/exec';
+  'https://script.google.com/macros/s/AKfycbyQT_JqYSoUv5BavT8S7mGyb9LmmA1u32vlSpWIcyCVkP8yV4QQUanD0_7ujajF-ria/exec';
 
 // Built-in spoke-2 defaults (overridden by SPOKE_APP_URL / SPOKE_SHEETS_URL env vars or Settings sheet)
 export const DEFAULT_SPOKE_APP_URL = 'https://spoke-2.vercel.app';
@@ -932,17 +932,67 @@ function isDisabledStatus(rawStatus: string): boolean {
   );
 }
 
+async function fetchSpokeProgramsServerSide(
+  spokeSheetsUrl: string | null
+): Promise<Array<{ id: string; name: string }>> {
+  if (!spokeSheetsUrl) return [];
+  try {
+    const target = new URL(spokeSheetsUrl);
+    target.searchParams.set('action', 'get_course_schedule');
+    target.searchParams.set('t', String(Date.now()));
+    const upstream = await fetch(target.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json, text/plain, */*' },
+      redirect: 'follow',
+    });
+    const text = await upstream.text();
+    const parsed = JSON.parse(text) as {
+      schedule?: { programs?: Array<{ id?: string; name?: string }> };
+      programs?: Array<{ id?: string; name?: string }>;
+    };
+    const rawPrograms = parsed.schedule?.programs || parsed.programs || [];
+    return rawPrograms
+      .map((p) => ({
+        id: String(p.id || '').trim(),
+        name: String(p.name || p.id || '').trim(),
+      }))
+      .filter((p) => p.id);
+  } catch {
+    return [];
+  }
+}
+
+function buildProgramAliases(
+  rawProgramId: string,
+  spokePrograms: Array<{ id: string; name: string }>
+): Set<string> {
+  const aliases = new Set<string>();
+  const normRaw = normalizeArabicForMatch(rawProgramId);
+  if (normRaw) aliases.add(normRaw);
+
+  for (const prog of spokePrograms) {
+    const normId = normalizeArabicForMatch(prog.id);
+    const normName = normalizeArabicForMatch(prog.name);
+    if (normRaw && (normRaw === normId || normRaw === normName)) {
+      if (normId) aliases.add(normId);
+      if (normName) aliases.add(normName);
+    }
+  }
+  return aliases;
+}
+
 function pickBookForProgram(
   books: Array<Record<string, unknown>>,
-  programId: string
+  programId: string,
+  spokePrograms: Array<{ id: string; name: string }> = []
 ): Record<string, unknown> | null {
-  const normProg = programId.trim().toLowerCase();
-  if (!normProg) return null;
+  const aliases = buildProgramAliases(programId, spokePrograms);
+  if (aliases.size === 0) return null;
   const matched = books.find((b) => {
     const published = b.published === true || String(b.published).toLowerCase() === 'true';
     const pdfUrl = String(b.pdfUrl || '').trim();
-    const bookProg = String(b.programId || '').trim().toLowerCase();
-    return published && Boolean(pdfUrl) && bookProg === normProg;
+    const bookProg = normalizeArabicForMatch(String(b.programId || ''));
+    return published && Boolean(pdfUrl) && Boolean(bookProg) && aliases.has(bookProg);
   });
   return matched || null;
 }
@@ -977,32 +1027,8 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
         res.status(400).json({ success: false, error: 'رابط Apps Script الخاص بـ spoke-2 غير مضبوط.' });
         return;
       }
-      try {
-        const target = new URL(spokeSheetsUrl);
-        target.searchParams.set('action', 'get_course_schedule');
-        target.searchParams.set('t', String(Date.now()));
-        const upstream = await fetch(target.toString(), {
-          method: 'GET',
-          headers: { Accept: 'application/json, text/plain, */*' },
-          redirect: 'follow',
-        });
-        const text = await upstream.text();
-        const parsed = JSON.parse(text) as {
-          schedule?: { programs?: Array<{ id?: string; name?: string }> };
-          programs?: Array<{ id?: string; name?: string }>;
-        };
-        const rawPrograms = parsed.schedule?.programs || parsed.programs || [];
-        const programs = rawPrograms
-          .map((p) => ({ id: String(p.id || '').trim(), name: String(p.name || p.id || '').trim() }))
-          .filter((p) => p.id);
-        res.status(200).json({ success: true, programs });
-      } catch (err) {
-        res.status(502).json({
-          success: false,
-          programs: [],
-          error: err instanceof Error ? err.message : 'تعذر جلب البرامج من spoke-2',
-        });
-      }
+      const programs = await fetchSpokeProgramsServerSide(spokeSheetsUrl);
+      res.status(200).json({ success: true, programs });
       return;
     }
 
@@ -1018,7 +1044,8 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
       return;
     }
 
-    const assignedBook = pickBookForProgram(books, session.programId);
+    const spokePrograms = await fetchSpokeProgramsServerSide(spokeSheetsUrl);
+    const assignedBook = pickBookForProgram(books, session.programId, spokePrograms);
     res.status(200).json({
       authenticated: true,
       subscriber: {
@@ -1146,7 +1173,8 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
     };
 
     const token = signSubscriberToken(profile);
-    const assignedBook = pickBookForProgram(books, profile.programId);
+    const spokePrograms = await fetchSpokeProgramsServerSide(spokeSheetsUrl);
+    const assignedBook = pickBookForProgram(books, profile.programId, spokePrograms);
     const urls = buildSpokeUrls(spokeAppUrl, { id: profile.id, name: profile.name });
 
     res.status(200).json({
