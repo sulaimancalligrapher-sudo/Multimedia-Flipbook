@@ -77,9 +77,10 @@ export default function MatchingAdminTab({
   const [exerciseNumber, setExerciseNumber] = useState(1);
   const [questionText, setQuestionText] = useState('صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا');
   const [inputMode, setInputMode] = useState<'both' | 'voice_only'>('both');
-  const [durationSeconds, setDurationSeconds] = useState(0);
+  const [durationSeconds, setDurationSeconds] = useState(4);
   const [lockOnMistake, setLockOnMistake] = useState(false);
   const [showMistakeFeedback, setShowMistakeFeedback] = useState(true);
+  const [allowSmartReassign, setAllowSmartReassign] = useState(false);
   const [allowRetry, setAllowRetry] = useState(true);
   const [maxRetries, setMaxRetries] = useState(3);
   const [pairs, setPairs] = useState<EditablePairRow[]>([emptyPairRow(1), emptyPairRow(2), emptyPairRow(3)]);
@@ -112,9 +113,10 @@ export default function MatchingAdminTab({
     setExerciseNumber(1);
     setQuestionText('صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا');
     setInputMode('both');
-    setDurationSeconds(0);
+    setDurationSeconds(4);
     setLockOnMistake(false);
     setShowMistakeFeedback(true);
+    setAllowSmartReassign(false);
     setAllowRetry(true);
     setMaxRetries(3);
     setPairs([emptyPairRow(1), emptyPairRow(2), emptyPairRow(3)]);
@@ -125,9 +127,10 @@ export default function MatchingAdminTab({
     setExerciseNumber(ex.exerciseNumber);
     setQuestionText(ex.questionText);
     setInputMode(ex.inputMode === 'voice_only' ? 'voice_only' : 'both');
-    setDurationSeconds(Number(ex.durationSeconds) || 0);
+    setDurationSeconds(Number(ex.durationSeconds) > 0 ? Number(ex.durationSeconds) : 4);
     setLockOnMistake(Boolean(ex.lockOnMistake));
     setShowMistakeFeedback(ex.showMistakeFeedback !== false);
+    setAllowSmartReassign(Boolean(ex.allowSmartReassign));
     setAllowRetry(ex.allowRetry !== false);
     setMaxRetries(typeof ex.maxRetries === 'number' ? ex.maxRetries : 3);
     setPairs(
@@ -185,11 +188,12 @@ export default function MatchingAdminTab({
       questionText: questionText.trim() || 'صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا',
       pairs: serializedPairs,
       inputMode,
-      durationSeconds: Math.max(0, Number(durationSeconds) || 0),
+      durationSeconds: Math.max(2, Number(durationSeconds) || 4),
       lockOnMistake,
       showMistakeFeedback,
+      allowSmartReassign,
       allowRetry,
-      maxRetries: Math.max(0, Number(maxRetries) || 0),
+      maxRetries: Number(maxRetries),
     };
 
     setBusy(true);
@@ -395,33 +399,50 @@ export default function MatchingAdminTab({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">المؤقت (ثانية، 0=بدون)</label>
+                <label className="block font-semibold text-slate-700 mb-1">مدة التسجيل الصوتي (ثوانٍ)</label>
                 <input
                   type="number"
-                  min={0}
+                  min={2}
+                  max={30}
                   value={durationSeconds}
-                  onChange={(e) => setDurationSeconds(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) => setDurationSeconds(Math.max(2, Number(e.target.value) || 4))}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">مرات الإعادة</label>
+                <label className="block font-semibold text-slate-700 mb-1">مرات الإعادة (-1=مفتوح)</label>
                 <input
                   type="number"
-                  min={0}
+                  min={-1}
                   value={maxRetries}
-                  onChange={(e) => setMaxRetries(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) => setMaxRetries(Number(e.target.value))}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                 />
               </div>
-              <div className="flex flex-col justify-end gap-1.5 pb-1">
+              <div className="flex flex-col justify-end gap-1 pb-0.5 col-span-2 sm:col-span-1">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={lockOnMistake}
                     onChange={(e) => setLockOnMistake(e.target.checked)}
                   />
-                  <span>قفل عند الخطأ</span>
+                  <span>لا تراجع عند الخطأ</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showMistakeFeedback}
+                    onChange={(e) => setShowMistakeFeedback(e.target.checked)}
+                  />
+                  <span>إظهار الخطأ</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowSmartReassign}
+                    onChange={(e) => setAllowSmartReassign(e.target.checked)}
+                  />
+                  <span>تصحيح ذكي</span>
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input

@@ -75,10 +75,14 @@ export default function WordMatchingArena({
   const effectiveLockOnMistake = Boolean(exercise.lockOnMistake);
   const showMistakeFeedback = exercise.showMistakeFeedback !== false;
   const allowVoiceOnly = exercise.inputMode === 'voice_only';
+  const voiceDurationSeconds =
+    typeof exercise.durationSeconds === 'number' && exercise.durationSeconds > 0
+      ? exercise.durationSeconds
+      : 4;
   const maxRetries =
     exercise.allowRetry === false
       ? 0
-      : typeof exercise.maxRetries === 'number' && exercise.maxRetries >= 0
+      : typeof exercise.maxRetries === 'number'
         ? exercise.maxRetries
         : 3;
 
@@ -93,9 +97,6 @@ export default function WordMatchingArena({
   const [wrongFlashIds, setWrongFlashIds] = useState<string[]>([]);
   const [correctCount, setCorrectCount] = useState(0);
   const [wrongCount, setWrongCount] = useState(0);
-  const [timeLeft, setTimeLeft] = useState<number | null>(
-    exercise.durationSeconds && exercise.durationSeconds > 0 ? exercise.durationSeconds : null
-  );
   const [exerciseFinished, setExerciseFinished] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitNotice, setSubmitNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -156,9 +157,6 @@ export default function WordMatchingArena({
     setExerciseFinished(false);
     setSubmitNotice(null);
     setVoiceFeedback(null);
-    setTimeLeft(
-      exercise.durationSeconds && exercise.durationSeconds > 0 ? exercise.durationSeconds : null
-    );
   }, [exercise]);
 
   useEffect(() => {
@@ -186,7 +184,12 @@ export default function WordMatchingArena({
               Number(h.exerciseNumber) === Number(exercise.exerciseNumber)
           );
           setAttemptsUsed(matchingRows.length);
-          if (matchingRows.length > 0 && matchingRows.length >= maxRetries + 1 && !adminToken) {
+          if (
+            maxRetries >= 0 &&
+            matchingRows.length > 0 &&
+            matchingRows.length >= maxRetries + 1 &&
+            !adminToken
+          ) {
             setAllowPlayingNow(false);
           } else {
             setAllowPlayingNow(true);
@@ -333,30 +336,6 @@ export default function WordMatchingArena({
       previousHistory,
     ]
   );
-
-  // Countdown timer
-  useEffect(() => {
-    if (historyLoading || !allowPlayingNow || exerciseFinished || timeLeft === null) return;
-    if (timeLeft <= 0) {
-      void finishAndSubmit(correctCount, wrongCount + Math.max(0, exercise.pairs.length - matchedPairIds.size - lockedWrongPairIds.size));
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setTimeLeft((prev) => (prev !== null ? prev - 1 : null));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [
-    timeLeft,
-    exerciseFinished,
-    historyLoading,
-    allowPlayingNow,
-    correctCount,
-    wrongCount,
-    matchedPairIds.size,
-    lockedWrongPairIds.size,
-    exercise.pairs.length,
-    finishAndSubmit,
-  ]);
 
   const attemptMatch = useCallback(
     (rightCard: ShuffledCard, leftCard: ShuffledCard) => {
@@ -530,7 +509,7 @@ export default function WordMatchingArena({
       setIsRecording(true);
       window.setTimeout(() => {
         if (recorder.state === 'recording') stopVoiceMatch();
-      }, 6000);
+      }, Math.max(2, voiceDurationSeconds) * 1000);
     } catch {
       setVoiceFeedback({ ok: false, text: 'تعذر الوصول للميكروفون. فعّل إذن الميكروفون.' });
     }
@@ -635,7 +614,7 @@ export default function WordMatchingArena({
 
   const totalPairs = exercise.pairs.length;
   const doneCount = matchedPairIds.size + lockedWrongPairIds.size;
-  const canRetry = !adminToken ? attemptsUsed < maxRetries + 1 : true;
+  const canRetry = adminToken || maxRetries < 0 ? true : attemptsUsed < maxRetries + 1;
 
   return (
     <div dir="rtl" className="p-4 sm:p-6 space-y-5 max-w-4xl mx-auto">
@@ -649,12 +628,10 @@ export default function WordMatchingArena({
             <span>التقدم: <strong className="text-slate-900 tabular-nums">{doneCount}/{totalPairs}</strong></span>
             <span>صحيح: <strong className="text-emerald-700 tabular-nums">{correctCount}</strong></span>
             <span>أخطاء: <strong className="text-rose-600 tabular-nums">{wrongCount}</strong></span>
-            {timeLeft !== null && (
-              <span className={`inline-flex items-center gap-1 font-bold tabular-nums ${timeLeft <= 10 ? 'text-rose-600' : 'text-slate-800'}`}>
-                <Clock className="w-3.5 h-3.5" />
-                {timeLeft}ث
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 font-semibold text-slate-700 tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-sky-600" />
+              تسجيل: {voiceDurationSeconds}ث
+            </span>
           </div>
         </div>
 

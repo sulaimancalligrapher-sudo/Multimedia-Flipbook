@@ -43,30 +43,214 @@ const MATCHING_ANSWERS_SHEET = 'answers 2';
 const SETTINGS_HEADERS = ['key', 'value', 'updatedAt'];
 const SETTINGS_AI_HEADERS = ['aiDateKey', 'aiConfigJson', 'aiDailyJson', 'aiSyncedAt']; // Columns D:G
 
-const MATCHING_HEADERS = [
-  'subjectName',
-  'exerciseNumber',
-  'questionText',
-  'rightWords',
-  'leftWords',
-  'settingsJson',
-  'updatedAt'
-];
+// Exact spoke-2 horizontal layout for "وصل":
+// Col A: موضوع الدرس | Ex 1 (B:E) | Ex 2 (F:I) | ... up to 10 exercises
+function buildMatchingHeaders() {
+  const headers = ['موضوع الدرس'];
+  for (let ex = 1; ex <= 10; ex++) {
+    headers.push('السؤال ' + ex);
+    headers.push('الكلمات في اليمين ' + ex + ' ( | )');
+    headers.push('الكلمات في اليسار ' + ex + ' ( | )');
+    headers.push('إعدادات التمرين ' + ex);
+  }
+  return headers;
+}
 
-const MATCHING_ANSWERS_HEADERS = [
-  'studentId',
-  'studentName',
-  'subjectName',
-  'exerciseNumber',
-  'totalPairs',
-  'correctCount',
-  'wrongCount',
-  'percentage',
-  'formulaString',
-  'completionStatus',
-  'modeDescription',
-  'updatedAt'
-];
+// Exact spoke-2 horizontal layout for "answers 2":
+// Col A: وقت الإرسال | B: ID المشترك | C: اسم المشترك | D: موضوع الدرس | E: حالة الإنجاز | F..Y: تمرين 1..20
+function buildMatchingAnswersHeaders() {
+  const headers = ['وقت الإرسال', 'ID المشترك', 'اسم المشترك', 'موضوع الدرس', 'حالة الإنجاز'];
+  for (let ex = 1; ex <= 20; ex++) {
+    headers.push('تمرين ' + ex);
+  }
+  return headers;
+}
+
+function getMatchingSheetExact(ss) {
+  let sheet = ss.getSheetByName(MATCHING_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(MATCHING_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = buildMatchingHeaders();
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#6b21a8').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getAnswers2SheetExact(ss) {
+  let sheet = ss.getSheetByName(MATCHING_ANSWERS_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim().toLowerCase() === 'answers 2') {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(MATCHING_ANSWERS_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = buildMatchingAnswersHeaders();
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#581c87').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function parseRetryLimitSettingGS(rawStr) {
+  const s = String(rawStr || '').trim().toLowerCase();
+  if (!s) return { allowRetry: true, maxRetries: 3 };
+  if (
+    s.indexOf('منع الإعادة') !== -1 ||
+    s.indexOf('منع الاعادة') !== -1 ||
+    s.indexOf('لا إعادة') !== -1 ||
+    s.indexOf('no_retry') !== -1 ||
+    s === 'false'
+  ) {
+    return { allowRetry: false, maxRetries: 0 };
+  }
+  if (s.indexOf('غير محدود') !== -1 || s.indexOf('مفتوح') !== -1 || s.indexOf('unlimited') !== -1) {
+    return { allowRetry: true, maxRetries: -1 };
+  }
+  const m = s.match(/(?:إعادة|اعادة|محاولات|retry)\s*[:=]?\s*(\d+)/);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    if (!isNaN(n)) return { allowRetry: n > 0, maxRetries: Math.max(0, n) };
+  }
+  return { allowRetry: true, maxRetries: 3 };
+}
+
+function formatRetryTokenGS(maxRetries, allowRetry) {
+  if (maxRetries !== undefined && maxRetries !== null && maxRetries !== '') {
+    const n = Number(maxRetries);
+    if (!isNaN(n)) {
+      if (n === 0) return 'منع الإعادة';
+      if (n < 0) return 'إعادة غير محدودة';
+      return 'إعادة ' + Math.floor(n);
+    }
+  }
+  if (allowRetry === false) return 'منع الإعادة';
+  return 'إعادة 3';
+}
+
+function formatMatchingSettingsGS(ex) {
+  const modeStr = ex.inputMode === 'voice_only' ? 'صوت فقط' : 'فأرة وصوت';
+  const lockStr = ex.lockOnMistake ? 'لا تراجع' : 'إتاحة المحاولة';
+  const feedbackStr = ex.showMistakeFeedback === false ? 'إخفاء الخطأ' : 'إظهار الخطأ';
+  const smartStr = ex.allowSmartReassign ? 'تصحيح ذكي' : 'بدون تصحيح ذكي';
+  const retryStr = formatRetryTokenGS(ex.maxRetries, ex.allowRetry);
+  const dur = Number(ex.durationSeconds) > 0 ? Math.floor(Number(ex.durationSeconds)) : 4;
+  return modeStr + ' | ' + lockStr + ' | ' + feedbackStr + ' | ' + smartStr + ' | ' + retryStr + ' | ' + dur + ' ثواني';
+}
+
+function readAllMatchingSubjectsGS(ss) {
+  const sheet = getMatchingSheetExact(ss);
+  const lastR = sheet.getLastRow();
+  const lastC = Math.max(5, sheet.getLastColumn());
+  const subjects = [];
+  if (lastR <= 1) return subjects;
+  const rows = sheet.getRange(2, 1, lastR - 1, lastC).getValues();
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    const subjName = String(row[0] || '').trim();
+    if (!subjName) continue;
+    const exercises = [];
+    let exNum = 1;
+    for (let c = 1; c < row.length; c += 4) {
+      const qText = String(row[c] || '').trim();
+      const rWords = String(row[c + 1] || '').trim();
+      const lWords = String(row[c + 2] || '').trim();
+      const sStr = String(row[c + 3] || '').trim();
+      if (qText || rWords || lWords || sStr) {
+        const rArr = rWords ? rWords.split('|').map(function (s) { return s.trim(); }).filter(Boolean) : [];
+        const lArr = lWords ? lWords.split('|').map(function (s) { return s.trim(); }).filter(Boolean) : [];
+        const maxLen = Math.max(rArr.length, lArr.length);
+        const pairs = [];
+        for (let p = 0; p < maxLen; p++) {
+          pairs.push({
+            id: 'p-' + p,
+            rightText: rArr[p] || '',
+            leftText: lArr[p] || ''
+          });
+        }
+        const inputMode = sStr.indexOf('صوت فقط') !== -1 ? 'voice_only' : 'both';
+        const lockOnMistake = sStr.indexOf('لا تراجع') !== -1 || sStr.indexOf('قفل') !== -1;
+        const showMistakeFeedback = sStr.indexOf('إخفاء') === -1;
+        const allowSmartReassign =
+          (sStr.indexOf('تصحيح ذكي') !== -1 && sStr.indexOf('بدون تصحيح ذكي') === -1) ||
+          sStr.indexOf('فك ذكي') !== -1 ||
+          sStr.indexOf('تبديل الإجابة') !== -1;
+        const parsedR = parseRetryLimitSettingGS(sStr);
+        const durMatch = sStr.match(/(\d+)\s*ثوان/);
+        const durationSeconds = durMatch ? parseInt(durMatch[1], 10) : 4;
+        exercises.push({
+          id: 'ex-' + exNum,
+          exerciseNumber: exNum,
+          questionText: qText,
+          pairs: pairs,
+          inputMode: inputMode,
+          durationSeconds: durationSeconds,
+          lockOnMistake: lockOnMistake,
+          showMistakeFeedback: showMistakeFeedback,
+          allowSmartReassign: allowSmartReassign,
+          allowRetry: parsedR.allowRetry,
+          maxRetries: parsedR.maxRetries
+        });
+      }
+      exNum++;
+    }
+    subjects.push({
+      id: 'subj-' + (subjects.length + 1),
+      subjectName: subjName,
+      subject: subjName,
+      exercises: exercises
+    });
+  }
+  return subjects;
+}
+
+function readAllMatchingAnswersGS(ss, filterStudent) {
+  const sheet = getAnswers2SheetExact(ss);
+  const lastR = sheet.getLastRow();
+  const lastC = Math.max(6, sheet.getLastColumn());
+  const out = [];
+  if (lastR <= 1) return out;
+  const rows = sheet.getRange(2, 1, lastR - 1, lastC).getValues();
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    const ts = String(row[0] || '').trim();
+    const sId = String(row[1] || '').trim();
+    const sName = String(row[2] || '').trim();
+    const subj = String(row[3] || '').trim();
+    const compStatus = String(row[4] || '').trim();
+    if (!subj && !sId && !sName) continue;
+    if (filterStudent && sId !== filterStudent) continue;
+    for (let c = 5; c < row.length; c++) {
+      const formula = String(row[c] || '').trim();
+      if (!formula) continue;
+      const exNum = c - 4; // col 6 (idx 5) => تمرين 1
+      const pctMatch = formula.match(/=\s*(\d+(?:\.\d+)?)\s*%/);
+      const percentage = pctMatch ? Math.round(Number(pctMatch[1])) : 0;
+      out.push({
+        studentId: sId,
+        studentName: sName,
+        subjectName: subj,
+        exerciseNumber: exNum,
+        percentage: percentage,
+        formulaString: formula,
+        completionStatus: compStatus,
+        updatedAt: ts
+      });
+    }
+  }
+  return out.reverse();
+}
 
 const BOOKS_HEADERS = [
   'id',
@@ -605,45 +789,9 @@ function doGet(e) {
       });
     }
 
-    // ---- Word Matching exercises from ورقة "وصل" ----
-    if (action === 'getMatchingExercises') {
-      const sheet = ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
-      const rows = readSheetObjects(sheet);
-      const bySubject = {};
-      for (let i = 0; i < rows.length; i++) {
-        const r = rows[i];
-        const subjName = String(r.subjectName || '').trim();
-        if (!subjName) continue;
-        const exNum = Number(r.exerciseNumber) || 1;
-        const rightArr = String(r.rightWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
-        const leftArr = String(r.leftWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
-        const pairLen = Math.min(rightArr.length, leftArr.length);
-        const pairs = [];
-        for (let p = 0; p < pairLen; p++) {
-          pairs.push({ id: subjName + '-' + exNum + '-p-' + (p + 1), rightText: rightArr[p], leftText: leftArr[p] });
-        }
-        const cfg = parseJsonSafe(r.settingsJson, {});
-        if (!bySubject[subjName]) {
-          bySubject[subjName] = { id: subjName, subjectName: subjName, exercises: [] };
-        }
-        bySubject[subjName].exercises.push({
-          id: subjName + '-' + exNum,
-          exerciseNumber: exNum,
-          questionText: String(r.questionText || ''),
-          pairs: pairs,
-          inputMode: cfg.inputMode === 'voice_only' ? 'voice_only' : 'both',
-          durationSeconds: Number(cfg.durationSeconds) || 0,
-          lockOnMistake: Boolean(cfg.lockOnMistake),
-          showMistakeFeedback: cfg.showMistakeFeedback !== false,
-          allowRetry: cfg.allowRetry !== false,
-          maxRetries: cfg.maxRetries !== undefined ? Number(cfg.maxRetries) : 3
-        });
-      }
-      const subjects = Object.keys(bySubject).map(function (k) {
-        bySubject[k].exercises.sort(function (a, b) { return a.exerciseNumber - b.exerciseNumber; });
-        return bySubject[k];
-      });
-      return jsonResponse({ success: true, subjects: subjects });
+    // ---- Word Matching exercises from ورقة "وصل" (exact spoke-2 horizontal format) ----
+    if (action === 'getMatchingExercises' || action === 'get_matching') {
+      return jsonResponse({ success: true, subjects: readAllMatchingSubjectsGS(ss) });
     }
 
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
@@ -675,11 +823,11 @@ function doPost(e) {
       ensureSheet(ss, VIDEO_QUESTIONS_SHEET, VIDEO_QUESTIONS_HEADERS);
       ensureSheet(ss, VIDEO_ANSWERS_SHEET, VIDEO_ANSWERS_HEADERS);
       ensureSheet(ss, VIDEO_CORRECTIONS_SHEET, VIDEO_CORRECTIONS_HEADERS);
-      ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
-      ensureSheet(ss, MATCHING_ANSWERS_SHEET, MATCHING_ANSWERS_HEADERS);
+      getMatchingSheetExact(ss);
+      getAnswers2SheetExact(ss);
       return jsonResponse({
         success: true,
-        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings مع أعمدة D:G لمراقب الذكاء، ID registrants، فيديو_*، وصل، answers 2)'
+        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings مع أعمدة D:G لمراقب الذكاء، ID registrants، فيديو_*، وصل، answers 2 بنفس هيكل spoke-2)'
       });
     }
 
@@ -1061,184 +1209,142 @@ function doPost(e) {
       });
     }
 
-    // ---- Word Matching CRUD ("وصل" & "answers 2") ----
-    if (action === 'saveMatchingExercise') {
-      const subjName = String(body.subjectName || '').trim();
-      const ex = body.exercise || {};
-      const exNum = Number(ex.exerciseNumber) || 1;
+    // ---- Word Matching CRUD ("وصل" & "answers 2" — exact spoke-2 horizontal structure) ----
+    if (action === 'saveMatchingExercise' || action === 'save_matching_exercise') {
+      const mSheet = getMatchingSheetExact(ss);
+      const ex = body.exercise || body;
+      const subjName = String(body.subjectName || body.subject || ex.subjectName || '').trim();
+      const exIdx = Math.max(1, parseInt(String(ex.exerciseNumber || body.exerciseNumber || body.exerciseIndex || 1), 10) || 1);
       const pairs = Array.isArray(ex.pairs) ? ex.pairs : [];
-      if (!subjName || pairs.length === 0) {
-        return jsonResponse({ success: false, error: 'اسم الموضوع والأزواج مطلوبة' });
+      if (!subjName) {
+        return jsonResponse({ success: false, error: 'اسم الموضوع مطلوب' });
       }
-      const sheet = ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
-      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
-      const rightWords = pairs.map(function (p) { return String(p.rightText || '').trim(); }).filter(Boolean).join(' | ');
-      const leftWords = pairs.map(function (p) { return String(p.leftText || '').trim(); }).filter(Boolean).join(' | ');
-      const settingsJson = JSON.stringify({
-        inputMode: ex.inputMode === 'voice_only' ? 'voice_only' : 'both',
-        durationSeconds: Number(ex.durationSeconds) || 0,
-        lockOnMistake: Boolean(ex.lockOnMistake),
-        showMistakeFeedback: ex.showMistakeFeedback !== false,
-        allowRetry: ex.allowRetry !== false,
-        maxRetries: ex.maxRetries !== undefined ? Number(ex.maxRetries) : 3
-      });
-      upsertRowByKeys(
-        sheet,
-        headers,
-        [
-          { header: 'subjectName', value: subjName },
-          { header: 'exerciseNumber', value: String(exNum) }
-        ],
-        {
-          subjectName: subjName,
-          exerciseNumber: exNum,
-          questionText: String(ex.questionText || ''),
-          rightWords: rightWords,
-          leftWords: leftWords,
-          settingsJson: settingsJson,
-          updatedAt: new Date().toISOString()
+      const qText = String(ex.questionText || body.questionText || '').trim();
+      const rWords = pairs.length > 0
+        ? pairs.map(function (p) { return String(p.rightText || '').trim(); }).filter(Boolean).join(' | ')
+        : String(body.rightWords || '').trim();
+      const lWords = pairs.length > 0
+        ? pairs.map(function (p) { return String(p.leftText || '').trim(); }).filter(Boolean).join(' | ')
+        : String(body.leftWords || '').trim();
+      const sStr = String(body.settingsString || body.settings || '').trim() || formatMatchingSettingsGS(ex);
+
+      const lastR = mSheet.getLastRow();
+      let targetRow = -1;
+      if (lastR > 1) {
+        const sVals = mSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subjName) {
+            targetRow = i + 2;
+            break;
+          }
         }
-      );
-      const allRows = readSheetObjects(sheet);
-      const bySubject = {};
-      for (let i = 0; i < allRows.length; i++) {
-        const r = allRows[i];
-        const sn = String(r.subjectName || '').trim();
-        if (!sn) continue;
-        const en = Number(r.exerciseNumber) || 1;
-        const rArr = String(r.rightWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
-        const lArr = String(r.leftWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
-        const pl = Math.min(rArr.length, lArr.length);
-        const ps = [];
-        for (let p = 0; p < pl; p++) ps.push({ id: sn + '-' + en + '-p-' + (p + 1), rightText: rArr[p], leftText: lArr[p] });
-        const cfg = parseJsonSafe(r.settingsJson, {});
-        if (!bySubject[sn]) bySubject[sn] = { id: sn, subjectName: sn, exercises: [] };
-        bySubject[sn].exercises.push({
-          id: sn + '-' + en,
-          exerciseNumber: en,
-          questionText: String(r.questionText || ''),
-          pairs: ps,
-          inputMode: cfg.inputMode === 'voice_only' ? 'voice_only' : 'both',
-          durationSeconds: Number(cfg.durationSeconds) || 0,
-          lockOnMistake: Boolean(cfg.lockOnMistake),
-          showMistakeFeedback: cfg.showMistakeFeedback !== false,
-          allowRetry: cfg.allowRetry !== false,
-          maxRetries: cfg.maxRetries !== undefined ? Number(cfg.maxRetries) : 3
-        });
       }
-      return jsonResponse({
-        success: true,
-        subjects: Object.keys(bySubject).map(function (k) {
-          bySubject[k].exercises.sort(function (a, b) { return a.exerciseNumber - b.exerciseNumber; });
-          return bySubject[k];
-        })
-      });
+      if (targetRow === -1) {
+        targetRow = lastR + 1;
+        mSheet.getRange(targetRow, 1).setValue(subjName);
+      }
+      const startCol = 2 + (exIdx - 1) * 4;
+      // Ensure row 1 headers exist if > 10 exercises
+      const hdrCheck = String(mSheet.getRange(1, startCol).getValue() || '').trim();
+      if (!hdrCheck) {
+        mSheet.getRange(1, startCol, 1, 4).setValues([[
+          'السؤال ' + exIdx,
+          'الكلمات في اليمين ' + exIdx + ' ( | )',
+          'الكلمات في اليسار ' + exIdx + ' ( | )',
+          'إعدادات التمرين ' + exIdx
+        ]]);
+      }
+      mSheet.getRange(targetRow, startCol, 1, 4).setValues([[qText, rWords, lWords, sStr]]);
+      return jsonResponse({ success: true, subjects: readAllMatchingSubjectsGS(ss) });
     }
 
-    if (action === 'deleteMatchingExercise') {
-      const subjName = String(body.subjectName || '').trim();
-      const exNum = String(body.exerciseNumber || '').trim();
-      const sheet = ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
-      const data = sheet.getDataRange().getValues();
-      const headers = data[0].map(String);
-      const sCol = Math.max(0, headers.indexOf('subjectName'));
-      const eCol = Math.max(1, headers.indexOf('exerciseNumber'));
-      for (let i = data.length - 1; i >= 1; i--) {
-        if (String(data[i][sCol]).trim() === subjName && String(data[i][eCol]).trim() === exNum) {
-          sheet.deleteRow(i + 1);
+    if (action === 'deleteMatchingExercise' || action === 'delete_matching_exercise') {
+      const mSheet = getMatchingSheetExact(ss);
+      const subjName = String(body.subjectName || body.subject || '').trim();
+      const exIdx = Math.max(1, parseInt(String(body.exerciseNumber || body.exerciseIndex || 1), 10) || 1);
+      const lastR = mSheet.getLastRow();
+      if (lastR > 1) {
+        const sVals = mSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = sVals.length - 1; i >= 0; i--) {
+          if (String(sVals[i][0] || '').trim() === subjName) {
+            const rowNum = i + 2;
+            const startCol = 2 + (exIdx - 1) * 4;
+            mSheet.getRange(rowNum, startCol, 1, 4).clearContent();
+            // Remove entire subject row only if all remaining exercise cells are empty
+            const lastC = Math.max(5, mSheet.getLastColumn());
+            const rest = mSheet.getRange(rowNum, 2, 1, lastC - 1).getValues()[0];
+            const hasAny = rest.some(function (v) { return String(v || '').trim() !== ''; });
+            if (!hasAny) {
+              mSheet.deleteRow(rowNum);
+            }
+          }
         }
       }
-      const allRows = readSheetObjects(sheet);
-      const bySubject = {};
-      for (let i = 0; i < allRows.length; i++) {
-        const r = allRows[i];
-        const sn = String(r.subjectName || '').trim();
-        if (!sn) continue;
-        const en = Number(r.exerciseNumber) || 1;
-        const rArr = String(r.rightWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
-        const lArr = String(r.leftWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
-        const pl = Math.min(rArr.length, lArr.length);
-        const ps = [];
-        for (let p = 0; p < pl; p++) ps.push({ id: sn + '-' + en + '-p-' + (p + 1), rightText: rArr[p], leftText: lArr[p] });
-        const cfg = parseJsonSafe(r.settingsJson, {});
-        if (!bySubject[sn]) bySubject[sn] = { id: sn, subjectName: sn, exercises: [] };
-        bySubject[sn].exercises.push({
-          id: sn + '-' + en,
-          exerciseNumber: en,
-          questionText: String(r.questionText || ''),
-          pairs: ps,
-          inputMode: cfg.inputMode === 'voice_only' ? 'voice_only' : 'both',
-          durationSeconds: Number(cfg.durationSeconds) || 0,
-          lockOnMistake: Boolean(cfg.lockOnMistake),
-          showMistakeFeedback: cfg.showMistakeFeedback !== false,
-          allowRetry: cfg.allowRetry !== false,
-          maxRetries: cfg.maxRetries !== undefined ? Number(cfg.maxRetries) : 3
-        });
-      }
-      return jsonResponse({
-        success: true,
-        subjects: Object.keys(bySubject).map(function (k) {
-          bySubject[k].exercises.sort(function (a, b) { return a.exerciseNumber - b.exerciseNumber; });
-          return bySubject[k];
-        })
-      });
+      return jsonResponse({ success: true, subjects: readAllMatchingSubjectsGS(ss) });
     }
 
     if (action === 'getMatchingAnswers') {
       const filterStudent = String(body.studentId || '').trim();
-      const sheet = ensureSheet(ss, MATCHING_ANSWERS_SHEET, MATCHING_ANSWERS_HEADERS);
-      const rows = readSheetObjects(sheet);
-      const history = rows
-        .map(function (r) {
-          return {
-            studentId: String(r.studentId || '').trim(),
-            studentName: String(r.studentName || '').trim(),
-            subjectName: String(r.subjectName || '').trim(),
-            exerciseNumber: Number(r.exerciseNumber) || 1,
-            totalPairs: Number(r.totalPairs) || 0,
-            correctCount: Number(r.correctCount) || 0,
-            wrongCount: Number(r.wrongCount) || 0,
-            percentage: Number(r.percentage) || 0,
-            formulaString: String(r.formulaString || ''),
-            completionStatus: String(r.completionStatus || ''),
-            modeDescription: String(r.modeDescription || ''),
-            updatedAt: String(r.updatedAt || '')
-          };
-        })
-        .filter(function (h) { return !filterStudent || h.studentId === filterStudent; })
-        .reverse();
-      return jsonResponse({ success: true, history: history });
+      return jsonResponse({ success: true, history: readAllMatchingAnswersGS(ss, filterStudent) });
     }
 
-    if (action === 'submitMatchingAnswer') {
-      const studentId = String(body.studentId || '').trim();
-      const subjectName = String(body.subjectName || '').trim();
-      const exerciseNumber = Number(body.exerciseNumber) || 1;
-      if (!studentId || !subjectName) {
-        return jsonResponse({ success: false, error: 'بيانات المشترك والموضوع مطلوبة' });
-      }
-      const sheet = ensureSheet(ss, MATCHING_ANSWERS_SHEET, MATCHING_ANSWERS_HEADERS);
+    if (action === 'submitMatchingAnswer' || action === 'submit_matching_answer') {
+      const a2Sheet = getAnswers2SheetExact(ss);
+      const timestamp = String(body.timestamp || new Date().toLocaleString('ar-SA'));
+      const sId = String(body.studentId || '').trim();
+      const sName = String(body.studentName || '').trim();
+      const subj = String(body.lessonSubject || body.subjectName || body.subject || '').trim();
+      const exIdx = Math.max(1, parseInt(String(body.exerciseIndex || body.exerciseNumber || 1), 10) || 1);
+      const formula = String(body.resultFormula || body.summaryString || body.formulaString || '').trim();
       const completed = Number(body.completedCountInSubject) || 1;
       const totalEx = Math.max(1, Number(body.totalExercisesInSubject) || 1);
       const overallPct = Number(body.overallPercentage) || Number(body.percentage) || 0;
-      const completionStatus = completed >= totalEx
-        ? 'مكتمل (' + completed + ' من ' + totalEx + ' تمارين) - النسبة: ' + overallPct + '%'
-        : 'جاري الإنجاز (' + completed + ' من ' + totalEx + ' تمارين) - النسبة التراكمية: ' + overallPct + '%';
-      sheet.appendRow([
-        studentId,
-        String(body.studentName || ''),
-        subjectName,
-        exerciseNumber,
-        Number(body.totalPairs) || 0,
-        Number(body.correctCount) || 0,
-        Number(body.wrongCount) || 0,
-        Number(body.percentage) || 0,
-        String(body.formulaString || ''),
-        completionStatus,
-        String(body.modeDescription || ''),
-        new Date().toISOString()
-      ]);
-      return jsonResponse({ success: true, completionStatus: completionStatus });
+      const compStatus = String(body.completionStatus || '').trim() || (
+        completed >= totalEx
+          ? 'مكتمل (' + completed + ' من ' + totalEx + ' تمارين) - النسبة: ' + overallPct + '%'
+          : 'جاري الإنجاز (' + completed + ' من ' + totalEx + ' تمارين) - النسبة التراكمية: ' + overallPct + '%'
+      );
+
+      if (!subj || (!sId && !sName)) {
+        return jsonResponse({ success: false, error: 'بيانات المشترك والموضوع مطلوبة' });
+      }
+
+      const lastR = a2Sheet.getLastRow();
+      let foundRow = -1;
+      if (lastR > 1) {
+        const rows = a2Sheet.getRange(2, 2, lastR - 1, 3).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const rId = String(rows[r][0] || '').trim();
+          const rName = String(rows[r][1] || '').trim();
+          const rSubj = String(rows[r][2] || '').trim();
+          if ((sId && rId === sId && rSubj === subj) || (!sId && rName === sName && rSubj === subj)) {
+            foundRow = r + 2;
+            break;
+          }
+        }
+      }
+
+      const exCol = 6 + (exIdx - 1);
+      if (foundRow > 0) {
+        a2Sheet.getRange(foundRow, 1).setValue(timestamp);
+        if (sId) a2Sheet.getRange(foundRow, 2).setValue(sId);
+        if (sName) a2Sheet.getRange(foundRow, 3).setValue(sName);
+        if (subj) a2Sheet.getRange(foundRow, 4).setValue(subj);
+        if (compStatus) a2Sheet.getRange(foundRow, 5).setValue(compStatus);
+        a2Sheet.getRange(foundRow, exCol).setValue(formula);
+      } else {
+        const newRow = [timestamp, sId, sName, subj, compStatus];
+        while (newRow.length < 5 + exIdx) {
+          newRow.push('');
+        }
+        newRow[5 + (exIdx - 1)] = formula;
+        a2Sheet.appendRow(newRow);
+      }
+      return jsonResponse({
+        success: true,
+        completionStatus: compStatus,
+        message: 'تم تسجيل إجابة تمرين الوصل في ورقة (answers 2) بنجاح'
+      });
     }
 
     return jsonResponse({ success: false, error: 'Unknown POST action: ' + action });
