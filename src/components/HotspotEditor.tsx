@@ -24,24 +24,20 @@ import type {
   HotspotItem,
   HotspotKind,
   SpokeExerciseLink,
-  SpokeProgramLesson,
+  VideoLesson,
 } from '../types/flipbook';
 import {
   BADGE_POSITION_OPTIONS,
   getBadgePositionClass,
   getVisibleBadgeText,
 } from '../utils/hotspotBadge';
-import {
-  mapExerciseTypeToSpokeLessonType,
-  mapSpokeLessonTypeToExerciseType,
-  SPOKE_LESSON_TYPE_LABELS,
-} from '../utils/spokeLinks';
 import ResilientImage from './ResilientImage';
 
 function renderPreviewKindIcon(kind: HotspotKind) {
   switch (kind) {
     case 'video':
       return <Play className="w-3 h-3 shrink-0" />;
+    case 'interactive_video':
     case 'spoke_video':
       return <MonitorPlay className="w-3 h-3 shrink-0" />;
     case 'audio':
@@ -62,9 +58,7 @@ interface HotspotEditorProps {
   currentPage: number;
   renderedPages: Record<number, string>;
   hotspots: HotspotItem[];
-  programId?: string;
-  programName?: string;
-  programLessons?: SpokeProgramLesson[];
+  videoLessons?: VideoLesson[];
   onPageChange: (page: number) => void;
   onAddHotspot: (hotspot: HotspotItem) => void;
   onUpdateHotspot: (hotspot: HotspotItem) => void;
@@ -122,9 +116,7 @@ export default function HotspotEditor({
   currentPage,
   renderedPages,
   hotspots,
-  programId,
-  programName,
-  programLessons = [],
+  videoLessons = [],
   onPageChange,
   onAddHotspot,
   onUpdateHotspot,
@@ -154,28 +146,10 @@ export default function HotspotEditor({
     [pageHotspots, selectedId]
   );
 
-  const availableExerciseTypes = useMemo(() => {
-    if (programLessons.length === 0) return null;
-    const set = new Set<SpokeExerciseLink['exerciseType']>();
-    for (const lesson of programLessons) {
-      set.add(mapSpokeLessonTypeToExerciseType(lesson.exerciseType));
-    }
-    return set;
-  }, [programLessons]);
-
-  const matchedSelectedLessonKey = useMemo(() => {
-    const ex = selectedHotspot?.exercise;
-    if (!ex || programLessons.length === 0) return '';
-    const spokeType = mapExerciseTypeToSpokeLessonType(ex.exerciseType);
-    if (!spokeType) return '';
-    const exact = programLessons.find(
-      (l) =>
-        l.exerciseType === spokeType &&
-        ((ex.lessonId && (l.lessonId === ex.lessonId || l.topicName === ex.lessonId)) ||
-          l.key === ex.lessonId)
-    );
-    return exact?.key || '';
-  }, [selectedHotspot?.exercise, programLessons]);
+  const selectedVideoLesson = useMemo(() => {
+    if (!selectedHotspot?.videoLessonId) return null;
+    return videoLessons.find((l) => l.id === selectedHotspot.videoLessonId) || null;
+  }, [selectedHotspot?.videoLessonId, videoLessons]);
 
   const getRelativePct = (clientX: number, clientY: number) => {
     const el = canvasBoxRef.current;
@@ -342,41 +316,15 @@ export default function HotspotEditor({
       delete copy.exercise;
       onUpdateHotspot(copy);
     } else {
-      const firstLesson = programLessons[0];
-      if (firstLesson) {
-        updateSelected({
-          exercise: {
-            label: `${SPOKE_LESSON_TYPE_LABELS[firstLesson.exerciseType]}: ${firstLesson.topicName}`,
-            exerciseType: mapSpokeLessonTypeToExerciseType(firstLesson.exerciseType),
-            lessonId: firstLesson.lessonId || firstLesson.topicName,
-            url: '',
-          },
-        });
-      } else {
-        updateSelected({
-          exercise: {
-            label: 'انتقل إلى التمرين في spoke-2',
-            exerciseType: 'arWriting',
-            lessonId: `lesson-p${currentPage}`,
-            url: '',
-          },
-        });
-      }
+      updateSelected({
+        exercise: {
+          label: 'افتح التمرين الخارجي',
+          exerciseType: 'custom',
+          lessonId: '',
+          url: '',
+        },
+      });
     }
-  };
-
-  const applyProgramLesson = (lessonKey: string) => {
-    if (!selectedHotspot?.exercise) return;
-    const picked = programLessons.find((l) => l.key === lessonKey);
-    if (!picked) return;
-    updateSelected({
-      exercise: {
-        ...selectedHotspot.exercise,
-        label: `${SPOKE_LESSON_TYPE_LABELS[picked.exerciseType]}: ${picked.topicName}`,
-        exerciseType: mapSpokeLessonTypeToExerciseType(picked.exerciseType),
-        lessonId: picked.lessonId || picked.topicName,
-      },
-    });
   };
 
   const updateExerciseField = <K extends keyof SpokeExerciseLink>(
@@ -619,17 +567,32 @@ export default function HotspotEditor({
                   نوع التفاعل
                 </label>
                 <select
-                  value={selectedHotspot.kind}
-                  onChange={(e) => updateSelected({ kind: e.target.value as HotspotKind })}
+                  value={
+                    selectedHotspot.kind === 'spoke_video'
+                      ? 'interactive_video'
+                      : selectedHotspot.kind
+                  }
+                  onChange={(e) => {
+                    const nextKind = e.target.value as HotspotKind;
+                    if (
+                      nextKind === 'interactive_video' &&
+                      !selectedHotspot.videoLessonId &&
+                      videoLessons.length > 0
+                    ) {
+                      updateSelected({ kind: nextKind, videoLessonId: videoLessons[0].id });
+                    } else {
+                      updateSelected({ kind: nextKind });
+                    }
+                  }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:outline-none focus:border-sky-600"
                 >
                   <option value="rich">بطاقة شاملة (صور + صوت + فيديو + 3D)</option>
                   <option value="image">تكبير / صور شرح</option>
                   <option value="video">تشغيل فيديو</option>
-                  <option value="spoke_video">فيديو تفاعلي (spoke-2)</option>
+                  <option value="interactive_video">فيديو تفاعلي</option>
                   <option value="audio">تشغيل صوت</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
-                  <option value="exercise">انتقال إلى تمرين</option>
+                  <option value="exercise">رابط خارجي لتمرين</option>
                 </select>
               </div>
               <div>
@@ -651,18 +614,52 @@ export default function HotspotEditor({
               </div>
             </div>
 
-            {selectedHotspot.kind === 'spoke_video' && (
-              <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 space-y-1 leading-relaxed">
-                <div className="font-bold flex items-center gap-1.5">
+            {(selectedHotspot.kind === 'interactive_video' ||
+              selectedHotspot.kind === 'spoke_video') && (
+              <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
+                <label className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
                   <MonitorPlay className="w-4 h-4 text-sky-700 shrink-0" />
-                  <span>ربط مباشر مع الفيديو التفاعلي في spoke-2</span>
-                </div>
-                <p>
-                  عند نقر المشترك على هذه النقطة ستُفتح نافذة الفيديو التفاعلي من spoke-2 كما هي مع تمرير بيانات حسابه تلقائياً، وتُسجَّل الإجابات مباشرة في ورقة spoke-2 دون أي تعديل على كود المنصة.
-                </p>
-                <p className="text-[11px] text-sky-700">
-                  ملاحظة: لأننا لا نعدّل spoke-2، يختار المشترك الدرس المطلوب من قائمة دروسه داخل نافذة الفيديو.
-                </p>
+                  <span>اختر درس الفيديو التفاعلي</span>
+                </label>
+                {videoLessons.length > 0 ? (
+                  <>
+                    <select
+                      value={selectedHotspot.videoLessonId || ''}
+                      onChange={(e) => updateSelected({ videoLessonId: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-sky-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-sky-600"
+                    >
+                      <option value="">— اختر الدرس المطلوب تشغيله —</option>
+                      {videoLessons.map((lesson) => {
+                        const qCount =
+                          (lesson.questions?.length || 0) + (lesson.audioQuestions?.length || 0);
+                        return (
+                          <option key={lesson.id} value={lesson.id}>
+                            {lesson.title || lesson.id}
+                            {lesson.topic ? ` — ${lesson.topic}` : ''}
+                            {qCount > 0 ? ` (${qCount} سؤال)` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {selectedVideoLesson && (
+                      <p className="text-[11px] text-sky-800 leading-relaxed">
+                        سيفتح الدرس «<strong>{selectedVideoLesson.title}</strong>» مباشرة داخل نافذة الكتاب
+                        {selectedVideoLesson.questions.length > 0
+                          ? ` مع ${selectedVideoLesson.questions.length} سؤال فيديو`
+                          : ''}
+                        {selectedVideoLesson.audioQuestions.length > 0
+                          ? ` و${selectedVideoLesson.audioQuestions.length} سؤال صوتي`
+                          : ''}
+                        .
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 leading-relaxed">
+                    لا توجد دروس فيديو تفاعلي محفوظة بعد. أضف درسك الأول من تبويب{' '}
+                    <strong>«الفيديو التفاعلي»</strong> في أعلى لوحة التحكم ليظهر هنا.
+                  </p>
+                )}
               </div>
             )}
 
@@ -911,100 +908,26 @@ export default function HotspotEditor({
                   onChange={(e) => toggleExerciseLink(e.target.checked)}
                   className="rounded border-slate-300 text-sky-600 focus:ring-sky-600"
                 />
-                <span>إضافة زر انتقال إلى تمرين في منصة spoke-2</span>
+                <span>إضافة زر رابط خارجي داخل البطاقة (اختياري)</span>
               </label>
 
               {selectedHotspot.exercise && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                  {programLessons.length > 0 ? (
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-semibold text-slate-700">
-                        اختر درساً أو تمريناً من برنامج «{programName || programId}» ({programLessons.length})
-                      </label>
-                      <select
-                        value={matchedSelectedLessonKey}
-                        onChange={(e) => applyProgramLesson(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-lg border border-sky-200 bg-white text-xs font-medium focus:outline-none focus:border-sky-600"
-                      >
-                        <option value="">— اختر من تمارين البرنامج —</option>
-                        {programLessons.map((lesson) => (
-                          <option key={lesson.key} value={lesson.key}>
-                            {SPOKE_LESSON_TYPE_LABELS[lesson.exerciseType]} · {lesson.topicName}
-                            {lesson.groupName ? ` (${lesson.groupName})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                      {programId
-                        ? `لم يتم العثور على دروس مجدولة لبرنامج «${programName || programId}» في spoke-2 حالياً.`
-                        : 'اربط هذا الكتاب ببرنامج spoke-2 من تبويب «إدارة الكتب» لتظهر لك دروسه وتمارينه الفعلية فقط.'}
-                    </p>
-                  )}
-
                   <input
                     type="text"
                     value={selectedHotspot.exercise.label}
                     onChange={(e) => updateExerciseField('label', e.target.value)}
-                    placeholder="عنوان زر التمرين"
+                    placeholder="عنوان الزر"
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                   />
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={selectedHotspot.exercise.exerciseType}
-                      onChange={(e) =>
-                        updateExerciseField(
-                          'exerciseType',
-                          e.target.value as SpokeExerciseLink['exerciseType']
-                        )
-                      }
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                    >
-                      {(
-                        [
-                          { value: 'pronunciation', label: 'النطق (pronunciation)' },
-                          { value: 'matching', label: 'المطابقة (matching)' },
-                          { value: 'dictation', label: 'الإملاء (dictation)' },
-                          { value: 'arWriting', label: 'سبورة الخط (writing)' },
-                          { value: 'catch', label: 'لعبة الالتقاط (catch)' },
-                          { value: 'video', label: 'الفيديو التفاعلي (video)' },
-                          { value: 'custom', label: 'رابط خارجي' },
-                        ] as Array<{ value: SpokeExerciseLink['exerciseType']; label: string }>
-                      )
-                        .filter(
-                          (opt) =>
-                            !availableExerciseTypes ||
-                            opt.value === 'custom' ||
-                            opt.value === selectedHotspot.exercise?.exerciseType ||
-                            availableExerciseTypes.has(opt.value)
-                        )
-                        .map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                    </select>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={selectedHotspot.exercise.lessonId || ''}
-                      onChange={(e) => updateExerciseField('lessonId', e.target.value)}
-                      placeholder="lessonId"
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono"
-                    />
-                  </div>
                   <input
                     type="text"
                     dir="ltr"
                     value={selectedHotspot.exercise.url || ''}
                     onChange={(e) => updateExerciseField('url', e.target.value)}
-                    placeholder="رابط مباشر اختياري (إن وُجد)"
+                    placeholder="https://..."
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                   />
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    خيار «الفيديو التفاعلي (video)» يفتح قسم الفيديو مباشرة في spoke-2. بقية الأنواع تفتح حساب المشترك في spoke-2 مباشرة ما لم تضف رابطاً مخصصاً أعلاه.
-                  </p>
                 </div>
               )}
             </div>

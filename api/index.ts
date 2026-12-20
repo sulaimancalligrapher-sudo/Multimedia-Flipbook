@@ -5,6 +5,7 @@ import {
   handleProxyMedia,
   handleProxyPdf,
   handleSubscriberRequest,
+  handleVideoRequest,
   type ApiRequest,
   type ApiResponse,
 } from './_shared.js';
@@ -55,6 +56,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'subscriber') {
     await handleSubscriberRequest(req, res);
+    return;
+  }
+  if (route === 'video') {
+    await handleVideoRequest(req, res);
     return;
   }
 

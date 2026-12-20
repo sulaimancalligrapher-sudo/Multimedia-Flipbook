@@ -16,20 +16,27 @@ export const APPS_SCRIPT_MANIFEST_SNIPPET = `{
 export function buildGoogleAppsScriptCode(adminSecret = ''): string {
   const safeSecret = adminSecret.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   return `/**
- * Google Apps Script Backend — Multimedia Flipbook Studio
- * ألصق هذا الكود في: الإضافات (Extensions) -> Apps Script داخل ملف Google Sheets جديد
- * ثم انشره: Deploy -> New deployment -> Web app -> Who has access: Anyone
+ * Google Apps Script Backend — Standalone Interactive Flipbook System
+ * ألصق هذا الكود في: الإضافات (Extensions) -> Apps Script داخل ملف Google Sheets الخاص بك
+ * ثم انشره: Deploy -> New deployment -> Web app -> Execute as: Me -> Who has access: Anyone
+ *
+ * الأوراق المُدارة تلقائياً (دون المساس بأي بيانات حالية):
+ * - Books / Hotspots / Settings
+ * - ID registrants (بنفس الأعمدة الـ 16)
+ * - فيديو_الأسئلة / فيديو_الإجابات / فيديو_التصحيح
  *
  * مهم جداً لتفعيل رفع الملفات لـ Google Drive (لمرة واحدة فقط):
- * 1) من القائمة العلوية اختر الدالة authorizeDrive ثم اضغط تشغيل (Run) ووافق على الأذونات.
- * 2) الخطة البديلة إذا لم تظهر رسالة الأذونات: افتح إعدادات المشروع (الترس) ← فعّل
- *    "إظهار ملف بيان appsscript.json" ← أضف oauthScopes الخاصة بـ drive و spreadsheets.
+ * اختر الدالة authorizeDrive من القائمة العلوية ثم اضغط تشغيل (Run) ووافق على الأذونات.
  */
 
 const ADMIN_SECRET = '${safeSecret}';
 const BOOKS_SHEET = 'Books';
 const HOTSPOTS_SHEET = 'Hotspots';
 const SETTINGS_SHEET = 'Settings';
+const REGISTRANTS_SHEET = 'ID registrants';
+const VIDEO_QUESTIONS_SHEET = 'فيديو_الأسئلة';
+const VIDEO_ANSWERS_SHEET = 'فيديو_الإجابات';
+const VIDEO_CORRECTIONS_SHEET = 'فيديو_التصحيح';
 
 const SETTINGS_HEADERS = ['key', 'value', 'updatedAt'];
 
@@ -46,13 +53,88 @@ const BOOKS_HEADERS = [
   'updatedAt'
 ];
 
-// الهيكل الأفقي الجديد: صف واحد لكل صفحة في الكتاب، والنقاط تُضاف أفقياً hotspot_1, hotspot_2, ...
 const HOTSPOTS_BASE_HEADERS = ['bookId', 'pageNumber', 'updatedAt'];
 
-/**
- * شغّل هذه الدالة يدوياً مرة واحدة من داخل محرر Apps Script لمنح صلاحية الكتابة الكاملة على Google Drive
- * (تُنشئ مجلد اختبار مؤقت ثم تنقله لسلة المهملات فوراً لإجبار Google على طلب صلاحية الكتابة الكاملة)
- */
+// 16 exact columns matching ID registrants schema
+const REGISTRANTS_HEADERS = [
+  'ID',
+  'Name',
+  'Status',
+  'MaxDevices',
+  'DevicesJSON',
+  'RequireLocation',
+  'DirectLoginUrl',
+  'QRImage',
+  'ProgramId',
+  'TelegramDirectUrl',
+  'TelegramQRImage',
+  'ClassroomId',
+  'PhotoUrl',
+  'HandwrittenNameUrl',
+  'Email',
+  'PreferredLang'
+];
+
+const VIDEO_QUESTIONS_HEADERS = [
+  'id',
+  'topic',
+  'title',
+  'instruction',
+  'videoUrl',
+  'explainSound',
+  'image',
+  'showResult',
+  'allowRecording',
+  'maxRecordingTime',
+  'audioHomeworkMode',
+  'audioHomeworkPrompt',
+  'audioHomeworkTarget',
+  'allowUpload',
+  'uploadTitle',
+  'retryCount',
+  'startDate',
+  'endDate',
+  'expireAfterDays',
+  'questionsJson',
+  'audioQuestionsJson',
+  'updatedAt'
+];
+
+const VIDEO_ANSWERS_HEADERS = [
+  'studentId',
+  'studentName',
+  'lessonId',
+  'topic',
+  'title',
+  'completed',
+  'videoScore',
+  'explainAudioScore',
+  'answeredQuestionsJson',
+  'retryResetCount',
+  'imageLink',
+  'recordingLink',
+  'updatedAt'
+];
+
+const VIDEO_CORRECTIONS_HEADERS = [
+  'lessonTitle',
+  'studentName',
+  'studentId',
+  'imageStatus',
+  'imageScore',
+  'correctedImage',
+  'additionalImagesJson',
+  'imageDate',
+  'imageNotes',
+  'audioStatus',
+  'audioScore',
+  'teacherAudiosJson',
+  'teacherVideosJson',
+  'audioDate',
+  'audioNotes',
+  'updatedAt'
+];
+
 function authorizeDrive() {
   const probeFolder = DriveApp.createFolder('__flipbook_auth_probe_' + Date.now());
   probeFolder.setTrashed(true);
@@ -101,7 +183,7 @@ function ensureSheet(ss, name, headers) {
 function readSheetObjects(sheet) {
   if (!sheet || sheet.getLastRow() <= 1) return [];
   const data = sheet.getDataRange().getValues();
-  const headers = data[0];
+  const headers = data[0].map(String);
   const rows = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
@@ -117,6 +199,7 @@ function readSheetObjects(sheet) {
 
 function parseJsonSafe(str, fallback) {
   if (!str) return fallback;
+  if (typeof str === 'object') return str;
   try {
     return JSON.parse(String(str));
   } catch (err) {
@@ -235,11 +318,9 @@ function readSettingsObject(ss) {
     if (r.key) map[String(r.key)] = r.value;
   });
   return {
-    siteTitle: String(map.siteTitle || 'مكتبة الكتب التفاعلية'),
+    siteTitle: String(map.siteTitle || 'الكتاب التفاعلي'),
     logoUrl: String(map.logoUrl || ''),
     driveFolderId: String(map.driveFolderId || ''),
-    spokeAppUrl: String(map.spokeAppUrl || ''),
-    spokeSheetsUrl: String(map.spokeSheetsUrl || ''),
     defaultShowHotspots:
       map.defaultShowHotspots === undefined
         ? true
@@ -248,6 +329,135 @@ function readSettingsObject(ss) {
     socialLinks: parseJsonSafe(map.socialLinksJson, []),
     updatedAt: String(map.updatedAt || '')
   };
+}
+
+function readAllRegistrants(ss) {
+  const sheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+  return readSheetObjects(sheet).map(function (r) {
+    return {
+      id: String(r.ID || '').trim(),
+      name: String(r.Name || '').trim(),
+      status: String(r.Status || 'مفعّل').trim(),
+      maxDevices: Number(r.MaxDevices) || 1,
+      devicesJson: String(r.DevicesJSON || '[]'),
+      requireLocation: r.RequireLocation === true || String(r.RequireLocation).toLowerCase() === 'true',
+      directLoginUrl: String(r.DirectLoginUrl || ''),
+      qrImage: String(r.QRImage || ''),
+      programId: String(r.ProgramId || '').trim(),
+      telegramDirectUrl: String(r.TelegramDirectUrl || ''),
+      telegramQrImage: String(r.TelegramQRImage || ''),
+      classroomId: String(r.ClassroomId || '').trim(),
+      photoUrl: String(r.PhotoUrl || ''),
+      handwrittenNameUrl: String(r.HandwrittenNameUrl || ''),
+      email: String(r.Email || ''),
+      preferredLang: String(r.PreferredLang || 'ar').trim() || 'ar'
+    };
+  }).filter(function (r) { return r.id && r.name && r.id !== 'ID'; });
+}
+
+function readAllVideoLessons(ss) {
+  const sheet = ensureSheet(ss, VIDEO_QUESTIONS_SHEET, VIDEO_QUESTIONS_HEADERS);
+  return readSheetObjects(sheet).map(function (r) {
+    return {
+      id: String(r.id || '').trim(),
+      topic: String(r.topic || ''),
+      title: String(r.title || ''),
+      instruction: String(r.instruction || ''),
+      videoUrl: String(r.videoUrl || ''),
+      explainSound: String(r.explainSound || ''),
+      image: String(r.image || ''),
+      showResult: String(r.showResult || 'نعم') === 'لا' ? 'لا' : 'نعم',
+      allowRecording: String(r.allowRecording || 'نعم') === 'لا' ? 'لا' : 'نعم',
+      maxRecordingTime: Number(r.maxRecordingTime) || 60,
+      audioHomeworkMode: String(r.audioHomeworkMode || 'free') === 'verify' ? 'verify' : 'free',
+      audioHomeworkPrompt: String(r.audioHomeworkPrompt || ''),
+      audioHomeworkTarget: String(r.audioHomeworkTarget || ''),
+      allowUpload: String(r.allowUpload || 'نعم') === 'لا' ? 'لا' : 'نعم',
+      uploadTitle: String(r.uploadTitle || ''),
+      retryCount: r.retryCount === '' || r.retryCount === undefined ? 2 : Number(r.retryCount),
+      startDate: String(r.startDate || ''),
+      endDate: String(r.endDate || ''),
+      expireAfterDays: r.expireAfterDays === undefined ? '' : r.expireAfterDays,
+      questions: parseJsonSafe(r.questionsJson, []),
+      audioQuestions: parseJsonSafe(r.audioQuestionsJson, []),
+      updatedAt: String(r.updatedAt || '')
+    };
+  }).filter(function (l) { return l.id; });
+}
+
+function readAllVideoAnswers(ss) {
+  const sheet = ensureSheet(ss, VIDEO_ANSWERS_SHEET, VIDEO_ANSWERS_HEADERS);
+  return readSheetObjects(sheet).map(function (r) {
+    return {
+      studentId: String(r.studentId || '').trim(),
+      studentName: String(r.studentName || '').trim(),
+      lessonId: String(r.lessonId || '').trim(),
+      topic: String(r.topic || ''),
+      title: String(r.title || ''),
+      completed: String(r.completed || ''),
+      videoScore: Number(r.videoScore) || 0,
+      explainAudioScore: Number(r.explainAudioScore) || 0,
+      answeredQuestions: parseJsonSafe(r.answeredQuestionsJson, {}),
+      retryResetCount: r.retryResetCount === '' || r.retryResetCount === undefined ? undefined : Number(r.retryResetCount),
+      imageLink: String(r.imageLink || ''),
+      recordingLink: String(r.recordingLink || ''),
+      updatedAt: String(r.updatedAt || '')
+    };
+  }).filter(function (a) { return a.studentId && a.lessonId; });
+}
+
+function readAllVideoCorrections(ss) {
+  const sheet = ensureSheet(ss, VIDEO_CORRECTIONS_SHEET, VIDEO_CORRECTIONS_HEADERS);
+  return readSheetObjects(sheet).map(function (r) {
+    return {
+      lessonTitle: String(r.lessonTitle || '').trim(),
+      studentName: String(r.studentName || '').trim(),
+      studentId: String(r.studentId || '').trim(),
+      imageStatus: String(r.imageStatus || ''),
+      imageScore: String(r.imageScore || ''),
+      correctedImage: String(r.correctedImage || ''),
+      additionalImages: parseJsonSafe(r.additionalImagesJson, []),
+      imageDate: String(r.imageDate || ''),
+      imageNotes: String(r.imageNotes || ''),
+      audioStatus: String(r.audioStatus || ''),
+      audioScore: String(r.audioScore || ''),
+      teacherAudios: parseJsonSafe(r.teacherAudiosJson, []),
+      teacherVideos: parseJsonSafe(r.teacherVideosJson, []),
+      audioDate: String(r.audioDate || ''),
+      audioNotes: String(r.audioNotes || ''),
+      updatedAt: String(r.updatedAt || '')
+    };
+  }).filter(function (c) { return c.studentId && c.lessonTitle; });
+}
+
+function upsertRowByKeys(sheet, headers, keyPairs, valueByHeader) {
+  const rowValues = headers.map(function (h) {
+    return valueByHeader[h] !== undefined ? valueByHeader[h] : '';
+  });
+  const data = sheet.getDataRange().getValues();
+  const keyIndices = keyPairs.map(function (kp) {
+    return { col: headers.indexOf(kp.header), val: String(kp.value || '').trim() };
+  });
+  let targetRow = -1;
+  for (let i = 1; i < data.length; i++) {
+    let allMatch = true;
+    for (let k = 0; k < keyIndices.length; k++) {
+      const idx = keyIndices[k].col;
+      if (idx < 0 || String(data[i][idx] || '').trim() !== keyIndices[k].val) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
 }
 
 function resolveUploadFolder(body, ss) {
@@ -277,9 +487,13 @@ function doGet(e) {
       return jsonResponse({
         success: true,
         supportsUpload: true,
-        message: 'Connected to Multimedia Flipbook Sheet',
+        supportsIndependentVideo: true,
+        supportsRegistrants: true,
+        message: 'Connected to Standalone Interactive Flipbook Sheet',
         hasBooksSheet: Boolean(booksSheet),
         hasHotspotsSheet: Boolean(hotspotsSheet),
+        hasRegistrantsSheet: Boolean(ss.getSheetByName(REGISTRANTS_SHEET)),
+        hasVideoSheets: Boolean(ss.getSheetByName(VIDEO_QUESTIONS_SHEET)),
         booksCount: booksSheet ? Math.max(0, booksSheet.getLastRow() - 1) : 0
       });
     }
@@ -343,6 +557,10 @@ function doGet(e) {
       });
     }
 
+    if (action === 'getVideoLessons') {
+      return jsonResponse({ success: true, lessons: readAllVideoLessons(ss) });
+    }
+
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -367,7 +585,14 @@ function doPost(e) {
         writeAllHorizontalHotspots(hsSheet, migrated);
       }
       ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
-      return jsonResponse({ success: true, message: 'تم تجهيز أوراق Books و Hotspots (الأفقية) و Settings بنجاح' });
+      ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+      ensureSheet(ss, VIDEO_QUESTIONS_SHEET, VIDEO_QUESTIONS_HEADERS);
+      ensureSheet(ss, VIDEO_ANSWERS_SHEET, VIDEO_ANSWERS_HEADERS);
+      ensureSheet(ss, VIDEO_CORRECTIONS_SHEET, VIDEO_CORRECTIONS_HEADERS);
+      return jsonResponse({
+        success: true,
+        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings, ID registrants, فيديو_الأسئلة, فيديو_الإجابات, فيديو_التصحيح)'
+      });
     }
 
     if (action === 'saveSettings') {
@@ -375,11 +600,9 @@ function doPost(e) {
       const sheet = ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
       const now = new Date().toISOString();
       const entries = [
-        ['siteTitle', String(settings.siteTitle || 'مكتبة الكتب التفاعلية'), now],
+        ['siteTitle', String(settings.siteTitle || 'الكتاب التفاعلي'), now],
         ['logoUrl', String(settings.logoUrl || ''), now],
         ['driveFolderId', extractDriveFolderId(settings.driveFolderId || ''), now],
-        ['spokeAppUrl', String(settings.spokeAppUrl || '').trim(), now],
-        ['spokeSheetsUrl', String(settings.spokeSheetsUrl || '').trim(), now],
         ['defaultShowHotspots', settings.defaultShowHotspots !== false ? 'true' : 'false', now],
         ['defaultDirection', String(settings.defaultDirection || 'rtl') === 'ltr' ? 'ltr' : 'rtl', now],
         ['socialLinksJson', JSON.stringify(Array.isArray(settings.socialLinks) ? settings.socialLinks : []), now],
@@ -400,36 +623,23 @@ function doPost(e) {
       const sheet = ensureSheet(ss, BOOKS_SHEET, BOOKS_HEADERS);
       const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
       const now = new Date().toISOString();
-      const valueByHeader = {
-        id: id,
-        title: String(book.title || ''),
-        subtitle: String(book.subtitle || ''),
-        author: String(book.author || ''),
-        coverUrl: String(book.coverUrl || ''),
-        pdfUrl: String(book.pdfUrl || ''),
-        direction: String(book.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
-        published: Boolean(book.published),
-        programId: String(book.programId || '').trim(),
-        updatedAt: now
-      };
-      const rowValues = headers.map(function (h) {
-        return valueByHeader[h] !== undefined ? valueByHeader[h] : '';
-      });
-
-      const data = sheet.getDataRange().getValues();
-      const idCol = Math.max(0, headers.indexOf('id'));
-      let targetRow = -1;
-      for (let i = 1; i < data.length; i++) {
-        if (String(data[i][idCol]) === id) {
-          targetRow = i + 1;
-          break;
+      upsertRowByKeys(
+        sheet,
+        headers,
+        [{ header: 'id', value: id }],
+        {
+          id: id,
+          title: String(book.title || ''),
+          subtitle: String(book.subtitle || ''),
+          author: String(book.author || ''),
+          coverUrl: String(book.coverUrl || ''),
+          pdfUrl: String(book.pdfUrl || ''),
+          direction: String(book.direction || 'rtl') === 'ltr' ? 'ltr' : 'rtl',
+          published: Boolean(book.published),
+          programId: String(book.programId || '').trim(),
+          updatedAt: now
         }
-      }
-      if (targetRow > 0) {
-        sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
-      } else {
-        sheet.appendRow(rowValues);
-      }
+      );
       return jsonResponse({ success: true, id: id });
     }
 
@@ -440,11 +650,8 @@ function doPost(e) {
       const booksSheet = ensureSheet(ss, BOOKS_SHEET, BOOKS_HEADERS);
       const bData = booksSheet.getDataRange().getValues();
       for (let i = bData.length - 1; i >= 1; i--) {
-        if (String(bData[i][0]) === bookId) {
-          booksSheet.deleteRow(i + 1);
-        }
+        if (String(bData[i][0]) === bookId) booksSheet.deleteRow(i + 1);
       }
-
       const hotspotsSheet = ensureSheet(ss, HOTSPOTS_SHEET, HOTSPOTS_BASE_HEADERS.concat(['hotspot_1']));
       const allMap = parseAllHotspotsMap(hotspotsSheet);
       delete allMap[bookId];
@@ -461,8 +668,256 @@ function doPost(e) {
       const allMap = parseAllHotspotsMap(sheet);
       allMap[bookId] = hotspots;
       writeAllHorizontalHotspots(sheet, allMap);
-
       return jsonResponse({ success: true, savedCount: hotspots.length });
+    }
+
+    // ---- ID registrants (16 columns) ----
+    if (action === 'getRegistrants') {
+      return jsonResponse({ success: true, registrants: readAllRegistrants(ss) });
+    }
+
+    if (action === 'saveRegistrant') {
+      const r = body.registrant || {};
+      const id = String(r.id || '').trim();
+      const name = String(r.name || '').trim();
+      if (!id || !name) {
+        return jsonResponse({ success: false, error: 'رقم المشترك والاسم مطلوبان' });
+      }
+      const sheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
+      upsertRowByKeys(
+        sheet,
+        headers,
+        [{ header: 'ID', value: id }],
+        {
+          ID: id,
+          Name: name,
+          Status: String(r.status || 'مفعّل').trim(),
+          MaxDevices: Math.max(1, Number(r.maxDevices) || 1),
+          DevicesJSON: String(r.devicesJson || '[]'),
+          RequireLocation: Boolean(r.requireLocation),
+          DirectLoginUrl: String(r.directLoginUrl || ''),
+          QRImage: String(r.qrImage || ''),
+          ProgramId: String(r.programId || '').trim(),
+          TelegramDirectUrl: String(r.telegramDirectUrl || ''),
+          TelegramQRImage: String(r.telegramQrImage || ''),
+          ClassroomId: String(r.classroomId || '').trim(),
+          PhotoUrl: String(r.photoUrl || ''),
+          HandwrittenNameUrl: String(r.handwrittenNameUrl || ''),
+          Email: String(r.email || '').trim(),
+          PreferredLang: String(r.preferredLang || 'ar').trim() || 'ar'
+        }
+      );
+      return jsonResponse({ success: true, registrants: readAllRegistrants(ss) });
+    }
+
+    if (action === 'deleteRegistrant') {
+      const id = String(body.id || '').trim();
+      if (!id) return jsonResponse({ success: false, error: 'رقم المشترك مطلوب' });
+      const sheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+      const data = sheet.getDataRange().getValues();
+      const idCol = Math.max(0, data[0].map(String).indexOf('ID'));
+      for (let i = data.length - 1; i >= 1; i--) {
+        if (String(data[i][idCol]).trim() === id) sheet.deleteRow(i + 1);
+      }
+      return jsonResponse({ success: true, registrants: readAllRegistrants(ss) });
+    }
+
+    // ---- Interactive Video (فيديو_الأسئلة / فيديو_الإجابات / فيديو_التصحيح) ----
+    if (action === 'saveVideoLesson') {
+      const l = body.lesson || {};
+      const id = String(l.id || '').trim();
+      const title = String(l.title || '').trim();
+      if (!id || !title) {
+        return jsonResponse({ success: false, error: 'معرّف وعنوان درس الفيديو مطلوبان' });
+      }
+      const sheet = ensureSheet(ss, VIDEO_QUESTIONS_SHEET, VIDEO_QUESTIONS_HEADERS);
+      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
+      const now = new Date().toISOString();
+      upsertRowByKeys(
+        sheet,
+        headers,
+        [{ header: 'id', value: id }],
+        {
+          id: id,
+          topic: String(l.topic || ''),
+          title: title,
+          instruction: String(l.instruction || ''),
+          videoUrl: String(l.videoUrl || ''),
+          explainSound: String(l.explainSound || ''),
+          image: String(l.image || ''),
+          showResult: String(l.showResult || 'نعم') === 'لا' ? 'لا' : 'نعم',
+          allowRecording: String(l.allowRecording || 'نعم') === 'لا' ? 'لا' : 'نعم',
+          maxRecordingTime: Number(l.maxRecordingTime) || 60,
+          audioHomeworkMode: String(l.audioHomeworkMode || 'free') === 'verify' ? 'verify' : 'free',
+          audioHomeworkPrompt: String(l.audioHomeworkPrompt || ''),
+          audioHomeworkTarget: String(l.audioHomeworkTarget || ''),
+          allowUpload: String(l.allowUpload || 'نعم') === 'لا' ? 'لا' : 'نعم',
+          uploadTitle: String(l.uploadTitle || ''),
+          retryCount: l.retryCount === '' || l.retryCount === undefined ? 2 : Number(l.retryCount),
+          startDate: String(l.startDate || ''),
+          endDate: String(l.endDate || ''),
+          expireAfterDays: l.expireAfterDays === undefined ? '' : String(l.expireAfterDays),
+          questionsJson: JSON.stringify(Array.isArray(l.questions) ? l.questions : []),
+          audioQuestionsJson: JSON.stringify(Array.isArray(l.audioQuestions) ? l.audioQuestions : []),
+          updatedAt: now
+        }
+      );
+      return jsonResponse({ success: true, lessons: readAllVideoLessons(ss) });
+    }
+
+    if (action === 'deleteVideoLesson') {
+      const id = String(body.id || '').trim();
+      if (!id) return jsonResponse({ success: false, error: 'معرّف الدرس مطلوب' });
+      const sheet = ensureSheet(ss, VIDEO_QUESTIONS_SHEET, VIDEO_QUESTIONS_HEADERS);
+      const data = sheet.getDataRange().getValues();
+      const idCol = Math.max(0, data[0].map(String).indexOf('id'));
+      for (let i = data.length - 1; i >= 1; i--) {
+        if (String(data[i][idCol]).trim() === id) sheet.deleteRow(i + 1);
+      }
+      return jsonResponse({ success: true, lessons: readAllVideoLessons(ss) });
+    }
+
+    if (action === 'getVideoAnswers') {
+      const filterStudent = String(body.studentId || '').trim();
+      const all = readAllVideoAnswers(ss);
+      const filtered = filterStudent
+        ? all.filter(function (a) { return a.studentId === filterStudent; })
+        : all;
+      return jsonResponse({ success: true, answers: filtered });
+    }
+
+    if (action === 'saveVideoAnswer') {
+      const studentId = String(body.studentId || '').trim();
+      const lessonId = String(body.lessonId || '').trim();
+      if (!studentId || !lessonId) {
+        return jsonResponse({ success: false, error: 'studentId و lessonId مطلوبان' });
+      }
+      const sheet = ensureSheet(ss, VIDEO_ANSWERS_SHEET, VIDEO_ANSWERS_HEADERS);
+      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
+      const existing = readAllVideoAnswers(ss).find(function (a) {
+        return a.studentId === studentId && a.lessonId === lessonId;
+      });
+      const answered = (existing && existing.answeredQuestions && typeof existing.answeredQuestions === 'object')
+        ? existing.answeredQuestions
+        : {};
+      if (body.entry && body.entry.questionKey) {
+        answered[String(body.entry.questionKey)] = body.entry;
+      }
+      const now = new Date().toISOString();
+      upsertRowByKeys(
+        sheet,
+        headers,
+        [
+          { header: 'studentId', value: studentId },
+          { header: 'lessonId', value: lessonId }
+        ],
+        {
+          studentId: studentId,
+          studentName: String(body.studentName || (existing ? existing.studentName : '')),
+          lessonId: lessonId,
+          topic: String(body.topic || (existing ? existing.topic : '')),
+          title: String(body.title || (existing ? existing.title : '')),
+          completed: String(body.completed !== undefined ? body.completed : (existing ? existing.completed : '')),
+          videoScore: Number(body.videoScore !== undefined ? body.videoScore : (existing ? existing.videoScore : 0)),
+          explainAudioScore: Number(body.explainAudioScore !== undefined ? body.explainAudioScore : (existing ? existing.explainAudioScore : 0)),
+          answeredQuestionsJson: JSON.stringify(answered),
+          retryResetCount: body.retryResetCount !== undefined ? String(body.retryResetCount) : (existing && existing.retryResetCount !== undefined ? String(existing.retryResetCount) : ''),
+          imageLink: String(body.imageLink !== undefined ? body.imageLink : (existing ? existing.imageLink : '')),
+          recordingLink: String(body.recordingLink !== undefined ? body.recordingLink : (existing ? existing.recordingLink : '')),
+          updatedAt: now
+        }
+      );
+      return jsonResponse({ success: true, answeredQuestions: answered });
+    }
+
+    if (action === 'completeVideoLesson') {
+      const studentId = String(body.studentId || '').trim();
+      const lessonId = String(body.lessonId || '').trim();
+      if (!studentId || !lessonId) {
+        return jsonResponse({ success: false, error: 'studentId و lessonId مطلوبان' });
+      }
+      const sheet = ensureSheet(ss, VIDEO_ANSWERS_SHEET, VIDEO_ANSWERS_HEADERS);
+      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
+      const existing = readAllVideoAnswers(ss).find(function (a) {
+        return a.studentId === studentId && a.lessonId === lessonId;
+      });
+      const answered = body.answeredQuestions && typeof body.answeredQuestions === 'object'
+        ? body.answeredQuestions
+        : (existing && existing.answeredQuestions ? existing.answeredQuestions : {});
+      const now = new Date().toISOString();
+      upsertRowByKeys(
+        sheet,
+        headers,
+        [
+          { header: 'studentId', value: studentId },
+          { header: 'lessonId', value: lessonId }
+        ],
+        {
+          studentId: studentId,
+          studentName: String(body.studentName || (existing ? existing.studentName : '')),
+          lessonId: lessonId,
+          topic: String(body.topic || (existing ? existing.topic : '')),
+          title: String(body.title || (existing ? existing.title : '')),
+          completed: String(body.completed || 'تم'),
+          videoScore: Number(body.videoScore !== undefined ? body.videoScore : (existing ? existing.videoScore : 0)),
+          explainAudioScore: Number(body.explainAudioScore !== undefined ? body.explainAudioScore : (existing ? existing.explainAudioScore : 0)),
+          answeredQuestionsJson: JSON.stringify(answered),
+          retryResetCount: body.retryResetCount !== undefined ? String(body.retryResetCount) : (existing && existing.retryResetCount !== undefined ? String(existing.retryResetCount) : ''),
+          imageLink: String(body.imageLink !== undefined ? body.imageLink : (existing ? existing.imageLink : '')),
+          recordingLink: String(body.recordingLink !== undefined ? body.recordingLink : (existing ? existing.recordingLink : '')),
+          updatedAt: now
+        }
+      );
+      return jsonResponse({ success: true });
+    }
+
+    if (action === 'getVideoCorrections') {
+      const filterStudent = String(body.studentId || '').trim();
+      const all = readAllVideoCorrections(ss);
+      const filtered = filterStudent
+        ? all.filter(function (c) { return c.studentId === filterStudent; })
+        : all;
+      return jsonResponse({ success: true, corrections: filtered });
+    }
+
+    if (action === 'saveVideoCorrection') {
+      const c = body.correction || {};
+      const studentId = String(c.studentId || '').trim();
+      const lessonTitle = String(c.lessonTitle || '').trim();
+      if (!studentId || !lessonTitle) {
+        return jsonResponse({ success: false, error: 'رقم المشترك وعنوان الدرس مطلوبان' });
+      }
+      const sheet = ensureSheet(ss, VIDEO_CORRECTIONS_SHEET, VIDEO_CORRECTIONS_HEADERS);
+      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
+      const now = new Date().toISOString();
+      upsertRowByKeys(
+        sheet,
+        headers,
+        [
+          { header: 'studentId', value: studentId },
+          { header: 'lessonTitle', value: lessonTitle }
+        ],
+        {
+          lessonTitle: lessonTitle,
+          studentName: String(c.studentName || ''),
+          studentId: studentId,
+          imageStatus: String(c.imageStatus || ''),
+          imageScore: String(c.imageScore || ''),
+          correctedImage: String(c.correctedImage || ''),
+          additionalImagesJson: JSON.stringify(Array.isArray(c.additionalImages) ? c.additionalImages : []),
+          imageDate: String(c.imageDate || now),
+          imageNotes: String(c.imageNotes || ''),
+          audioStatus: String(c.audioStatus || ''),
+          audioScore: String(c.audioScore || ''),
+          teacherAudiosJson: JSON.stringify(Array.isArray(c.teacherAudios) ? c.teacherAudios : []),
+          teacherVideosJson: JSON.stringify(Array.isArray(c.teacherVideos) ? c.teacherVideos : []),
+          audioDate: String(c.audioDate || now),
+          audioNotes: String(c.audioNotes || ''),
+          updatedAt: now
+        }
+      );
+      return jsonResponse({ success: true, corrections: readAllVideoCorrections(ss) });
     }
 
     if (action === 'uploadMedia') {
@@ -472,8 +927,13 @@ function doPost(e) {
       const base64Data = String(body.base64Data || '');
       const lowerName = fileName.toLowerCase();
       const is3d = lowerName.endsWith('.glb') || lowerName.endsWith('.gltf') || mimeType.indexOf('model/gltf') === 0;
-      if (!base64Data || (mimeType.indexOf('image/') !== 0 && mimeType.indexOf('audio/') !== 0 && !is3d)) {
-        return jsonResponse({ success: false, error: 'يُسمح برفع الصور والصوتيات وملفات GLB/GLTF فقط' });
+      const isAllowed =
+        mimeType.indexOf('image/') === 0 ||
+        mimeType.indexOf('audio/') === 0 ||
+        mimeType.indexOf('video/') === 0 ||
+        is3d;
+      if (!base64Data || !isAllowed) {
+        return jsonResponse({ success: false, error: 'يُسمح برفع الصور والصوتيات والفيديو وملفات GLB/GLTF فقط' });
       }
 
       const folder = resolveUploadFolder(body, ss);

@@ -29,12 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbyQT_JqYSoUv5BavT8S7mGyb9LmmA1u32vlSpWIcyCVkP8yV4QQUanD0_7ujajF-ria/exec';
-
-// Built-in spoke-2 defaults (overridden by SPOKE_APP_URL / SPOKE_SHEETS_URL env vars or Settings sheet)
-export const DEFAULT_SPOKE_APP_URL = 'https://spoke-2.vercel.app';
-export const DEFAULT_SPOKE_SHEETS_URL =
-  'https://script.google.com/macros/s/AKfycbzS7IXh84e698DFqmR9-CvBifwivrXxqNgyh7J3UE1W52M6yh-IEp3WsClNsxqE8x5tmg/exec';
+  'https://script.google.com/macros/s/AKfycbw2JqJXAr8YDQ7RNIqnXnAVIV5oT9QvN36ZVLOGNVTn7Q8S9aXcQa1E4716PnIvTSVt/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -787,17 +782,6 @@ function normalizeArabicForMatch(input: string): string {
     .trim();
 }
 
-function validateSafeAppOrigin(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return DEFAULT_SPOKE_APP_URL;
-    }
-    return parsed.origin;
-  } catch {
-    return DEFAULT_SPOKE_APP_URL;
-  }
-}
 
 function signSubscriberToken(profile: Omit<SubscriberTokenPayload, 'role' | 'exp'>): string {
   const payload = Buffer.from(
@@ -859,25 +843,28 @@ export function verifySubscriberToken(req: ApiRequest): SubscriberTokenPayload |
   }
 }
 
-function buildSpokeUrls(spokeAppOrigin: string, subscriber?: { id: string; name: string }) {
-  const origin = validateSafeAppOrigin(spokeAppOrigin);
-  const spokeLoginUrl = `${origin}/?share=access&openExternalBrowser=1`;
-  const spokeReturnUrl = subscriber
-    ? `${origin}/?student_id=${encodeURIComponent(subscriber.id)}&student_name=${encodeURIComponent(subscriber.name)}`
-    : origin;
-  return { spokeAppUrl: origin, spokeLoginUrl, spokeReturnUrl };
+function getOwnSheetsScriptUrl(): string | null {
+  const envUrl = process.env.SHEETS_WEBAPP_URL?.trim() || DEFAULT_SHEETS_WEBAPP_URL;
+  return validateAppsScriptUrl(envUrl);
 }
 
-async function fetchFlipbookDataServerSide(): Promise<{
-  books: Array<Record<string, unknown>>;
-  settings: Record<string, unknown>;
-}> {
-  const envUrl = process.env.SHEETS_WEBAPP_URL?.trim() || DEFAULT_SHEETS_WEBAPP_URL;
-  const scriptUrl = validateAppsScriptUrl(envUrl);
-  if (!scriptUrl) return { books: [], settings: {} };
+function getOwnSheetsSecret(): string {
+  return process.env.SHEETS_ADMIN_SECRET?.trim() || '';
+}
 
+async function callOwnAppsScriptGet(
+  action: string,
+  extraParams: Record<string, string> = {}
+): Promise<Record<string, unknown>> {
+  const scriptUrl = getOwnSheetsScriptUrl();
+  if (!scriptUrl) {
+    return { success: false, error: 'رابط Google Apps Script غير مضبوط' };
+  }
   const target = new URL(scriptUrl);
-  target.searchParams.set('action', 'getBooks');
+  target.searchParams.set('action', action);
+  for (const [k, v] of Object.entries(extraParams)) {
+    target.searchParams.set(k, v);
+  }
   const upstream = await fetch(target.toString(), {
     method: 'GET',
     headers: { Accept: 'application/json, text/plain, */*' },
@@ -885,34 +872,61 @@ async function fetchFlipbookDataServerSide(): Promise<{
   });
   const text = await upstream.text();
   if (text.includes('ServiceLogin') || text.includes('accounts.google.com')) {
-    return { books: [], settings: {} };
+    return {
+      success: false,
+      error: 'رابط Apps Script يطلب تسجيل دخول Google. اجعل الوصول: Anyone.',
+    };
   }
-  const parsed = JSON.parse(text) as {
-    books?: Array<Record<string, unknown>>;
-    settings?: Record<string, unknown>;
-  };
-  return {
-    books: Array.isArray(parsed.books) ? parsed.books : [],
-    settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {},
-  };
+  return JSON.parse(text) as Record<string, unknown>;
 }
 
-function resolveSpokeEndpoints(settings: Record<string, unknown>): {
-  spokeAppUrl: string;
-  spokeSheetsUrl: string | null;
-} {
-  const rawApp =
-    process.env.SPOKE_APP_URL?.trim() ||
-    String(settings.spokeAppUrl || '').trim() ||
-    DEFAULT_SPOKE_APP_URL;
-  const rawSheets =
-    process.env.SPOKE_SHEETS_URL?.trim() ||
-    String(settings.spokeSheetsUrl || '').trim() ||
-    DEFAULT_SPOKE_SHEETS_URL;
-  return {
-    spokeAppUrl: validateSafeAppOrigin(rawApp),
-    spokeSheetsUrl: validateAppsScriptUrl(rawSheets),
-  };
+async function callOwnAppsScriptPost(
+  payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const scriptUrl = getOwnSheetsScriptUrl();
+  if (!scriptUrl) {
+    return { success: false, error: 'رابط Google Apps Script غير مضبوط' };
+  }
+  const upstream = await fetch(scriptUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+      Accept: 'application/json, text/plain, */*',
+    },
+    body: JSON.stringify({
+      ...payload,
+      secret: getOwnSheetsSecret(),
+    }),
+    redirect: 'follow',
+  });
+  const text = await upstream.text();
+  if (text.includes('ServiceLogin') || text.includes('accounts.google.com')) {
+    return {
+      success: false,
+      error: 'رابط Apps Script يطلب تسجيل دخول Google. اجعل الوصول: Anyone.',
+    };
+  }
+  return JSON.parse(text) as Record<string, unknown>;
+}
+
+async function fetchFlipbookDataServerSide(): Promise<{
+  books: Array<Record<string, unknown>>;
+  settings: Record<string, unknown>;
+}> {
+  try {
+    const parsed = await callOwnAppsScriptGet('getBooks');
+    return {
+      books: Array.isArray(parsed.books)
+        ? (parsed.books as Array<Record<string, unknown>>)
+        : [],
+      settings:
+        parsed.settings && typeof parsed.settings === 'object'
+          ? (parsed.settings as Record<string, unknown>)
+          : {},
+    };
+  } catch {
+    return { books: [], settings: {} };
+  }
 }
 
 function isDisabledStatus(rawStatus: string): boolean {
@@ -932,164 +946,45 @@ function isDisabledStatus(rawStatus: string): boolean {
   );
 }
 
-type SpokeLessonType =
-  | 'pronunciation'
-  | 'matching'
-  | 'dictation'
-  | 'writing'
-  | 'catch'
-  | 'video';
-
-interface SpokeProgramLessonServer {
-  key: string;
-  exerciseType: SpokeLessonType;
-  topicName: string;
-  lessonId?: string;
-  groupId: string;
-  groupName: string;
-}
-
-interface SpokeProgramServer {
-  id: string;
-  name: string;
-  lessons: SpokeProgramLessonServer[];
-}
-
-const ALLOWED_SPOKE_LESSON_TYPES = new Set<SpokeLessonType>([
-  'pronunciation',
-  'matching',
-  'dictation',
-  'writing',
-  'catch',
-  'video',
-]);
-
-async function fetchSpokeProgramsServerSide(
-  spokeSheetsUrl: string | null
-): Promise<SpokeProgramServer[]> {
-  if (!spokeSheetsUrl) return [];
-  try {
-    const target = new URL(spokeSheetsUrl);
-    target.searchParams.set('action', 'get_course_schedule');
-    target.searchParams.set('t', String(Date.now()));
-    const upstream = await fetch(target.toString(), {
-      method: 'GET',
-      headers: { Accept: 'application/json, text/plain, */*' },
-      redirect: 'follow',
-    });
-    const text = await upstream.text();
-    const parsed = JSON.parse(text) as {
-      schedule?: {
-        programs?: Array<{ id?: string; name?: string }>;
-        groups?: Array<{
-          id?: string;
-          name?: string;
-          programId?: string;
-          lessons?: Array<{
-            key?: string;
-            exerciseType?: string;
-            topicName?: string;
-            lessonId?: string;
-          }>;
-        }>;
-      };
-      programs?: Array<{ id?: string; name?: string }>;
-      groups?: Array<{
-        id?: string;
-        name?: string;
-        programId?: string;
-        lessons?: Array<{
-          key?: string;
-          exerciseType?: string;
-          topicName?: string;
-          lessonId?: string;
-        }>;
-      }>;
-    };
-    const rawPrograms = parsed.schedule?.programs || parsed.programs || [];
-    const rawGroups = parsed.schedule?.groups || parsed.groups || [];
-
-    const programs: SpokeProgramServer[] = rawPrograms
-      .map((p) => ({
-        id: String(p.id || '').trim(),
-        name: String(p.name || p.id || '').trim(),
-        lessons: [] as SpokeProgramLessonServer[],
-      }))
-      .filter((p) => p.id);
-
-    for (const group of rawGroups) {
-      const groupProgNorm = normalizeArabicForMatch(String(group.programId || ''));
-      if (!groupProgNorm) continue;
-      const matchedProgram = programs.find(
-        (p) =>
-          normalizeArabicForMatch(p.id) === groupProgNorm ||
-          normalizeArabicForMatch(p.name) === groupProgNorm
-      );
-      if (!matchedProgram) continue;
-
-      const groupId = String(group.id || '').trim();
-      const groupName = String(group.name || '').trim();
-      const rawLessons = Array.isArray(group.lessons) ? group.lessons : [];
-
-      for (const lesson of rawLessons) {
-        const rawType = String(lesson.exerciseType || '').trim().toLowerCase() as SpokeLessonType;
-        if (!ALLOWED_SPOKE_LESSON_TYPES.has(rawType)) continue;
-        const topicName = String(lesson.topicName || lesson.lessonId || '').trim();
-        const lessonId = lesson.lessonId ? String(lesson.lessonId).trim() : undefined;
-        const key = String(lesson.key || `${rawType}::${lessonId || topicName}`).trim();
-        if (!topicName && !lessonId) continue;
-        // Deduplicate identical lessons inside the same program
-        if (matchedProgram.lessons.some((existing) => existing.key === key)) continue;
-        matchedProgram.lessons.push({
-          key,
-          exerciseType: rawType,
-          topicName: topicName || lessonId || key,
-          ...(lessonId ? { lessonId } : {}),
-          groupId,
-          groupName,
-        });
-      }
-    }
-
-    return programs;
-  } catch {
-    return [];
-  }
-}
-
-function buildProgramAliases(
-  rawProgramId: string,
-  spokePrograms: Array<{ id: string; name: string }>
-): Set<string> {
-  const aliases = new Set<string>();
-  const normRaw = normalizeArabicForMatch(rawProgramId);
-  if (normRaw) aliases.add(normRaw);
-
-  for (const prog of spokePrograms) {
-    const normId = normalizeArabicForMatch(prog.id);
-    const normName = normalizeArabicForMatch(prog.name);
-    if (normRaw && (normRaw === normId || normRaw === normName)) {
-      if (normId) aliases.add(normId);
-      if (normName) aliases.add(normName);
-    }
-  }
-  return aliases;
-}
-
 function pickBookForProgram(
   books: Array<Record<string, unknown>>,
-  programId: string,
-  spokePrograms: Array<{ id: string; name: string }> = []
+  programId: string
 ): Record<string, unknown> | null {
-  const aliases = buildProgramAliases(programId, spokePrograms);
-  if (aliases.size === 0) return null;
+  const normProg = normalizeArabicForMatch(programId);
+  if (!normProg) return null;
   const matched = books.find((b) => {
     const published = b.published === true || String(b.published).toLowerCase() === 'true';
     const pdfUrl = String(b.pdfUrl || '').trim();
     const bookProg = normalizeArabicForMatch(String(b.programId || ''));
-    return published && Boolean(pdfUrl) && Boolean(bookProg) && aliases.has(bookProg);
+    return published && Boolean(pdfUrl) && Boolean(bookProg) && bookProg === normProg;
   });
   return matched || null;
+}
+
+function normalizeRegistrantRecord(r: Record<string, unknown>) {
+  const rawLang = String(r.preferredLang || r.PreferredLang || 'ar').trim().toLowerCase();
+  const preferredLang: 'ar' | 'th' | 'en' =
+    rawLang === 'th' || rawLang === 'en' ? rawLang : 'ar';
+  return {
+    id: String(r.id ?? r.ID ?? '').trim(),
+    name: String(r.name ?? r.Name ?? '').trim(),
+    status: String(r.status ?? r.Status ?? 'مفعّل').trim() || 'مفعّل',
+    maxDevices: Math.max(1, Number(r.maxDevices ?? r.MaxDevices) || 1),
+    devicesJson: String(r.devicesJson ?? r.DevicesJSON ?? '[]'),
+    requireLocation:
+      r.requireLocation === true ||
+      String(r.requireLocation ?? r.RequireLocation ?? '').toLowerCase() === 'true',
+    directLoginUrl: String(r.directLoginUrl ?? r.DirectLoginUrl ?? ''),
+    qrImage: String(r.qrImage ?? r.QRImage ?? ''),
+    programId: String(r.programId ?? r.ProgramId ?? '').trim(),
+    telegramDirectUrl: String(r.telegramDirectUrl ?? r.TelegramDirectUrl ?? ''),
+    telegramQrImage: String(r.telegramQrImage ?? r.TelegramQRImage ?? ''),
+    classroomId: String(r.classroomId ?? r.ClassroomId ?? '').trim(),
+    photoUrl: String(r.photoUrl ?? r.PhotoUrl ?? ''),
+    handwrittenNameUrl: String(r.handwrittenNameUrl ?? r.HandwrittenNameUrl ?? ''),
+    email: String(r.email ?? r.Email ?? ''),
+    preferredLang,
+  };
 }
 
 export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse): Promise<void> {
@@ -1097,50 +992,88 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
 
   if (method === 'GET') {
     const action = getQueryParam(req, 'action');
-    let settings: Record<string, unknown> = {};
-    let books: Array<Record<string, unknown>> = [];
-    try {
-      const fb = await fetchFlipbookDataServerSide();
-      settings = fb.settings;
-      books = fb.books;
-    } catch {
-      // fall back to env/default URLs
-    }
-    const { spokeAppUrl, spokeSheetsUrl } = resolveSpokeEndpoints(settings);
+    const { books, settings } = await fetchFlipbookDataServerSide();
 
-    // Admin-only endpoint to list available programs from spoke-2
+    // Admin-only: list all registrants from local ID registrants sheet
+    if (action === 'list') {
+      if (!verifyAdminToken(req)) {
+        res.status(401).json({
+          success: false,
+          reauthRequired: true,
+          error: 'يتطلب صلاحية المشرف لعرض المشتركين.',
+        });
+        return;
+      }
+      try {
+        const result = await callOwnAppsScriptPost({ action: 'getRegistrants' });
+        if (!result.success) {
+          res.status(400).json({
+            success: false,
+            error: String(result.error || 'تعذر قراءة ورقة ID registrants. تأكد من تحديث Apps Script وتشغيل تهيئة الأوراق.'),
+          });
+          return;
+        }
+        const rawList = Array.isArray(result.registrants)
+          ? (result.registrants as Array<Record<string, unknown>>)
+          : [];
+        res.status(200).json({
+          success: true,
+          registrants: rawList.map(normalizeRegistrantRecord),
+        });
+      } catch (err) {
+        res.status(502).json({
+          success: false,
+          error: err instanceof Error ? err.message : 'تعذر جلب قائمة المشتركين',
+        });
+      }
+      return;
+    }
+
+    // Admin-only: distinct programIds used across local books & registrants
     if (action === 'programs') {
       if (!verifyAdminToken(req)) {
         res.status(401).json({
           success: false,
           reauthRequired: true,
-          error: 'يتطلب صلاحية المشرف لجلب برامج spoke-2.',
+          error: 'يتطلب صلاحية المشرف.',
         });
         return;
       }
-      if (!spokeSheetsUrl) {
-        res.status(400).json({ success: false, error: 'رابط Apps Script الخاص بـ spoke-2 غير مضبوط.' });
-        return;
+      const names = new Set<string>();
+      for (const b of books) {
+        const p = String(b.programId || '').trim();
+        if (p) names.add(p);
       }
-      const programs = await fetchSpokeProgramsServerSide(spokeSheetsUrl);
-      res.status(200).json({ success: true, programs });
+      try {
+        const regRes = await callOwnAppsScriptPost({ action: 'getRegistrants' });
+        if (regRes.success && Array.isArray(regRes.registrants)) {
+          for (const r of regRes.registrants as Array<Record<string, unknown>>) {
+            const p = String(r.programId ?? r.ProgramId ?? '').trim();
+            if (p) names.add(p);
+          }
+        }
+      } catch {
+        // ignore
+      }
+      res.status(200).json({
+        success: true,
+        programs: Array.from(names).map((id) => ({ id, name: id })),
+      });
       return;
     }
 
+    // Subscriber session check
     const session = verifySubscriberToken(req);
-    const urls = buildSpokeUrls(spokeAppUrl, session ? { id: session.id, name: session.name } : undefined);
     if (!session) {
       res.status(200).json({
         authenticated: false,
-        ...urls,
         siteTitle: String(settings.siteTitle || ''),
         logoUrl: String(settings.logoUrl || ''),
       });
       return;
     }
 
-    const spokePrograms = await fetchSpokeProgramsServerSide(spokeSheetsUrl);
-    const assignedBook = pickBookForProgram(books, session.programId, spokePrograms);
+    const assignedBook = pickBookForProgram(books, session.programId);
     res.status(200).json({
       authenticated: true,
       subscriber: {
@@ -1152,7 +1085,6 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
         photoUrl: session.photoUrl,
       },
       assignedBook,
-      ...urls,
       siteTitle: String(settings.siteTitle || ''),
       logoUrl: String(settings.logoUrl || ''),
     });
@@ -1166,11 +1098,95 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
 
   const body = await readJsonBody(req);
   const action = String(body.action || 'login').trim();
+
+  // Admin-only: add/update subscriber in ID registrants
+  if (action === 'save') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'يتطلب صلاحية المشرف لحفظ بيانات المشترك.',
+      });
+      return;
+    }
+    const raw = (body.registrant || {}) as Record<string, unknown>;
+    const normalized = normalizeRegistrantRecord(raw);
+    normalized.id = normalizeDigits(normalized.id);
+    if (!normalized.id || !normalized.name) {
+      res.status(400).json({
+        success: false,
+        error: 'يرجى إدخال رقم المشترك (ID) والاسم معاً.',
+      });
+      return;
+    }
+    try {
+      const result = await callOwnAppsScriptPost({
+        action: 'saveRegistrant',
+        registrant: normalized,
+      });
+      if (!result.success) {
+        res.status(400).json({
+          success: false,
+          error: String(result.error || 'تعذر حفظ المشترك في الورقة'),
+        });
+        return;
+      }
+      const list = Array.isArray(result.registrants)
+        ? (result.registrants as Array<Record<string, unknown>>).map(normalizeRegistrantRecord)
+        : [];
+      res.status(200).json({ success: true, registrants: list });
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر الاتصال بورقة المشتركين',
+      });
+    }
+    return;
+  }
+
+  // Admin-only: delete subscriber from ID registrants
+  if (action === 'delete') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'يتطلب صلاحية المشرف لحذف المشترك.',
+      });
+      return;
+    }
+    const id = normalizeDigits(String(body.id || ''));
+    if (!id) {
+      res.status(400).json({ success: false, error: 'رقم المشترك مطلوب.' });
+      return;
+    }
+    try {
+      const result = await callOwnAppsScriptPost({ action: 'deleteRegistrant', id });
+      if (!result.success) {
+        res.status(400).json({
+          success: false,
+          error: String(result.error || 'تعذر حذف المشترك من الورقة'),
+        });
+        return;
+      }
+      const list = Array.isArray(result.registrants)
+        ? (result.registrants as Array<Record<string, unknown>>).map(normalizeRegistrantRecord)
+        : [];
+      res.status(200).json({ success: true, registrants: list });
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر الاتصال بورقة المشتركين',
+      });
+    }
+    return;
+  }
+
   if (action !== 'login') {
     res.status(400).json({ success: false, error: 'Unsupported action' });
     return;
   }
 
+  // Public subscriber login against our own ID registrants sheet
   const studentName = String(body.studentName || '').trim();
   const studentId = normalizeDigits(String(body.studentId || ''));
   if (!studentName || !studentId) {
@@ -1181,103 +1197,69 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
     return;
   }
 
-  let books: Array<Record<string, unknown>> = [];
-  let settings: Record<string, unknown> = {};
   try {
-    const fb = await fetchFlipbookDataServerSide();
-    books = fb.books;
-    settings = fb.settings;
-  } catch {
-    res.status(502).json({
-      success: false,
-      error: 'تعذر الوصول إلى بيانات الكتب الحالية. يرجى المحاولة بعد قليل.',
-    });
-    return;
-  }
+    const [{ books }, regRes] = await Promise.all([
+      fetchFlipbookDataServerSide(),
+      callOwnAppsScriptPost({ action: 'getRegistrants' }),
+    ]);
 
-  const { spokeAppUrl, spokeSheetsUrl } = resolveSpokeEndpoints(settings);
-  if (!spokeSheetsUrl) {
-    res.status(500).json({
-      success: false,
-      error: 'لم يتم ضبط رابط التحقق الخاص بـ spoke-2 بعد.',
-    });
-    return;
-  }
-
-  // Server-side read-only lookup on spoke-2 ID registrants (never touches DevicesJSON / MaxDevices)
-  try {
-    const upstream = await fetch(spokeSheetsUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-        Accept: 'application/json, text/plain, */*',
-      },
-      body: JSON.stringify({ action: 'get_registrants' }),
-      redirect: 'follow',
-    });
-    const text = await upstream.text();
-    if (text.includes('ServiceLogin') || text.includes('accounts.google.com')) {
+    if (!regRes.success) {
       res.status(502).json({
         success: false,
-        error: 'رابط Apps Script الخاص بـ spoke-2 يطلب تسجيل دخول Google.',
+        error: String(
+          regRes.error ||
+            'تعذر قراءة ورقة ID registrants. تأكد من تحديث كود Apps Script وتهيئة الأوراق.'
+        ),
       });
       return;
     }
 
-    const parsed = JSON.parse(text) as {
-      success?: boolean;
-      registrants?: Array<Record<string, unknown>>;
-    };
-    const registrants = Array.isArray(parsed.registrants) ? parsed.registrants : [];
-    const normEnteredName = normalizeArabicForMatch(studentName);
+    const registrants = (
+      Array.isArray(regRes.registrants)
+        ? (regRes.registrants as Array<Record<string, unknown>>)
+        : []
+    ).map(normalizeRegistrantRecord);
 
+    const normEnteredName = normalizeArabicForMatch(studentName);
     const matched = registrants.find((r) => {
-      const rId = normalizeDigits(String(r.id || ''));
-      const rName = normalizeArabicForMatch(String(r.name || ''));
+      const rId = normalizeDigits(r.id);
+      const rName = normalizeArabicForMatch(r.name);
       return Boolean(rId && rName && rId === studentId && rName === normEnteredName);
     });
 
     if (!matched) {
       res.status(401).json({
         success: false,
-        error: 'اسم المشترك أو رقم ID غير مطابق في سجل spoke-2.',
+        error: 'اسم المشترك أو رقم ID غير مطابق في سجل المشتركين.',
       });
       return;
     }
 
-    const status = String(matched.status || 'مفعّل').trim();
-    if (isDisabledStatus(status)) {
+    if (isDisabledStatus(matched.status)) {
       res.status(403).json({
         success: false,
-        error: 'حساب هذا المشترك معطّل أو موقوف حالياً في منصة spoke-2.',
+        error: 'حساب هذا المشترك معطّل أو موقوف حالياً.',
       });
       return;
     }
 
-    const rawLang = String(matched.preferredLang || matched.lang || 'ar').trim().toLowerCase();
-    const preferredLang: 'ar' | 'th' | 'en' =
-      rawLang === 'th' || rawLang === 'en' ? rawLang : 'ar';
-
     const profile = {
-      id: normalizeDigits(String(matched.id || studentId)),
-      name: String(matched.name || studentName).trim(),
-      programId: String(matched.programId || '').trim(),
-      classroomId: String(matched.classroomId || '').trim(),
-      preferredLang,
-      photoUrl: String(matched.photoUrl || '').trim(),
+      id: normalizeDigits(matched.id),
+      name: matched.name,
+      programId: matched.programId,
+      classroomId: matched.classroomId,
+      preferredLang: matched.preferredLang,
+      photoUrl: matched.photoUrl,
     };
 
     const token = signSubscriberToken(profile);
-    const spokePrograms = await fetchSpokeProgramsServerSide(spokeSheetsUrl);
-    const assignedBook = pickBookForProgram(books, profile.programId, spokePrograms);
-    const urls = buildSpokeUrls(spokeAppUrl, { id: profile.id, name: profile.name });
+    const assignedBook = pickBookForProgram(books, profile.programId);
 
     res.status(200).json({
       success: true,
       token,
       subscriber: profile,
       assignedBook,
-      ...urls,
     });
   } catch (err) {
     res.status(502).json({
@@ -1286,3 +1268,213 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
     });
   }
 }
+
+export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const method = (req.method || 'GET').toUpperCase();
+
+  if (method === 'GET') {
+    const action = getQueryParam(req, 'action') || 'lessons';
+
+    // Public/subscriber: list interactive video lessons
+    if (action === 'lessons') {
+      try {
+        const result = await callOwnAppsScriptGet('getVideoLessons');
+        if (!result.success) {
+          res.status(200).json({
+            success: false,
+            lessons: [],
+            error: String(result.error || 'تعذر قراءة دروس الفيديو'),
+          });
+          return;
+        }
+        res.status(200).json({
+          success: true,
+          lessons: Array.isArray(result.lessons) ? result.lessons : [],
+        });
+      } catch (err) {
+        res.status(502).json({
+          success: false,
+          lessons: [],
+          error: err instanceof Error ? err.message : 'تعذر جلب دروس الفيديو',
+        });
+      }
+      return;
+    }
+
+    // Logged-in subscriber: fetch own progress & corrections for one or all lessons
+    if (action === 'progress') {
+      const subscriber = verifySubscriberToken(req);
+      const isAdmin = verifyAdminToken(req);
+      if (!subscriber && !isAdmin) {
+        res.status(401).json({ success: false, error: 'يتطلب تسجيل دخول المشترك.' });
+        return;
+      }
+      const studentId = subscriber ? subscriber.id : normalizeDigits(getQueryParam(req, 'studentId'));
+      if (!studentId) {
+        res.status(200).json({ success: true, answers: [], corrections: [] });
+        return;
+      }
+      try {
+        const [ansRes, corRes] = await Promise.all([
+          callOwnAppsScriptPost({ action: 'getVideoAnswers', studentId }),
+          callOwnAppsScriptPost({ action: 'getVideoCorrections', studentId }),
+        ]);
+        res.status(200).json({
+          success: true,
+          answers: Array.isArray(ansRes.answers) ? ansRes.answers : [],
+          corrections: Array.isArray(corRes.corrections) ? corRes.corrections : [],
+        });
+      } catch (err) {
+        res.status(502).json({
+          success: false,
+          error: err instanceof Error ? err.message : 'تعذر جلب تقدم الطالب',
+        });
+      }
+      return;
+    }
+
+    // Admin-only: all submissions joined with teacher corrections
+    if (action === 'submissions') {
+      if (!verifyAdminToken(req)) {
+        res.status(401).json({
+          success: false,
+          reauthRequired: true,
+          error: 'يتطلب صلاحية المشرف.',
+        });
+        return;
+      }
+      try {
+        const [ansRes, corRes] = await Promise.all([
+          callOwnAppsScriptPost({ action: 'getVideoAnswers' }),
+          callOwnAppsScriptPost({ action: 'getVideoCorrections' }),
+        ]);
+        const answers = Array.isArray(ansRes.answers)
+          ? (ansRes.answers as Array<Record<string, unknown>>)
+          : [];
+        const corrections = Array.isArray(corRes.corrections)
+          ? (corRes.corrections as Array<Record<string, unknown>>)
+          : [];
+        const submissions = answers.map((a) => {
+          const sId = String(a.studentId || '').trim();
+          const title = String(a.title || '').trim();
+          const correction = corrections.find(
+            (c) =>
+              String(c.studentId || '').trim() === sId &&
+              normalizeArabicForMatch(String(c.lessonTitle || '')) === normalizeArabicForMatch(title)
+          );
+          return correction ? { ...a, correction } : a;
+        });
+        res.status(200).json({ success: true, submissions, corrections });
+      } catch (err) {
+        res.status(502).json({
+          success: false,
+          error: err instanceof Error ? err.message : 'تعذر جلب إجابات الطلاب',
+        });
+      }
+      return;
+    }
+
+    res.status(400).json({ success: false, error: `Unknown video GET action: ${action}` });
+    return;
+  }
+
+  if (method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  const action = String(body.action || '').trim();
+
+  // Admin-only video lesson CRUD & teacher corrections
+  if (action === 'saveLesson' || action === 'deleteLesson' || action === 'saveCorrection') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'يتطلب صلاحية المشرف.',
+      });
+      return;
+    }
+    try {
+      const mappedAction =
+        action === 'saveLesson'
+          ? 'saveVideoLesson'
+          : action === 'deleteLesson'
+            ? 'deleteVideoLesson'
+            : 'saveVideoCorrection';
+      const result = await callOwnAppsScriptPost({ ...body, action: mappedAction });
+      res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر الحفظ في Google Sheets',
+      });
+    }
+    return;
+  }
+
+  // Subscriber-only actions: identity strictly sourced from verified token
+  const subscriber = verifySubscriberToken(req);
+  if (!subscriber) {
+    res.status(401).json({
+      success: false,
+      error: 'يرجى تسجيل دخول المشترك لحفظ الإجابات والواجبات.',
+    });
+    return;
+  }
+
+  if (action === 'saveAnswer' || action === 'completeLesson') {
+    try {
+      const mappedAction = action === 'saveAnswer' ? 'saveVideoAnswer' : 'completeVideoLesson';
+      const result = await callOwnAppsScriptPost({
+        ...body,
+        action: mappedAction,
+        studentId: subscriber.id,
+        studentName: subscriber.name,
+      });
+      res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر حفظ الإجابة في ورقة فيديو_الإجابات',
+      });
+    }
+    return;
+  }
+
+  if (action === 'uploadHomework') {
+    const fileName = String(body.fileName || `hw-${subscriber.id}-${Date.now()}`);
+    const mimeType = String(body.mimeType || '').toLowerCase();
+    const base64Data = String(body.base64Data || '');
+    if (
+      !base64Data ||
+      (!mimeType.startsWith('image/') && !mimeType.startsWith('audio/') && !mimeType.startsWith('video/'))
+    ) {
+      res.status(400).json({
+        success: false,
+        error: 'يُسمح برفع الصور والتسجيلات الصوتية والفيديو فقط.',
+      });
+      return;
+    }
+    try {
+      const result = await callOwnAppsScriptPost({
+        action: 'uploadMedia',
+        fileName,
+        mimeType,
+        base64Data,
+        folderName: 'Flipbook_Video_Homework',
+      });
+      res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر رفع ملف الواجب إلى Google Drive',
+      });
+    }
+    return;
+  }
+
+  res.status(400).json({ success: false, error: `Unknown video POST action: ${action}` });
+}
+

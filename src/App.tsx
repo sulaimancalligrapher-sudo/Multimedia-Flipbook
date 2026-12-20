@@ -26,6 +26,7 @@ import type {
   HotspotItem,
   SiteSettings,
   SubscriberProfile,
+  VideoLesson,
 } from './types/flipbook';
 import { resolvePdfFetchUrl } from './utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from './utils/pdfEngine';
@@ -37,9 +38,9 @@ import {
 import {
   fetchBookByIdFromSheets,
   fetchSettingsFromSheets,
-  fetchSubscriberSession,
   loginSubscriber,
 } from './utils/sheetsClient';
+import { fetchVideoLessons } from './utils/videoClient';
 
 const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTitle: 'الكتاب التفاعلي',
@@ -48,9 +49,6 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
   defaultDirection: 'rtl',
   socialLinks: [],
 };
-
-const DEFAULT_SPOKE_APP_URL = 'https://spoke-2.vercel.app';
-const DEFAULT_SPOKE_LOGIN_URL = `${DEFAULT_SPOKE_APP_URL}/?share=access&openExternalBrowser=1`;
 
 function parseRouteFromLocation(): {
   view: 'subscriber' | 'reader' | 'admin';
@@ -69,53 +67,6 @@ function parseRouteFromLocation(): {
   return { view: 'subscriber', bookId: null };
 }
 
-function readSpokeLaunchCredentials(): { studentId: string; studentName: string } | null {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const studentId = (
-      params.get('student_id') ||
-      params.get('subscriber_id') ||
-      params.get('sheet_number') ||
-      params.get('sheetNumber') ||
-      params.get('id') ||
-      ''
-    ).trim();
-    const studentName = (
-      params.get('student_name') ||
-      params.get('subscriber_name') ||
-      params.get('username') ||
-      params.get('name') ||
-      params.get('student') ||
-      ''
-    ).trim();
-    if (!studentId || !studentName) return null;
-    return { studentId, studentName };
-  } catch {
-    return null;
-  }
-}
-
-function stripCredentialQueryParams() {
-  try {
-    const url = new URL(window.location.href);
-    [
-      'student_id',
-      'student_name',
-      'subscriber_id',
-      'subscriber_name',
-      'username',
-      'name',
-      'student',
-      'sheet_number',
-      'sheetNumber',
-      'id',
-    ].forEach((k) => url.searchParams.delete(k));
-    window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
-  } catch {
-    // ignore
-  }
-}
-
 export default function App() {
   const [route, setRoute] = useState(parseRouteFromLocation);
   // Both admin and subscriber Bearer tokens stay strictly in React memory (never localStorage)
@@ -124,10 +75,8 @@ export default function App() {
   const [subscriber, setSubscriber] = useState<SubscriberProfile | null>(null);
   const [assignedBook, setAssignedBook] = useState<BookSummary | null>(null);
   const [subscriberChecked, setSubscriberChecked] = useState<boolean>(false);
-  const [subscriberAutoChecking, setSubscriberAutoChecking] = useState<boolean>(false);
   const [subscriberError, setSubscriberError] = useState<string | null>(null);
-  const [spokeLoginUrl, setSpokeLoginUrl] = useState<string>(DEFAULT_SPOKE_LOGIN_URL);
-  const [spokeReturnUrl, setSpokeReturnUrl] = useState<string>(DEFAULT_SPOKE_APP_URL);
+  const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [config, setConfig] = useState<FlipbookConfig | null>(null);
@@ -147,7 +96,6 @@ export default function App() {
   const renderingQueueRef = useRef<Set<number>>(new Set());
   const sampleAudioUrlsRef = useRef<{ warm: string; cadence: string } | null>(null);
   const indexPopoverRef = useRef<HTMLDivElement | null>(null);
-  const launchCredsHandledRef = useRef<boolean>(false);
   const settingsLoadedRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -298,8 +246,6 @@ export default function App() {
     async (studentName: string, studentId: string) => {
       setSubscriberError(null);
       const res = await loginSubscriber(studentName, studentId);
-      if (res.spokeLoginUrl) setSpokeLoginUrl(res.spokeLoginUrl);
-      if (res.spokeReturnUrl) setSpokeReturnUrl(res.spokeReturnUrl);
 
       if (!res.success || !res.token || !res.subscriber) {
         setSubscriberError(res.error || 'تعذر التحقق من بيانات المشترك.');
@@ -314,6 +260,13 @@ export default function App() {
       if (res.assignedBook?.id) {
         await loadRemoteBookFromSheets(res.assignedBook.id);
       }
+      void fetchVideoLessons()
+        .then((videoRes) => {
+          if (videoRes.success) setVideoLessons(videoRes.lessons);
+        })
+        .catch(() => {
+          // ignore
+        });
     },
     [loadRemoteBookFromSheets]
   );
@@ -328,16 +281,15 @@ export default function App() {
     setNumPages(0);
     setRenderedPages({});
     setIsFullscreen(false);
-    setSpokeReturnUrl(DEFAULT_SPOKE_APP_URL);
     navigate('/');
   }, [navigate]);
 
-  // Initial load & auto-login if launched from spoke-2 button with ?student_id=...&student_name=...
+  // Initial load for site settings, standalone interactive video lessons, and route content
   useEffect(() => {
     let active = true;
 
     async function syncForRoute() {
-      // Load public display settings once for logo/title/social footer
+      // Load public display settings and interactive video lessons once
       if (!settingsLoadedRef.current) {
         settingsLoadedRef.current = true;
         try {
@@ -348,29 +300,18 @@ export default function App() {
         } catch {
           // ignore
         }
+        try {
+          const videoRes = await fetchVideoLessons();
+          if (active && videoRes.success) {
+            setVideoLessons(videoRes.lessons);
+          }
+        } catch {
+          // ignore
+        }
       }
 
       if (route.view === 'admin') {
         return;
-      }
-
-      // Check for auto-login launch credentials from spoke-2 (and strip immediately from address bar)
-      if (!launchCredsHandledRef.current) {
-        const creds = readSpokeLaunchCredentials();
-        if (creds) {
-          launchCredsHandledRef.current = true;
-          stripCredentialQueryParams();
-          setSubscriberAutoChecking(true);
-          try {
-            await handleSubscriberLogin(creds.studentName, creds.studentId);
-          } finally {
-            if (active) {
-              setSubscriberAutoChecking(false);
-              setSubscriberChecked(true);
-            }
-          }
-          return;
-        }
       }
 
       // Direct preview for sample book (or explicit /read?book=... when admin is logged in)
@@ -381,21 +322,18 @@ export default function App() {
 
       if (route.view === 'reader' && route.bookId && adminToken) {
         await loadRemoteBookFromSheets(route.bookId);
+        void fetchVideoLessons()
+          .then((videoRes) => {
+            if (active && videoRes.success) setVideoLessons(videoRes.lessons);
+          })
+          .catch(() => {
+            // ignore
+          });
         return;
       }
 
-      // Check subscriber session metadata / spoke-2 login URLs
       if (!subscriberToken) {
-        try {
-          const info = await fetchSubscriberSession(null);
-          if (active) {
-            if (info.spokeLoginUrl) setSpokeLoginUrl(info.spokeLoginUrl);
-            if (info.spokeReturnUrl) setSpokeReturnUrl(info.spokeReturnUrl);
-            setSubscriberChecked(true);
-          }
-        } catch {
-          if (active) setSubscriberChecked(true);
-        }
+        if (active) setSubscriberChecked(true);
         return;
       }
 
@@ -417,7 +355,6 @@ export default function App() {
     subscriberToken,
     assignedBook?.id,
     config?.id,
-    handleSubscriberLogin,
     loadRemoteBookFromSheets,
     loadSampleBook,
   ]);
@@ -525,7 +462,6 @@ export default function App() {
         <NoAssignedBookView
           subscriber={subscriber}
           siteSettings={siteSettings}
-          spokeReturnUrl={spokeReturnUrl}
           onLogout={handleSubscriberLogout}
         />
       );
@@ -534,9 +470,7 @@ export default function App() {
     return (
       <SubscriberLoginView
         siteSettings={siteSettings}
-        spokeLoginUrl={spokeLoginUrl}
-        loading={!subscriberChecked && !subscriberAutoChecking}
-        autoChecking={subscriberAutoChecking}
+        loading={!subscriberChecked}
         initialError={subscriberError}
         onLogin={handleSubscriberLogin}
       />
@@ -604,18 +538,9 @@ export default function App() {
       {!isFullscreen && (
         <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
           <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-            {/* Right Zone: Return to spoke-2 account + Logo + Book Title */}
+            {/* Right Zone: Back (admin preview only) + Logo + Book Title */}
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              {subscriber ? (
-                <a
-                  href={spokeReturnUrl}
-                  title="العودة إلى صفحتي في spoke-2"
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold transition-colors shrink-0 whitespace-nowrap"
-                >
-                  <ArrowRight className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">العودة إلى صفحتي</span>
-                </a>
-              ) : (
+              {!subscriber && (
                 <button
                   type="button"
                   onClick={() => navigate(adminToken ? '/admin' : '/')}
@@ -797,12 +722,13 @@ export default function App() {
             <div className="mx-1 sm:mx-0 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-4">
               <span>{loadError}</span>
               {subscriber && (
-                <a
-                  href={spokeReturnUrl}
-                  className="text-xs font-semibold underline shrink-0"
+                <button
+                  type="button"
+                  onClick={handleSubscriberLogout}
+                  className="text-xs font-semibold underline shrink-0 cursor-pointer"
                 >
-                  العودة إلى spoke-2
-                </a>
+                  تسجيل خروج
+                </button>
               )}
             </div>
           )}
@@ -838,8 +764,10 @@ export default function App() {
       <HotspotModal
         key={activeHotspot?.id || 'closed'}
         hotspot={activeHotspot}
-        spokeAppUrl={siteSettings.spokeAppUrl || spokeReturnUrl || DEFAULT_SPOKE_APP_URL}
+        videoLessons={videoLessons}
         subscriber={subscriber}
+        subscriberToken={subscriberToken}
+        adminToken={adminToken}
         onClose={() => setActiveHotspot(null)}
       />
     </div>

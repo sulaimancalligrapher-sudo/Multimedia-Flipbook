@@ -9,6 +9,7 @@ import {
   handleProxyMedia,
   handleProxyPdf,
   handleSubscriberRequest,
+  handleVideoRequest,
   type ApiRequest,
   type ApiResponse,
 } from './api/_shared.ts';
@@ -46,6 +47,10 @@ async function startServer() {
 
   app.all('/api/subscriber', (req, res) => {
     void handleSubscriberRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/video', (req, res) => {
+    void handleVideoRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   if (!isProduction) {

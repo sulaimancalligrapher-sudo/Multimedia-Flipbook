@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   BookOpen,
-  ExternalLink,
   KeyRound,
   LogOut,
   User,
@@ -14,18 +12,14 @@ import SocialFooter from './SocialFooter';
 
 interface SubscriberLoginViewProps {
   siteSettings: SiteSettings;
-  spokeLoginUrl: string;
   loading?: boolean;
-  autoChecking?: boolean;
   initialError?: string | null;
   onLogin: (studentName: string, studentId: string) => Promise<void>;
 }
 
 export default function SubscriberLoginView({
   siteSettings,
-  spokeLoginUrl,
   loading = false,
-  autoChecking = false,
   initialError = null,
   onLogin,
 }: SubscriberLoginViewProps) {
@@ -46,19 +40,6 @@ export default function SubscriberLoginView({
     }
   };
 
-  if (autoChecking) {
-    return (
-      <div
-        dir="rtl"
-        className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAFC] p-4 gap-4"
-      >
-        <div className="w-10 h-10 rounded-full border-3 border-slate-200 border-t-sky-600 animate-spin" />
-        <p className="text-sm font-semibold text-slate-700">
-          جارٍ التحقق من اشتراكك وفتح كتابك...
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div dir="rtl" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
@@ -87,7 +68,7 @@ export default function SubscriberLoginView({
                 {title}
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                أدخل اسم المشترك ورقم ID المسجّل في منصة <span dir="ltr" className="font-mono font-semibold">spoke-2</span> لفتح كتاب برنامجك مباشرة.
+                أدخل اسم المشترك ورقم ID المسجّل لفتح كتاب برنامجك التفاعلي مباشرة.
               </p>
             </div>
           </div>
@@ -112,7 +93,7 @@ export default function SubscriberLoginView({
                   autoComplete="name"
                   value={studentName}
                   onChange={(e) => setStudentName(e.target.value)}
-                  placeholder="الاسم كما هو مسجّل في spoke-2"
+                  placeholder="الاسم كما هو مسجّل في الحساب"
                   className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-sky-600"
                 />
               </div>
@@ -146,15 +127,6 @@ export default function SubscriberLoginView({
             </button>
           </form>
 
-          <div className="pt-4 border-t border-slate-100 text-center space-y-2">
-            <a
-              href={spokeLoginUrl}
-              className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-sky-700 hover:text-sky-900"
-            >
-              <span>الدخول عبر بوابة spoke-2</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
         </div>
       </main>
 
@@ -166,14 +138,12 @@ export default function SubscriberLoginView({
 interface NoAssignedBookViewProps {
   subscriber: SubscriberProfile;
   siteSettings: SiteSettings;
-  spokeReturnUrl: string;
   onLogout: () => void;
 }
 
 export function NoAssignedBookView({
   subscriber,
   siteSettings,
-  spokeReturnUrl,
   onLogout,
 }: NoAssignedBookViewProps) {
   return (
@@ -201,20 +171,13 @@ export function NoAssignedBookView({
           </div>
 
           <div className="flex flex-col gap-2.5 pt-2">
-            <a
-              href={spokeReturnUrl}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-sky-600 transition-colors"
-            >
-              <ArrowRight className="w-4 h-4" />
-              <span>العودة إلى حسابي في spoke-2</span>
-            </a>
             <button
               type="button"
               onClick={onLogout}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-sky-600 transition-colors cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>تسجيل خروج</span>
+              <LogOut className="w-4 h-4" />
+              <span>تسجيل خروج / تجربة حساب آخر</span>
             </button>
           </div>
         </div>

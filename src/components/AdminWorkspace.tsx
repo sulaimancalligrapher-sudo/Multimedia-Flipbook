@@ -8,6 +8,7 @@ import {
   Database,
   Edit3,
   ExternalLink,
+  Film,
   KeyRound,
   Lock,
   Pencil,
@@ -18,6 +19,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import type {
   BookSummary,
@@ -26,26 +28,22 @@ import type {
   ReadingDirection,
   SiteSettings,
   SocialIconKey,
-  SpokeProgramSummary,
+  VideoLesson,
 } from '../types/flipbook';
 import {
   APPS_SCRIPT_MANIFEST_SNIPPET,
   buildGoogleAppsScriptCode,
 } from '../utils/appsScriptTemplate';
 import { resolvePdfFetchUrl } from '../utils/mediaLinks';
-import {
-  findMatchingSpokeProgram,
-  SPOKE_LESSON_TYPE_LABELS,
-} from '../utils/spokeLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from '../utils/pdfEngine';
 import {
   checkMediaLink,
   claimAdminPasscode,
   deleteBookFromSheets,
   fetchAdminStatus,
+  fetchAvailablePrograms,
   fetchBookByIdFromSheets,
   fetchBooksFromSheets,
-  fetchSpokePrograms,
   initSheetsStructure,
   loginAdminPasscode,
   pingSheetsConnection,
@@ -55,10 +53,13 @@ import {
   uploadMediaToDrive,
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
+import { fetchVideoLessons } from '../utils/videoClient';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
+import SubscribersAdminTab from './SubscribersAdminTab';
+import VideoLessonsAdminTab from './VideoLessonsAdminTab';
 
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
 
@@ -122,7 +123,7 @@ interface AdminWorkspaceProps {
   onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'subscribers' | 'video' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -178,7 +179,8 @@ export default function AdminWorkspace({
   const [bookDirectionInput, setBookDirectionInput] = useState<ReadingDirection>('rtl');
   const [bookProgramIdInput, setBookProgramIdInput] = useState('');
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
-  const [spokePrograms, setSpokePrograms] = useState<SpokeProgramSummary[]>([]);
+  const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
+  const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
   const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
   const [pdfCheckResult, setPdfCheckResult] = useState<{
     ok: boolean;
@@ -202,15 +204,6 @@ export default function AdminWorkspace({
     [activeRenderedPages, localRendered]
   );
 
-  const selectedBookProgram = useMemo(
-    () => findMatchingSpokeProgram(bookProgramIdInput, spokePrograms),
-    [bookProgramIdInput, spokePrograms]
-  );
-
-  const activeBookProgram = useMemo(
-    () => findMatchingSpokeProgram(activeConfig?.programId, spokePrograms),
-    [activeConfig?.programId, spokePrograms]
-  );
 
   // Ensure current editor page is rendered when stepping inside admin
   useEffect(() => {
@@ -291,11 +284,24 @@ export default function AdminWorkspace({
   useEffect(() => {
     if (authStatus?.isAuthenticated && adminToken) {
       void refreshBooks();
-      void fetchSpokePrograms(adminToken).then((res) => {
-        if (res.success && res.programs.length > 0) {
-          setSpokePrograms(res.programs);
-        }
-      });
+      void fetchAvailablePrograms(adminToken)
+        .then((res) => {
+          if (res.success && Array.isArray(res.programs)) {
+            setAvailablePrograms(
+              Array.from(new Set(res.programs.map((p) => p.id).filter(Boolean)))
+            );
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
+      void fetchVideoLessons()
+        .then((res) => {
+          if (res.success) setVideoLessons(res.lessons);
+        })
+        .catch(() => {
+          // ignore
+        });
     }
   }, [authStatus?.isAuthenticated, adminToken, refreshBooks]);
 
@@ -476,6 +482,7 @@ export default function AdminWorkspace({
           author: book.author,
           coverUrl: book.coverUrl,
           direction: book.direction,
+          programId: book.programId || '',
           pdfSourceType: 'url',
           pdfUrl: pdfLink,
           published: book.published,
@@ -755,7 +762,9 @@ export default function AdminWorkspace({
       if (res.success) {
         setStatusBanner({
           type: 'success',
-          text: res.message || 'تم إنشاء أوراق Books و Hotspots في ملف Google Sheets بنجاح.',
+          text:
+            res.message ||
+            'تم إنشاء أوراق النظام بنجاح (Books, Hotspots, Settings, ID registrants, فيديو_الأسئلة, فيديو_الإجابات, فيديو_التصحيح).',
         });
       } else {
         setStatusBanner({ type: 'error', text: res.error || 'تعذر تهيئة الأوراق' });
@@ -898,6 +907,30 @@ export default function AdminWorkspace({
               }`}
             >
               محرر التفاعلات
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('subscribers'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'subscribers'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>المشتركين</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('video'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'video'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>الفيديو التفاعلي</span>
             </button>
             <button
               type="button"
@@ -1150,42 +1183,27 @@ export default function AdminWorkspace({
 
               <div className="space-y-1">
                 <label className="block text-xs font-semibold text-slate-700">
-                  معرّف البرنامج في spoke-2 (Program ID)
+                  معرّف البرنامج (Program ID)
                 </label>
                 <input
                   type="text"
                   dir="ltr"
-                  list="spoke-programs-datalist"
+                  list="available-programs-datalist"
                   value={bookProgramIdInput}
                   onChange={(e) => setBookProgramIdInput(e.target.value)}
                   placeholder="مثال: prog_default أو اختر من القائمة"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
                 />
-                {spokePrograms.length > 0 && (
-                  <datalist id="spoke-programs-datalist">
-                    {spokePrograms.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
+                {availablePrograms.length > 0 && (
+                  <datalist id="available-programs-datalist">
+                    {availablePrograms.map((prog) => (
+                      <option key={prog} value={prog} />
                     ))}
                   </datalist>
                 )}
                 <p className="text-[11px] text-slate-500">
-                  كل مشترك مسجّل في هذا البرنامج داخل <span className="font-mono">spoke-2</span> سيُفتح له هذا الكتاب تلقائياً عند الدخول.
+                  كل مشترك مسجّل بنفس <span className="font-mono">ProgramId</span> في تبويب «المشتركين» سيُفتح له هذا الكتاب تلقائياً عند الدخول.
                 </p>
-                {selectedBookProgram && (
-                  <p className="text-[11px] text-emerald-700 font-medium leading-relaxed">
-                    {selectedBookProgram.lessons.length > 0
-                      ? `المتاح في «${selectedBookProgram.name}» (${selectedBookProgram.lessons.length} درس): ${Array.from(
-                          new Set(
-                            selectedBookProgram.lessons.map(
-                              (l) => SPOKE_LESSON_TYPE_LABELS[l.exerciseType]
-                            )
-                          )
-                        ).join('، ')}`
-                      : `تم العثور على «${selectedBookProgram.name}» لكن لا توجد دروس مجدولة فيه حالياً.`}
-                  </p>
-                )}
               </div>
 
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
@@ -1506,9 +1524,7 @@ export default function AdminWorkspace({
                 currentPage={editorPage}
                 renderedPages={mergedRendered}
                 hotspots={activeConfig.hotspots}
-                programId={activeConfig.programId}
-                programName={activeBookProgram?.name}
-                programLessons={activeBookProgram?.lessons}
+                videoLessons={videoLessons}
                 onPageChange={setEditorPage}
                 onAddHotspot={(spot) => handleEditorHotspotsChange([...activeConfig.hotspots, spot])}
                 onUpdateHotspot={(updated) =>
@@ -1529,6 +1545,27 @@ export default function AdminWorkspace({
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB: SUBSCRIBERS */}
+        {tab === 'subscribers' && adminToken && (
+          <SubscribersAdminTab
+            adminToken={adminToken}
+            availablePrograms={availablePrograms}
+            onSessionExpired={handleSessionExpired}
+            onNotice={(type, text) => setStatusBanner({ type, text })}
+          />
+        )}
+
+        {/* TAB: INTERACTIVE VIDEO LESSONS & CORRECTIONS */}
+        {tab === 'video' && adminToken && (
+          <VideoLessonsAdminTab
+            adminToken={adminToken}
+            onSessionExpired={handleSessionExpired}
+            onNotice={(type, text) => setStatusBanner({ type, text })}
+            onLessonsUpdated={setVideoLessons}
+            onUploadMedia={handleUploadMediaFromEditor}
+          />
         )}
 
         {/* TAB 3: DISPLAY, LOGO & SOCIAL SETTINGS */}
@@ -1631,46 +1668,6 @@ export default function AdminWorkspace({
                 </p>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 space-y-3">
-                <h3 className="text-xs font-bold text-slate-900">
-                  الربط مع منصة spoke-2 (المشتركين والبرامج)
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      رابط موقع spoke-2
-                    </label>
-                    <input
-                      type="url"
-                      dir="ltr"
-                      value={settingsDraft.spokeAppUrl || ''}
-                      onChange={(e) =>
-                        setSettingsDraft((prev) => ({ ...prev, spokeAppUrl: e.target.value }))
-                      }
-                      placeholder="https://spoke-2.vercel.app"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      رابط Apps Script الخاص بـ spoke-2
-                    </label>
-                    <input
-                      type="url"
-                      dir="ltr"
-                      value={settingsDraft.spokeSheetsUrl || ''}
-                      onChange={(e) =>
-                        setSettingsDraft((prev) => ({ ...prev, spokeSheetsUrl: e.target.value }))
-                      }
-                      placeholder="https://script.google.com/macros/s/.../exec"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
-                    />
-                  </div>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  اترك الحقلين فارغين لاستخدام روابط <span className="font-mono">spoke-2</span> الافتراضية المضبوطة في السيرفر (لا يعدّل هذا النظام أي شيء داخل <span className="font-mono">spoke-2</span>).
-                </p>
-              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
                 <div>
@@ -1757,7 +1754,7 @@ export default function AdminWorkspace({
                     قنوات التواصل في الشريط السفلي
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    تظهر كأيقونات فقط في أسفل صفحة المكتبة والكتاب مثل spoke-2
+                    تظهر كأيقونات فقط في أسفل صفحة الكتاب والدخول
                   </p>
                 </div>
                 <button
@@ -1920,7 +1917,7 @@ export default function AdminWorkspace({
                     onClick={() => void handleInitSheets()}
                     className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                   >
-                    إنشاء أوراق Books و Hotspots و Settings
+                    تهيئة جميع أوراق النظام (الكتب، المشتركين، الفيديو التفاعلي)
                   </button>
                 </div>
               </div>
@@ -2037,7 +2034,8 @@ export default function AdminWorkspace({
       <HotspotModal
         key={previewHotspot?.id || 'admin-preview'}
         hotspot={previewHotspot}
-        spokeAppUrl={settingsDraft.spokeAppUrl || undefined}
+        videoLessons={videoLessons}
+        adminToken={adminToken}
         onClose={() => setPreviewHotspot(null)}
       />
     </div>

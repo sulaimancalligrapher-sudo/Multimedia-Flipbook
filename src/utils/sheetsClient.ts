@@ -3,8 +3,8 @@ import type {
   FlipbookConfig,
   HotspotItem,
   SiteSettings,
-  SpokeProgramSummary,
   SubscriberProfile,
+  SubscriberRegistrant,
 } from '../types/flipbook';
 
 export interface AdminAuthStatus {
@@ -271,9 +271,6 @@ export interface SubscriberAuthResponse {
   token?: string;
   subscriber?: SubscriberProfile;
   assignedBook?: BookSummary | null;
-  spokeAppUrl?: string;
-  spokeLoginUrl?: string;
-  spokeReturnUrl?: string;
   siteTitle?: string;
   logoUrl?: string;
   error?: string;
@@ -300,9 +297,94 @@ export async function loginSubscriber(
   return safeParseJson<SubscriberAuthResponse>(res, 'تعذر التحقق من بيانات المشترك');
 }
 
-export async function fetchSpokePrograms(adminToken: string): Promise<{
+export async function fetchRegistrantsAdmin(adminToken: string): Promise<{
   success: boolean;
-  programs: SpokeProgramSummary[];
+  registrants: SubscriberRegistrant[];
+  reauthRequired?: boolean;
+  error?: string;
+}> {
+  const res = await fetch('/api/subscriber?action=list', {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  const data = await safeParseJson<{
+    success?: boolean;
+    registrants?: SubscriberRegistrant[];
+    reauthRequired?: boolean;
+    error?: string;
+  }>(res, 'تعذر جلب سجل المشتركين');
+  return {
+    success: Boolean(data.success),
+    registrants: Array.isArray(data.registrants) ? data.registrants : [],
+    reauthRequired: data.reauthRequired,
+    error: data.error,
+  };
+}
+
+export async function saveRegistrantAdmin(
+  adminToken: string,
+  registrant: SubscriberRegistrant
+): Promise<{
+  success: boolean;
+  registrants: SubscriberRegistrant[];
+  reauthRequired?: boolean;
+  error?: string;
+}> {
+  const res = await fetch('/api/subscriber', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ action: 'save', registrant }),
+  });
+  const data = await safeParseJson<{
+    success?: boolean;
+    registrants?: SubscriberRegistrant[];
+    reauthRequired?: boolean;
+    error?: string;
+  }>(res, 'تعذر حفظ بيانات المشترك');
+  return {
+    success: Boolean(data.success),
+    registrants: Array.isArray(data.registrants) ? data.registrants : [],
+    reauthRequired: data.reauthRequired,
+    error: data.error,
+  };
+}
+
+export async function deleteRegistrantAdmin(
+  adminToken: string,
+  id: string
+): Promise<{
+  success: boolean;
+  registrants: SubscriberRegistrant[];
+  reauthRequired?: boolean;
+  error?: string;
+}> {
+  const res = await fetch('/api/subscriber', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ action: 'delete', id }),
+  });
+  const data = await safeParseJson<{
+    success?: boolean;
+    registrants?: SubscriberRegistrant[];
+    reauthRequired?: boolean;
+    error?: string;
+  }>(res, 'تعذر حذف المشترك');
+  return {
+    success: Boolean(data.success),
+    registrants: Array.isArray(data.registrants) ? data.registrants : [],
+    reauthRequired: data.reauthRequired,
+    error: data.error,
+  };
+}
+
+export async function fetchAvailablePrograms(adminToken: string): Promise<{
+  success: boolean;
+  programs: Array<{ id: string; name: string }>;
   error?: string;
 }> {
   const res = await fetch('/api/subscriber?action=programs', {
@@ -310,18 +392,12 @@ export async function fetchSpokePrograms(adminToken: string): Promise<{
   });
   const data = await safeParseJson<{
     success?: boolean;
-    programs?: SpokeProgramSummary[];
+    programs?: Array<{ id: string; name: string }>;
     error?: string;
-  }>(res, 'تعذر جلب برامج spoke-2');
+  }>(res, 'تعذر جلب قائمة البرامج');
   return {
     success: Boolean(data.success),
-    programs: Array.isArray(data.programs)
-      ? data.programs.map((p) => ({
-          id: String(p.id || ''),
-          name: String(p.name || p.id || ''),
-          lessons: Array.isArray(p.lessons) ? p.lessons : [],
-        }))
-      : [],
+    programs: Array.isArray(data.programs) ? data.programs : [],
     error: data.error,
   };
 }

@@ -7,6 +7,7 @@ export type HotspotKind =
   | 'audio'
   | 'model3d'
   | 'exercise'
+  | 'interactive_video'
   | 'spoke_video';
 
 export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';
@@ -28,29 +29,6 @@ export interface SpokeExerciseLink {
     | 'custom';
   lessonId?: string;
   url?: string;
-}
-
-export type SpokeLessonType =
-  | 'pronunciation'
-  | 'matching'
-  | 'dictation'
-  | 'writing'
-  | 'catch'
-  | 'video';
-
-export interface SpokeProgramLesson {
-  key: string;
-  exerciseType: SpokeLessonType;
-  topicName: string;
-  lessonId?: string;
-  groupId: string;
-  groupName: string;
-}
-
-export interface SpokeProgramSummary {
-  id: string;
-  name: string;
-  lessons: SpokeProgramLesson[];
 }
 
 export type HotspotBadgePosition =
@@ -78,6 +56,7 @@ export interface HotspotItem {
   description?: string;
   images?: HotspotImage[];
   videoUrl?: string;
+  videoLessonId?: string;
   audioUrl?: string;
   model3dUrl?: string;
   exercise?: SpokeExerciseLink;
@@ -134,8 +113,6 @@ export interface SiteSettings {
   siteTitle: string;
   logoUrl: string;
   driveFolderId?: string;
-  spokeAppUrl?: string;
-  spokeSheetsUrl?: string;
   defaultShowHotspots: boolean;
   defaultDirection: ReadingDirection;
   socialLinks: SocialLinkItem[];
@@ -151,3 +128,118 @@ export interface SubscriberProfile {
   photoUrl?: string;
 }
 
+/** 16-column ID registrants row (mirrors spoke-2 schema exactly) */
+export interface SubscriberRegistrant {
+  id: string;
+  name: string;
+  status: string; // 'مفعّل' | 'معطّل'
+  maxDevices: number;
+  devicesJson?: string;
+  requireLocation?: boolean;
+  directLoginUrl?: string;
+  qrImage?: string;
+  programId: string;
+  telegramDirectUrl?: string;
+  telegramQrImage?: string;
+  classroomId: string;
+  photoUrl?: string;
+  handwrittenNameUrl?: string;
+  email?: string;
+  preferredLang: 'ar' | 'th' | 'en';
+}
+
+/** Interactive Video Module (mirrors spoke-2 videoSheets schema exactly) */
+export interface VideoTimestampQuestion {
+  id: string;
+  slotIndex: number;
+  time: number; // Seconds from start of video or audio
+  question: string;
+  image?: string;
+  audio?: string;
+  options: string[];
+  correctAnswer: string;
+}
+
+export interface VideoLesson {
+  id: string;
+  topic: string;
+  title: string;
+  instruction?: string;
+  videoUrl: string;
+  explainSound?: string;
+  image?: string;
+  showResult: 'نعم' | 'لا';
+  allowRecording: 'نعم' | 'لا';
+  maxRecordingTime: number;
+  audioHomeworkMode?: 'free' | 'verify';
+  audioHomeworkPrompt?: string;
+  audioHomeworkTarget?: string;
+  allowUpload: 'نعم' | 'لا';
+  uploadTitle?: string;
+  retryCount: number;
+  startDate?: string;
+  endDate?: string;
+  expireAfterDays?: number | string;
+  questions: VideoTimestampQuestion[];
+  audioQuestions: VideoTimestampQuestion[];
+  updatedAt?: string;
+}
+
+export interface VideoAnsweredQuestionEntry {
+  questionKey: string;
+  question: string;
+  selectedAnswer: string;
+  isCorrect: boolean | null;
+  type: 'video' | 'audio';
+  answeredAt: string;
+}
+
+export interface VideoStudentProgress {
+  lessonId: string;
+  topic: string;
+  title: string;
+  completed: 'تم' | 'فيديو_تم' | 'إعادة' | '';
+  videoScore: number;
+  explainAudioScore: number;
+  answeredQuestions: Record<string, VideoAnsweredQuestionEntry>;
+  retryResetCount?: number;
+  imageLink?: string;
+  recordingLink?: string;
+  updatedAt?: string;
+}
+
+export interface VideoCorrectionEntry {
+  lessonTitle: string;
+  studentName: string;
+  studentId: string;
+  imageStatus: string;
+  imageScore: string;
+  correctedImage: string;
+  additionalImages: string[];
+  imageDate?: string;
+  imageNotes?: string;
+  audioStatus: string;
+  audioScore: string;
+  teacherAudios: string[];
+  teacherVideos: string[];
+  audioDate?: string;
+  audioNotes?: string;
+  updatedAt?: string;
+}
+
+export interface VideoStudentSubmissionRow {
+  studentId: string;
+  studentName: string;
+  lessonId: string;
+  topic: string;
+  title: string;
+  completed: 'تم' | 'فيديو_تم' | 'إعادة' | '';
+  videoScore: number;
+  explainAudioScore: number;
+  answeredQuestions: Record<string, VideoAnsweredQuestionEntry>;
+  retryResetCount?: number;
+  imageLink?: string;
+  recordingLink?: string;
+  updatedAt?: string;
+  correction?: VideoCorrectionEntry;
+}
