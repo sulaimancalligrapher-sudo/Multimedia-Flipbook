@@ -1,4 +1,57 @@
-import type { SpokeExerciseLink, SubscriberProfile } from '../types/flipbook';
+import type {
+  SpokeExerciseLink,
+  SpokeLessonType,
+  SpokeProgramSummary,
+  SubscriberProfile,
+} from '../types/flipbook';
+
+export const SPOKE_LESSON_TYPE_LABELS: Record<SpokeLessonType, string> = {
+  pronunciation: 'النطق',
+  matching: 'المطابقة',
+  dictation: 'الإملاء',
+  writing: 'الكتابة / الخط',
+  catch: 'لعبة الالتقاط',
+  video: 'الفيديو التفاعلي',
+};
+
+export function mapSpokeLessonTypeToExerciseType(
+  lessonType: SpokeLessonType
+): SpokeExerciseLink['exerciseType'] {
+  if (lessonType === 'writing') return 'arWriting';
+  return lessonType;
+}
+
+export function mapExerciseTypeToSpokeLessonType(
+  exerciseType: SpokeExerciseLink['exerciseType']
+): SpokeLessonType | null {
+  if (exerciseType === 'custom') return null;
+  if (exerciseType === 'arWriting') return 'writing';
+  return exerciseType;
+}
+
+function normalizeArabicMatch(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ');
+}
+
+export function findMatchingSpokeProgram(
+  programIdOrName: string | undefined,
+  programs: SpokeProgramSummary[]
+): SpokeProgramSummary | null {
+  const norm = normalizeArabicMatch(programIdOrName);
+  if (!norm) return null;
+  return (
+    programs.find(
+      (p) => normalizeArabicMatch(p.id) === norm || normalizeArabicMatch(p.name) === norm
+    ) || null
+  );
+}
 
 export const DEFAULT_SPOKE_APP_URL = 'https://spoke-2.vercel.app';
 

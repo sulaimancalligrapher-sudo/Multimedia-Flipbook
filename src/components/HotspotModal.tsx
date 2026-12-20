@@ -31,6 +31,7 @@ interface HotspotModalProps {
 }
 
 const EXERCISE_TYPE_LABELS: Record<string, string> = {
+  pronunciation: 'تمرين النطق التفاعلي (Pronunciation)',
   arWriting: 'سبورة الخط العربي التفاعلية (WritingArena)',
   dictation: 'تمرين الإملاء الصوتي (DictationArena)',
   matching: 'تمرين مطابقة الكلمات (WordMatchingArena)',
@@ -225,19 +226,12 @@ export default function HotspotModal({
             <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
               <div className="flex items-center gap-2 min-w-0">
                 <MonitorPlay className="w-4 h-4 text-sky-600 shrink-0" />
-                <div className="min-w-0">
-                  <h2
-                    id="hotspot-modal-title"
-                    className="text-sm sm:text-base font-bold text-slate-900 truncate"
-                  >
-                    {hotspot.title}
-                  </h2>
-                  <p className="text-[11px] text-slate-500 truncate">
-                    {subscriber
-                      ? `spoke-2 · ${subscriber.name} (#${subscriber.id})`
-                      : 'نافذة spoke-2 التفاعلية'}
-                  </p>
-                </div>
+                <h2
+                  id="hotspot-modal-title"
+                  className="text-sm sm:text-base font-bold text-slate-900 truncate"
+                >
+                  {hotspot.title}
+                </h2>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">

@@ -26,12 +26,17 @@ import type {
   ReadingDirection,
   SiteSettings,
   SocialIconKey,
+  SpokeProgramSummary,
 } from '../types/flipbook';
 import {
   APPS_SCRIPT_MANIFEST_SNIPPET,
   buildGoogleAppsScriptCode,
 } from '../utils/appsScriptTemplate';
 import { resolvePdfFetchUrl } from '../utils/mediaLinks';
+import {
+  findMatchingSpokeProgram,
+  SPOKE_LESSON_TYPE_LABELS,
+} from '../utils/spokeLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from '../utils/pdfEngine';
 import {
   checkMediaLink,
@@ -173,7 +178,7 @@ export default function AdminWorkspace({
   const [bookDirectionInput, setBookDirectionInput] = useState<ReadingDirection>('rtl');
   const [bookProgramIdInput, setBookProgramIdInput] = useState('');
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
-  const [spokePrograms, setSpokePrograms] = useState<Array<{ id: string; name: string }>>([]);
+  const [spokePrograms, setSpokePrograms] = useState<SpokeProgramSummary[]>([]);
   const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
   const [pdfCheckResult, setPdfCheckResult] = useState<{
     ok: boolean;
@@ -195,6 +200,16 @@ export default function AdminWorkspace({
   const mergedRendered = useMemo(
     () => ({ ...activeRenderedPages, ...localRendered }),
     [activeRenderedPages, localRendered]
+  );
+
+  const selectedBookProgram = useMemo(
+    () => findMatchingSpokeProgram(bookProgramIdInput, spokePrograms),
+    [bookProgramIdInput, spokePrograms]
+  );
+
+  const activeBookProgram = useMemo(
+    () => findMatchingSpokeProgram(activeConfig?.programId, spokePrograms),
+    [activeConfig?.programId, spokePrograms]
   );
 
   // Ensure current editor page is rendered when stepping inside admin
@@ -1158,6 +1173,19 @@ export default function AdminWorkspace({
                 <p className="text-[11px] text-slate-500">
                   كل مشترك مسجّل في هذا البرنامج داخل <span className="font-mono">spoke-2</span> سيُفتح له هذا الكتاب تلقائياً عند الدخول.
                 </p>
+                {selectedBookProgram && (
+                  <p className="text-[11px] text-emerald-700 font-medium leading-relaxed">
+                    {selectedBookProgram.lessons.length > 0
+                      ? `المتاح في «${selectedBookProgram.name}» (${selectedBookProgram.lessons.length} درس): ${Array.from(
+                          new Set(
+                            selectedBookProgram.lessons.map(
+                              (l) => SPOKE_LESSON_TYPE_LABELS[l.exerciseType]
+                            )
+                          )
+                        ).join('، ')}`
+                      : `تم العثور على «${selectedBookProgram.name}» لكن لا توجد دروس مجدولة فيه حالياً.`}
+                  </p>
+                )}
               </div>
 
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
@@ -1478,6 +1506,9 @@ export default function AdminWorkspace({
                 currentPage={editorPage}
                 renderedPages={mergedRendered}
                 hotspots={activeConfig.hotspots}
+                programId={activeConfig.programId}
+                programName={activeBookProgram?.name}
+                programLessons={activeBookProgram?.lessons}
                 onPageChange={setEditorPage}
                 onAddHotspot={(spot) => handleEditorHotspotsChange([...activeConfig.hotspots, spot])}
                 onUpdateHotspot={(updated) =>

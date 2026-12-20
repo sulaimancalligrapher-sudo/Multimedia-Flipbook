@@ -24,12 +24,18 @@ import type {
   HotspotItem,
   HotspotKind,
   SpokeExerciseLink,
+  SpokeProgramLesson,
 } from '../types/flipbook';
 import {
   BADGE_POSITION_OPTIONS,
   getBadgePositionClass,
   getVisibleBadgeText,
 } from '../utils/hotspotBadge';
+import {
+  mapExerciseTypeToSpokeLessonType,
+  mapSpokeLessonTypeToExerciseType,
+  SPOKE_LESSON_TYPE_LABELS,
+} from '../utils/spokeLinks';
 import ResilientImage from './ResilientImage';
 
 function renderPreviewKindIcon(kind: HotspotKind) {
@@ -56,6 +62,9 @@ interface HotspotEditorProps {
   currentPage: number;
   renderedPages: Record<number, string>;
   hotspots: HotspotItem[];
+  programId?: string;
+  programName?: string;
+  programLessons?: SpokeProgramLesson[];
   onPageChange: (page: number) => void;
   onAddHotspot: (hotspot: HotspotItem) => void;
   onUpdateHotspot: (hotspot: HotspotItem) => void;
@@ -113,6 +122,9 @@ export default function HotspotEditor({
   currentPage,
   renderedPages,
   hotspots,
+  programId,
+  programName,
+  programLessons = [],
   onPageChange,
   onAddHotspot,
   onUpdateHotspot,
@@ -141,6 +153,29 @@ export default function HotspotEditor({
     () => pageHotspots.find((h) => h.id === selectedId) || pageHotspots[0] || null,
     [pageHotspots, selectedId]
   );
+
+  const availableExerciseTypes = useMemo(() => {
+    if (programLessons.length === 0) return null;
+    const set = new Set<SpokeExerciseLink['exerciseType']>();
+    for (const lesson of programLessons) {
+      set.add(mapSpokeLessonTypeToExerciseType(lesson.exerciseType));
+    }
+    return set;
+  }, [programLessons]);
+
+  const matchedSelectedLessonKey = useMemo(() => {
+    const ex = selectedHotspot?.exercise;
+    if (!ex || programLessons.length === 0) return '';
+    const spokeType = mapExerciseTypeToSpokeLessonType(ex.exerciseType);
+    if (!spokeType) return '';
+    const exact = programLessons.find(
+      (l) =>
+        l.exerciseType === spokeType &&
+        ((ex.lessonId && (l.lessonId === ex.lessonId || l.topicName === ex.lessonId)) ||
+          l.key === ex.lessonId)
+    );
+    return exact?.key || '';
+  }, [selectedHotspot?.exercise, programLessons]);
 
   const getRelativePct = (clientX: number, clientY: number) => {
     const el = canvasBoxRef.current;
@@ -307,15 +342,41 @@ export default function HotspotEditor({
       delete copy.exercise;
       onUpdateHotspot(copy);
     } else {
-      updateSelected({
-        exercise: {
-          label: 'انتقل إلى التمرين في spoke-2',
-          exerciseType: 'arWriting',
-          lessonId: `lesson-p${currentPage}`,
-          url: '',
-        },
-      });
+      const firstLesson = programLessons[0];
+      if (firstLesson) {
+        updateSelected({
+          exercise: {
+            label: `${SPOKE_LESSON_TYPE_LABELS[firstLesson.exerciseType]}: ${firstLesson.topicName}`,
+            exerciseType: mapSpokeLessonTypeToExerciseType(firstLesson.exerciseType),
+            lessonId: firstLesson.lessonId || firstLesson.topicName,
+            url: '',
+          },
+        });
+      } else {
+        updateSelected({
+          exercise: {
+            label: 'انتقل إلى التمرين في spoke-2',
+            exerciseType: 'arWriting',
+            lessonId: `lesson-p${currentPage}`,
+            url: '',
+          },
+        });
+      }
     }
+  };
+
+  const applyProgramLesson = (lessonKey: string) => {
+    if (!selectedHotspot?.exercise) return;
+    const picked = programLessons.find((l) => l.key === lessonKey);
+    if (!picked) return;
+    updateSelected({
+      exercise: {
+        ...selectedHotspot.exercise,
+        label: `${SPOKE_LESSON_TYPE_LABELS[picked.exerciseType]}: ${picked.topicName}`,
+        exerciseType: mapSpokeLessonTypeToExerciseType(picked.exerciseType),
+        lessonId: picked.lessonId || picked.topicName,
+      },
+    });
   };
 
   const updateExerciseField = <K extends keyof SpokeExerciseLink>(
@@ -854,7 +915,34 @@ export default function HotspotEditor({
               </label>
 
               {selectedHotspot.exercise && (
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  {programLessons.length > 0 ? (
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-semibold text-slate-700">
+                        اختر درساً أو تمريناً من برنامج «{programName || programId}» ({programLessons.length})
+                      </label>
+                      <select
+                        value={matchedSelectedLessonKey}
+                        onChange={(e) => applyProgramLesson(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-lg border border-sky-200 bg-white text-xs font-medium focus:outline-none focus:border-sky-600"
+                      >
+                        <option value="">— اختر من تمارين البرنامج —</option>
+                        {programLessons.map((lesson) => (
+                          <option key={lesson.key} value={lesson.key}>
+                            {SPOKE_LESSON_TYPE_LABELS[lesson.exerciseType]} · {lesson.topicName}
+                            {lesson.groupName ? ` (${lesson.groupName})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      {programId
+                        ? `لم يتم العثور على دروس مجدولة لبرنامج «${programName || programId}» في spoke-2 حالياً.`
+                        : 'اربط هذا الكتاب ببرنامج spoke-2 من تبويب «إدارة الكتب» لتظهر لك دروسه وتمارينه الفعلية فقط.'}
+                    </p>
+                  )}
+
                   <input
                     type="text"
                     value={selectedHotspot.exercise.label}
@@ -873,12 +961,29 @@ export default function HotspotEditor({
                       }
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                     >
-                      <option value="arWriting">سبورة الخط (arWriting)</option>
-                      <option value="dictation">الإملاء (dictation)</option>
-                      <option value="matching">المطابقة (matching)</option>
-                      <option value="catch">التقاط الحروف (catch)</option>
-                      <option value="video">الفيديو التفاعلي (video)</option>
-                      <option value="custom">رابط خارجي</option>
+                      {(
+                        [
+                          { value: 'pronunciation', label: 'النطق (pronunciation)' },
+                          { value: 'matching', label: 'المطابقة (matching)' },
+                          { value: 'dictation', label: 'الإملاء (dictation)' },
+                          { value: 'arWriting', label: 'سبورة الخط (writing)' },
+                          { value: 'catch', label: 'لعبة الالتقاط (catch)' },
+                          { value: 'video', label: 'الفيديو التفاعلي (video)' },
+                          { value: 'custom', label: 'رابط خارجي' },
+                        ] as Array<{ value: SpokeExerciseLink['exerciseType']; label: string }>
+                      )
+                        .filter(
+                          (opt) =>
+                            !availableExerciseTypes ||
+                            opt.value === 'custom' ||
+                            opt.value === selectedHotspot.exercise?.exerciseType ||
+                            availableExerciseTypes.has(opt.value)
+                        )
+                        .map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                     </select>
                     <input
                       type="text"

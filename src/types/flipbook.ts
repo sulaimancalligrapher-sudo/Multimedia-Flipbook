@@ -18,9 +18,39 @@ export interface HotspotImage {
 
 export interface SpokeExerciseLink {
   label: string;
-  exerciseType: 'arWriting' | 'dictation' | 'matching' | 'catch' | 'video' | 'custom';
+  exerciseType:
+    | 'pronunciation'
+    | 'arWriting'
+    | 'dictation'
+    | 'matching'
+    | 'catch'
+    | 'video'
+    | 'custom';
   lessonId?: string;
   url?: string;
+}
+
+export type SpokeLessonType =
+  | 'pronunciation'
+  | 'matching'
+  | 'dictation'
+  | 'writing'
+  | 'catch'
+  | 'video';
+
+export interface SpokeProgramLesson {
+  key: string;
+  exerciseType: SpokeLessonType;
+  topicName: string;
+  lessonId?: string;
+  groupId: string;
+  groupName: string;
+}
+
+export interface SpokeProgramSummary {
+  id: string;
+  name: string;
+  lessons: SpokeProgramLesson[];
 }
 
 export type HotspotBadgePosition =

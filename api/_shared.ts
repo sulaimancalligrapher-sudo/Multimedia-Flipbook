@@ -932,9 +932,41 @@ function isDisabledStatus(rawStatus: string): boolean {
   );
 }
 
+type SpokeLessonType =
+  | 'pronunciation'
+  | 'matching'
+  | 'dictation'
+  | 'writing'
+  | 'catch'
+  | 'video';
+
+interface SpokeProgramLessonServer {
+  key: string;
+  exerciseType: SpokeLessonType;
+  topicName: string;
+  lessonId?: string;
+  groupId: string;
+  groupName: string;
+}
+
+interface SpokeProgramServer {
+  id: string;
+  name: string;
+  lessons: SpokeProgramLessonServer[];
+}
+
+const ALLOWED_SPOKE_LESSON_TYPES = new Set<SpokeLessonType>([
+  'pronunciation',
+  'matching',
+  'dictation',
+  'writing',
+  'catch',
+  'video',
+]);
+
 async function fetchSpokeProgramsServerSide(
   spokeSheetsUrl: string | null
-): Promise<Array<{ id: string; name: string }>> {
+): Promise<SpokeProgramServer[]> {
   if (!spokeSheetsUrl) return [];
   try {
     const target = new URL(spokeSheetsUrl);
@@ -947,16 +979,79 @@ async function fetchSpokeProgramsServerSide(
     });
     const text = await upstream.text();
     const parsed = JSON.parse(text) as {
-      schedule?: { programs?: Array<{ id?: string; name?: string }> };
+      schedule?: {
+        programs?: Array<{ id?: string; name?: string }>;
+        groups?: Array<{
+          id?: string;
+          name?: string;
+          programId?: string;
+          lessons?: Array<{
+            key?: string;
+            exerciseType?: string;
+            topicName?: string;
+            lessonId?: string;
+          }>;
+        }>;
+      };
       programs?: Array<{ id?: string; name?: string }>;
+      groups?: Array<{
+        id?: string;
+        name?: string;
+        programId?: string;
+        lessons?: Array<{
+          key?: string;
+          exerciseType?: string;
+          topicName?: string;
+          lessonId?: string;
+        }>;
+      }>;
     };
     const rawPrograms = parsed.schedule?.programs || parsed.programs || [];
-    return rawPrograms
+    const rawGroups = parsed.schedule?.groups || parsed.groups || [];
+
+    const programs: SpokeProgramServer[] = rawPrograms
       .map((p) => ({
         id: String(p.id || '').trim(),
         name: String(p.name || p.id || '').trim(),
+        lessons: [] as SpokeProgramLessonServer[],
       }))
       .filter((p) => p.id);
+
+    for (const group of rawGroups) {
+      const groupProgNorm = normalizeArabicForMatch(String(group.programId || ''));
+      if (!groupProgNorm) continue;
+      const matchedProgram = programs.find(
+        (p) =>
+          normalizeArabicForMatch(p.id) === groupProgNorm ||
+          normalizeArabicForMatch(p.name) === groupProgNorm
+      );
+      if (!matchedProgram) continue;
+
+      const groupId = String(group.id || '').trim();
+      const groupName = String(group.name || '').trim();
+      const rawLessons = Array.isArray(group.lessons) ? group.lessons : [];
+
+      for (const lesson of rawLessons) {
+        const rawType = String(lesson.exerciseType || '').trim().toLowerCase() as SpokeLessonType;
+        if (!ALLOWED_SPOKE_LESSON_TYPES.has(rawType)) continue;
+        const topicName = String(lesson.topicName || lesson.lessonId || '').trim();
+        const lessonId = lesson.lessonId ? String(lesson.lessonId).trim() : undefined;
+        const key = String(lesson.key || `${rawType}::${lessonId || topicName}`).trim();
+        if (!topicName && !lessonId) continue;
+        // Deduplicate identical lessons inside the same program
+        if (matchedProgram.lessons.some((existing) => existing.key === key)) continue;
+        matchedProgram.lessons.push({
+          key,
+          exerciseType: rawType,
+          topicName: topicName || lessonId || key,
+          ...(lessonId ? { lessonId } : {}),
+          groupId,
+          groupName,
+        });
+      }
+    }
+
+    return programs;
   } catch {
     return [];
   }

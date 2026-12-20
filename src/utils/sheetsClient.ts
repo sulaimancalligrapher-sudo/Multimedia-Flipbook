@@ -3,6 +3,7 @@ import type {
   FlipbookConfig,
   HotspotItem,
   SiteSettings,
+  SpokeProgramSummary,
   SubscriberProfile,
 } from '../types/flipbook';
 
@@ -301,7 +302,7 @@ export async function loginSubscriber(
 
 export async function fetchSpokePrograms(adminToken: string): Promise<{
   success: boolean;
-  programs: Array<{ id: string; name: string }>;
+  programs: SpokeProgramSummary[];
   error?: string;
 }> {
   const res = await fetch('/api/subscriber?action=programs', {
@@ -309,12 +310,18 @@ export async function fetchSpokePrograms(adminToken: string): Promise<{
   });
   const data = await safeParseJson<{
     success?: boolean;
-    programs?: Array<{ id: string; name: string }>;
+    programs?: SpokeProgramSummary[];
     error?: string;
   }>(res, 'تعذر جلب برامج spoke-2');
   return {
     success: Boolean(data.success),
-    programs: Array.isArray(data.programs) ? data.programs : [],
+    programs: Array.isArray(data.programs)
+      ? data.programs.map((p) => ({
+          id: String(p.id || ''),
+          name: String(p.name || p.id || ''),
+          lessons: Array.isArray(p.lessons) ? p.lessons : [],
+        }))
+      : [],
     error: data.error,
   };
 }
