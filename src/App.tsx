@@ -41,6 +41,7 @@ import {
   fetchSubscriberSession,
   loginSubscriber,
 } from './utils/sheetsClient';
+import { fetchMatchingSubjects } from './utils/matchingClient';
 import { fetchVideoLessons } from './utils/videoClient';
 
 const SUBSCRIBER_STORAGE_KEY = 'flipbook_subscriber_session_v1';
@@ -118,6 +119,7 @@ export default function App() {
   );
   const [subscriberError, setSubscriberError] = useState<string | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
+  const [matchingSubjects, setMatchingSubjects] = useState<import('./types/flipbook').MatchingLessonSubject[]>([]);
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [config, setConfig] = useState<FlipbookConfig | null>(null);
@@ -405,6 +407,14 @@ export default function App() {
           const videoRes = await fetchVideoLessons();
           if (active && videoRes.success) {
             setVideoLessons(videoRes.lessons);
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          const matchRes = await fetchMatchingSubjects();
+          if (active && matchRes.success) {
+            setMatchingSubjects(matchRes.subjects);
           }
         } catch {
           // ignore
@@ -896,6 +906,7 @@ export default function App() {
         key={activeHotspot?.id || 'closed'}
         hotspot={activeHotspot}
         videoLessons={videoLessons}
+        matchingSubjects={matchingSubjects}
         subscriber={subscriber}
         subscriberToken={subscriberToken}
         adminToken={adminToken}

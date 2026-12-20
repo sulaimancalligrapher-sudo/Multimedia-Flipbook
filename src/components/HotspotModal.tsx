@@ -12,11 +12,17 @@ import {
   Minimize2,
   MonitorPlay,
   Play,
+  Puzzle,
   RotateCcw,
   RotateCw,
   X,
 } from 'lucide-react';
-import type { HotspotItem, SubscriberProfile, VideoLesson } from '../types/flipbook';
+import type {
+  HotspotItem,
+  MatchingLessonSubject,
+  SubscriberProfile,
+  VideoLesson,
+} from '../types/flipbook';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
 import InteractiveVideoPlayer from './InteractiveVideoPlayer';
 import Model3DViewer, {
@@ -24,11 +30,13 @@ import Model3DViewer, {
   type Model3DViewerHandle,
 } from './Model3DViewer';
 import ResilientImage from './ResilientImage';
+import WordMatchingArena from './WordMatchingArena';
 
 interface HotspotModalProps {
   hotspot: HotspotItem | null;
   onClose: () => void;
   videoLessons?: VideoLesson[];
+  matchingSubjects?: MatchingLessonSubject[];
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   adminToken?: string | null;
@@ -52,6 +60,7 @@ export default function HotspotModal({
   hotspot,
   onClose,
   videoLessons = [],
+  matchingSubjects = [],
   subscriber,
   subscriberToken,
   adminToken,
@@ -82,6 +91,7 @@ export default function HotspotModal({
   const isAudioHomeworkHotspot = hotspot?.kind === 'audio_homework';
   const isInteractiveVideoHotspot =
     hotspot?.kind === 'interactive_video' || hotspot?.kind === 'spoke_video';
+  const isMatchingHotspot = hotspot?.kind === 'matching';
   const isLessonLinkedHotspot =
     isInteractiveVideoHotspot || isImageHomeworkHotspot || isAudioHomeworkHotspot;
   const matchedVideoLesson = useMemo(() => {
@@ -92,6 +102,20 @@ export default function HotspotModal({
     }
     return videoLessons[0] || null;
   }, [isLessonLinkedHotspot, hotspot?.videoLessonId, videoLessons]);
+  const matchedMatchingEntry = useMemo(() => {
+    if (!isMatchingHotspot) return null;
+    const subjId = (hotspot?.matchingSubjectId || '').trim();
+    const exNum = Number(hotspot?.matchingExerciseNumber || 0);
+    const subj =
+      matchingSubjects.find((s) => s.id === subjId || s.subjectName === subjId) ||
+      matchingSubjects[0];
+    if (!subj) return null;
+    const ex =
+      subj.exercises.find((e) => Number(e.exerciseNumber) === exNum) ||
+      subj.exercises[0];
+    if (!ex) return null;
+    return { subject: subj, exercise: ex };
+  }, [isMatchingHotspot, hotspot?.matchingSubjectId, hotspot?.matchingExerciseNumber, matchingSubjects]);
   const safeExerciseUrl = useMemo(
     () => safeExternalUrl(hotspot?.exercise?.url),
     [hotspot?.exercise?.url]
@@ -100,6 +124,7 @@ export default function HotspotModal({
   const hasNonGlbMedia = Boolean(
     hotspot &&
       !isLessonLinkedHotspot &&
+      !isMatchingHotspot &&
       (images.length > 0 ||
         resolvedVideo ||
         resolvedAudio ||
@@ -280,6 +305,64 @@ export default function HotspotModal({
                 </p>
                 <p className="text-xs text-slate-500 max-w-sm">
                   يمكن للمشرف إضافة الدروس من تبويب «الفيديو التفاعلي» ثم اختيار الدرس مباشرة في محرر التفاعلات.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // WORD MATCHING EXERCISE MODAL (title-only top bar)
+  if (isMatchingHotspot) {
+    return (
+      <div
+        dir="rtl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hotspot-modal-title"
+        className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 sm:p-4 overscroll-contain"
+      >
+        <div className="flex flex-col flex-1 min-h-0 max-w-5xl w-full mx-auto bg-slate-50 sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
+          <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <Puzzle className="w-4 h-4 text-sky-600 shrink-0" />
+              <h2
+                id="hotspot-modal-title"
+                className="text-sm sm:text-base font-bold text-slate-900 truncate"
+              >
+                {hotspot.title}
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
+            {matchedMatchingEntry ? (
+              <WordMatchingArena
+                subject={matchedMatchingEntry.subject}
+                exercise={matchedMatchingEntry.exercise}
+                subscriber={subscriber}
+                subscriberToken={subscriberToken}
+                adminToken={adminToken}
+              />
+            ) : (
+              <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
+                <Puzzle className="w-10 h-10 text-slate-300" />
+                <p className="text-sm font-bold text-slate-800">
+                  لم يُربَط تمرين مطابقة بهذه النقطة بعد
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  يمكن للمشرف إضافة التمارين من تبويب «مطابقة الكلمات» ثم اختيار التمرين في محرر التفاعلات.
                 </p>
               </div>
             )}

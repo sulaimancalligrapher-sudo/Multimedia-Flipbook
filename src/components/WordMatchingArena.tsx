@@ -1,0 +1,918 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Award,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Lock,
+  Mic,
+  MousePointer,
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
+  Volume2,
+  X,
+  ZoomIn,
+} from 'lucide-react';
+import type {
+  MatchingExercise,
+  MatchingHistoryItem,
+  MatchingLessonSubject,
+  SubscriberProfile,
+} from '../types/flipbook';
+import { getSupportedAudioMimeType } from '../utils/arabicSpeechVerify';
+import {
+  evaluateAudioOnServer,
+  fetchMatchingHistory,
+  submitMatchingAnswerOnServer,
+} from '../utils/matchingClient';
+import {
+  findBestCandidateMatch,
+  getDirectAudioUrl,
+  getDirectImageUrl,
+  parseMatchingCardValue,
+  parseQuestionBlocks,
+  playMatchingChime,
+  type MatchingCardType,
+} from '../utils/matchingMedia';
+import ResilientImage from './ResilientImage';
+
+interface ShuffledCard {
+  id: string;
+  pairId: string;
+  cardType: MatchingCardType;
+  text: string;
+  mediaUrl: string;
+  rawText: string;
+}
+
+function shuffleArray<T>(list: T[]): T[] {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+interface WordMatchingArenaProps {
+  subject: MatchingLessonSubject;
+  exercise: MatchingExercise;
+  subscriber?: SubscriberProfile | null;
+  subscriberToken?: string | null;
+  adminToken?: string | null;
+}
+
+export default function WordMatchingArena({
+  subject,
+  exercise,
+  subscriber,
+  subscriberToken,
+  adminToken,
+}: WordMatchingArenaProps) {
+  const effectiveLockOnMistake = Boolean(exercise.lockOnMistake);
+  const showMistakeFeedback = exercise.showMistakeFeedback !== false;
+  const allowVoiceOnly = exercise.inputMode === 'voice_only';
+  const maxRetries =
+    exercise.allowRetry === false
+      ? 0
+      : typeof exercise.maxRetries === 'number' && exercise.maxRetries >= 0
+        ? exercise.maxRetries
+        : 3;
+
+  const [interactionMode, setInteractionMode] = useState<'tap' | 'voice'>(
+    allowVoiceOnly ? 'voice' : 'tap'
+  );
+  const [rightItems, setRightItems] = useState<ShuffledCard[]>([]);
+  const [leftItems, setLeftItems] = useState<ShuffledCard[]>([]);
+  const [selectedRightId, setSelectedRightId] = useState<string | null>(null);
+  const [matchedPairIds, setMatchedPairIds] = useState<Set<string>>(() => new Set());
+  const [lockedWrongPairIds, setLockedWrongPairIds] = useState<Set<string>>(() => new Set());
+  const [wrongFlashIds, setWrongFlashIds] = useState<string[]>([]);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [wrongCount, setWrongCount] = useState(0);
+  const [timeLeft, setTimeLeft] = useState<number | null>(
+    exercise.durationSeconds && exercise.durationSeconds > 0 ? exercise.durationSeconds : null
+  );
+  const [exerciseFinished, setExerciseFinished] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitNotice, setSubmitNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(Boolean(subscriberToken || adminToken));
+  const [previousHistory, setPreviousHistory] = useState<MatchingHistoryItem[]>([]);
+  const [attemptsUsed, setAttemptsUsed] = useState(0);
+  const [allowPlayingNow, setAllowPlayingNow] = useState(true);
+
+  // Media preview & lightbox
+  const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
+  const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Voice mode recording (server-side Gemini -> Groq Whisper)
+  const [isRecording, setIsRecording] = useState(false);
+  const [isEvaluatingVoice, setIsEvaluatingVoice] = useState(false);
+  const [voiceFeedback, setVoiceFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  const questionBlocks = useMemo(
+    () => parseQuestionBlocks(exercise.questionText),
+    [exercise.questionText]
+  );
+
+  const buildShuffledCards = useCallback(() => {
+    const rList: ShuffledCard[] = [];
+    const lList: ShuffledCard[] = [];
+    exercise.pairs.forEach((pair, idx) => {
+      const pid = pair.id || `pair-${idx}`;
+      const r = parseMatchingCardValue(pair.rightText);
+      const l = parseMatchingCardValue(pair.leftText);
+      rList.push({
+        id: `r-${pid}`,
+        pairId: pid,
+        cardType: r.type,
+        text: r.text,
+        mediaUrl: r.mediaUrl,
+        rawText: r.rawValue,
+      });
+      lList.push({
+        id: `l-${pid}`,
+        pairId: pid,
+        cardType: l.type,
+        text: l.text,
+        mediaUrl: l.mediaUrl,
+        rawText: l.rawValue,
+      });
+    });
+    setRightItems(shuffleArray(rList));
+    setLeftItems(shuffleArray(lList));
+    setSelectedRightId(null);
+    setMatchedPairIds(new Set());
+    setLockedWrongPairIds(new Set());
+    setWrongFlashIds([]);
+    setCorrectCount(0);
+    setWrongCount(0);
+    setExerciseFinished(false);
+    setSubmitNotice(null);
+    setVoiceFeedback(null);
+    setTimeLeft(
+      exercise.durationSeconds && exercise.durationSeconds > 0 ? exercise.durationSeconds : null
+    );
+  }, [exercise]);
+
+  useEffect(() => {
+    buildShuffledCards();
+    setInteractionMode(allowVoiceOnly ? 'voice' : 'tap');
+  }, [buildShuffledCards, allowVoiceOnly]);
+
+  // Load existing history for subscriber to check lock/previous submission
+  useEffect(() => {
+    const token = subscriberToken || adminToken;
+    if (!token) {
+      setHistoryLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setHistoryLoading(true);
+    fetchMatchingHistory(token, subscriber?.id)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.success && Array.isArray(res.history)) {
+          setPreviousHistory(res.history);
+          const matchingRows = res.history.filter(
+            (h) =>
+              h.subjectName.trim() === subject.subjectName.trim() &&
+              Number(h.exerciseNumber) === Number(exercise.exerciseNumber)
+          );
+          setAttemptsUsed(matchingRows.length);
+          if (matchingRows.length > 0 && matchingRows.length >= maxRetries + 1 && !adminToken) {
+            setAllowPlayingNow(false);
+          } else {
+            setAllowPlayingNow(true);
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subscriberToken, adminToken, subscriber?.id, subject.subjectName, exercise.exerciseNumber, maxRetries]);
+
+  const stopAudioPlayback = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setPlayingAudioKey(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopAudioPlayback();
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [stopAudioPlayback]);
+
+  const togglePlayAudio = (key: string, rawUrl: string) => {
+    if (playingAudioKey === key) {
+      stopAudioPlayback();
+      return;
+    }
+    stopAudioPlayback();
+    const url = getDirectAudioUrl(rawUrl);
+    if (!url) return;
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    setPlayingAudioKey(key);
+    audio.onended = () => setPlayingAudioKey(null);
+    audio.onerror = () => setPlayingAudioKey(null);
+    void audio.play().catch(() => setPlayingAudioKey(null));
+  };
+
+  const finishAndSubmit = useCallback(
+    async (finalCorrect: number, finalWrong: number) => {
+      setExerciseFinished(true);
+      const totalPairs = Math.max(1, exercise.pairs.length);
+      const denominator = effectiveLockOnMistake
+        ? totalPairs
+        : Math.max(totalPairs, finalCorrect + finalWrong);
+      const percentage = Math.round((finalCorrect / denominator) * 100);
+      const formulaString = effectiveLockOnMistake
+        ? `(${totalPairs} كلمات - ${finalCorrect} صحيح - ${finalWrong} خطأ = ${percentage}%)`
+        : `(${totalPairs} - الصحيح ${finalCorrect} - أخطاء المحاولات ${finalWrong} = ${percentage}%)`;
+
+      if (!subscriberToken) {
+        setSubmitNotice({
+          ok: true,
+          text: `انتهى التمرين (معاينة): ${formulaString}`,
+        });
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        const subjectExercises = subject.exercises || [];
+        const totalInSubject = Math.max(1, subjectExercises.length);
+        const completedSet = new Set<number>(
+          previousHistory
+            .filter((h) => h.subjectName.trim() === subject.subjectName.trim())
+            .map((h) => Number(h.exerciseNumber))
+        );
+        completedSet.add(Number(exercise.exerciseNumber));
+        const completedCount = completedSet.size;
+        const otherScores = previousHistory
+          .filter(
+            (h) =>
+              h.subjectName.trim() === subject.subjectName.trim() &&
+              Number(h.exerciseNumber) !== Number(exercise.exerciseNumber)
+          )
+          .map((h) => Number(h.percentage) || 0);
+        const allScores = [...otherScores, percentage];
+        const overallPercentage = Math.round(
+          allScores.reduce((acc, v) => acc + v, 0) / Math.max(1, allScores.length)
+        );
+
+        const res = await submitMatchingAnswerOnServer(subscriberToken, {
+          subjectName: subject.subjectName,
+          exerciseNumber: exercise.exerciseNumber,
+          totalPairs,
+          correctCount: finalCorrect,
+          wrongCount: finalWrong,
+          percentage,
+          totalExercisesInSubject: totalInSubject,
+          completedCountInSubject: completedCount,
+          overallPercentage,
+          modeDescription: effectiveLockOnMistake ? 'محاولة واحدة' : 'إعادة المحاولة',
+          formulaString,
+        });
+
+        if (res.success) {
+          setAttemptsUsed((prev) => prev + 1);
+          setPreviousHistory((prev) => [
+            {
+              studentId: subscriber?.id || '',
+              studentName: subscriber?.name || '',
+              subjectName: subject.subjectName,
+              exerciseNumber: exercise.exerciseNumber,
+              percentage,
+              formulaString,
+              completionStatus: `${completedCount} من ${totalInSubject}`,
+              updatedAt: new Date().toISOString(),
+            },
+            ...prev,
+          ]);
+          setSubmitNotice({
+            ok: true,
+            text: `تم حفظ نتيجتك في الجدول: ${formulaString}`,
+          });
+        } else {
+          setSubmitNotice({
+            ok: false,
+            text: res.error || 'تعذر حفظ النتيجة في Google Sheets.',
+          });
+        }
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      exercise,
+      subject,
+      effectiveLockOnMistake,
+      subscriberToken,
+      subscriber,
+      previousHistory,
+    ]
+  );
+
+  // Countdown timer
+  useEffect(() => {
+    if (historyLoading || !allowPlayingNow || exerciseFinished || timeLeft === null) return;
+    if (timeLeft <= 0) {
+      void finishAndSubmit(correctCount, wrongCount + Math.max(0, exercise.pairs.length - matchedPairIds.size - lockedWrongPairIds.size));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setTimeLeft((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [
+    timeLeft,
+    exerciseFinished,
+    historyLoading,
+    allowPlayingNow,
+    correctCount,
+    wrongCount,
+    matchedPairIds.size,
+    lockedWrongPairIds.size,
+    exercise.pairs.length,
+    finishAndSubmit,
+  ]);
+
+  const attemptMatch = useCallback(
+    (rightCard: ShuffledCard, leftCard: ShuffledCard) => {
+      if (exerciseFinished || !allowPlayingNow) return;
+      if (
+        matchedPairIds.has(rightCard.pairId) ||
+        matchedPairIds.has(leftCard.pairId) ||
+        lockedWrongPairIds.has(rightCard.pairId)
+      ) {
+        return;
+      }
+
+      if (rightCard.pairId === leftCard.pairId) {
+        playMatchingChime('success');
+        const nextMatched = new Set(matchedPairIds);
+        nextMatched.add(rightCard.pairId);
+        const nextCorrect = correctCount + 1;
+        setMatchedPairIds(nextMatched);
+        setCorrectCount(nextCorrect);
+        setSelectedRightId(null);
+
+        if (nextMatched.size + lockedWrongPairIds.size >= exercise.pairs.length) {
+          void finishAndSubmit(nextCorrect, wrongCount);
+        }
+      } else {
+        playMatchingChime('error');
+        const nextWrong = wrongCount + 1;
+        setWrongCount(nextWrong);
+        if (showMistakeFeedback) {
+          setWrongFlashIds([rightCard.id, leftCard.id]);
+          window.setTimeout(() => setWrongFlashIds([]), 550);
+        }
+        if (effectiveLockOnMistake) {
+          const nextLocked = new Set(lockedWrongPairIds);
+          nextLocked.add(rightCard.pairId);
+          setLockedWrongPairIds(nextLocked);
+          setSelectedRightId(null);
+          if (matchedPairIds.size + nextLocked.size >= exercise.pairs.length) {
+            void finishAndSubmit(correctCount, nextWrong);
+          }
+        } else {
+          setSelectedRightId(null);
+        }
+      }
+    },
+    [
+      exerciseFinished,
+      allowPlayingNow,
+      matchedPairIds,
+      lockedWrongPairIds,
+      correctCount,
+      wrongCount,
+      showMistakeFeedback,
+      effectiveLockOnMistake,
+      exercise.pairs.length,
+      finishAndSubmit,
+    ]
+  );
+
+  const handleSelectRight = (card: ShuffledCard) => {
+    if (exerciseFinished || matchedPairIds.has(card.pairId) || lockedWrongPairIds.has(card.pairId)) {
+      return;
+    }
+    playMatchingChime('tap');
+    setSelectedRightId((prev) => (prev === card.id ? null : card.id));
+    setVoiceFeedback(null);
+  };
+
+  const handleSelectLeft = (card: ShuffledCard) => {
+    if (exerciseFinished || matchedPairIds.has(card.pairId) || lockedWrongPairIds.has(card.pairId)) {
+      return;
+    }
+    if (!selectedRightId) {
+      setVoiceFeedback({ ok: false, text: 'اختر بطاقة من العمود الأيمن أولاً.' });
+      return;
+    }
+    const rightCard = rightItems.find((r) => r.id === selectedRightId);
+    if (rightCard) {
+      attemptMatch(rightCard, card);
+    }
+  };
+
+  const stopVoiceMatch = () => {
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    setIsRecording(false);
+  };
+
+  const startVoiceMatch = async () => {
+    if (!selectedRightId) {
+      setVoiceFeedback({ ok: false, text: 'اختر البطاقة من اليمين أولاً ثم انطق الإجابة المطابقة من اليسار.' });
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setVoiceFeedback({ ok: false, text: 'المتصفح لا يدعم تسجيل الصوت.' });
+      return;
+    }
+    setVoiceFeedback(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = getSupportedAudioMimeType();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || preferredMime || 'audio/webm' });
+        chunksRef.current = [];
+        const rightCard = rightItems.find((r) => r.id === selectedRightId);
+        if (!rightCard) return;
+
+        setIsEvaluatingVoice(true);
+        try {
+          const availableLeft = leftItems.filter(
+            (l) => !matchedPairIds.has(l.pairId) && !lockedWrongPairIds.has(l.pairId)
+          );
+          const candidateTexts = availableLeft
+            .map((l) => l.text.trim())
+            .filter(Boolean);
+          const evalRes = await evaluateAudioOnServer({
+            blob,
+            candidates: candidateTexts,
+            feature: 'matching',
+            subscriberToken,
+            adminToken,
+          });
+          if (!evalRes.success) {
+            setVoiceFeedback({
+              ok: false,
+              text: evalRes.error || 'تعذر تحليل الصوت حالياً. يمكنك استخدام النقر مؤقتاً.',
+            });
+            return;
+          }
+          const spoken = String(evalRes.transcript || '').trim();
+          if (!spoken) {
+            setVoiceFeedback({ ok: false, text: 'لم يُسمع صوت واضح، حاول مرة أخرى.' });
+            return;
+          }
+          const best = findBestCandidateMatch(spoken, candidateTexts);
+          if (!best || best.score < 55) {
+            setVoiceFeedback({
+              ok: false,
+              text: `سُمع: «${spoken}» — لم يتطابق مع أي بطاقة متاحة.`,
+            });
+            return;
+          }
+          const matchedLeft = availableLeft.find((l) => l.text.trim() === best.candidate);
+          if (matchedLeft) {
+            setVoiceFeedback({
+              ok: matchedLeft.pairId === rightCard.pairId,
+              text: `سُمع: «${spoken}» ← اختيرت «${matchedLeft.text}»`,
+            });
+            attemptMatch(rightCard, matchedLeft);
+          }
+        } finally {
+          setIsEvaluatingVoice(false);
+        }
+      };
+      recorder.start(150);
+      setIsRecording(true);
+      window.setTimeout(() => {
+        if (recorder.state === 'recording') stopVoiceMatch();
+      }, 6000);
+    } catch {
+      setVoiceFeedback({ ok: false, text: 'تعذر الوصول للميكروفون. فعّل إذن الميكروفون.' });
+    }
+  };
+
+  const renderCardContent = (card: ShuffledCard, sideKey: string) => {
+    if (card.cardType === 'image' && card.mediaUrl) {
+      return (
+        <div className="w-full space-y-1.5">
+          <div className="relative rounded-lg overflow-hidden bg-slate-100 h-20 sm:h-24 flex items-center justify-center">
+            <ResilientImage
+              src={getDirectImageUrl(card.mediaUrl)}
+              alt={card.text || 'صورة البطاقة'}
+              compactFallback
+              className="w-full h-full object-contain"
+            />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setZoomedImageUrl(getDirectImageUrl(card.mediaUrl));
+              }}
+              aria-label="تكبير الصورة"
+              className="absolute bottom-1 left-1 w-6 h-6 rounded-md bg-slate-900/70 text-white flex items-center justify-center hover:bg-slate-900 cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {card.text && interactionMode === 'tap' && (
+            <div className="text-[11px] text-slate-600 font-semibold truncate text-center">
+              {card.text}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (card.cardType === 'audio' && card.mediaUrl) {
+      const aKey = `${sideKey}-${card.id}`;
+      const isPlaying = playingAudioKey === aKey;
+      return (
+        <div className="flex items-center justify-center gap-2 py-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlayAudio(aKey, card.mediaUrl);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+              isPlaying
+                ? 'bg-sky-600 text-white'
+                : 'bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100'
+            }`}
+          >
+            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{isPlaying ? 'إيقاف' : 'استماع'}</span>
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <span className="text-sm sm:text-base font-extrabold leading-relaxed text-center block">
+        {card.text || card.rawText}
+      </span>
+    );
+  };
+
+  if (historyLoading) {
+    return (
+      <div dir="rtl" className="p-10 flex flex-col items-center justify-center gap-3 text-slate-600 text-sm">
+        <Loader2 className="w-6 h-6 animate-spin text-sky-600" />
+        <span>جارٍ تجهيز تمرين مطابقة الكلمات...</span>
+      </div>
+    );
+  }
+
+  const latestSubmission = previousHistory.find(
+    (h) =>
+      h.subjectName.trim() === subject.subjectName.trim() &&
+      Number(h.exerciseNumber) === Number(exercise.exerciseNumber)
+  );
+
+  if (!allowPlayingNow && latestSubmission) {
+    return (
+      <div dir="rtl" className="p-6 max-w-xl mx-auto text-center space-y-4">
+        <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+          <Lock className="w-7 h-7" />
+        </div>
+        <h3 className="text-lg font-extrabold text-slate-900">
+          تم إكمال هذا التمرين واستنفاد المحاولات
+        </h3>
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-bold">
+          {latestSubmission.formulaString || `النسبة: ${latestSubmission.percentage}%`}
+        </div>
+        <p className="text-xs text-slate-500">
+          الموضوع: {subject.subjectName} — تمرين #{exercise.exerciseNumber}
+        </p>
+      </div>
+    );
+  }
+
+  const totalPairs = exercise.pairs.length;
+  const doneCount = matchedPairIds.size + lockedWrongPairIds.size;
+  const canRetry = !adminToken ? attemptsUsed < maxRetries + 1 : true;
+
+  return (
+    <div dir="rtl" className="p-4 sm:p-6 space-y-5 max-w-4xl mx-auto">
+      {/* Header stats + mode switch */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4">
+        <div className="space-y-0.5">
+          <div className="text-xs font-semibold text-sky-700">
+            {subject.subjectName} • تمرين #{exercise.exerciseNumber}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <span>التقدم: <strong className="text-slate-900 tabular-nums">{doneCount}/{totalPairs}</strong></span>
+            <span>صحيح: <strong className="text-emerald-700 tabular-nums">{correctCount}</strong></span>
+            <span>أخطاء: <strong className="text-rose-600 tabular-nums">{wrongCount}</strong></span>
+            {timeLeft !== null && (
+              <span className={`inline-flex items-center gap-1 font-bold tabular-nums ${timeLeft <= 10 ? 'text-rose-600' : 'text-slate-800'}`}>
+                <Clock className="w-3.5 h-3.5" />
+                {timeLeft}ث
+              </span>
+            )}
+          </div>
+        </div>
+
+        {!allowVoiceOnly && (
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setInteractionMode('tap');
+                setVoiceFeedback(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                interactionMode === 'tap'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <MousePointer className="w-3.5 h-3.5" />
+              <span>بالنقر</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInteractionMode('voice');
+                setVoiceFeedback(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                interactionMode === 'voice'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span>بالصوت</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Question Blocks (mixed text / image / audio) */}
+      {questionBlocks.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 text-center">
+          {questionBlocks.map((block, idx) => {
+            if (block.type === 'image') {
+              return (
+                <div key={idx} className="inline-block relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+                  <ResilientImage
+                    src={getDirectImageUrl(block.value)}
+                    alt="صورة السؤال"
+                    compactFallback
+                    onClick={() => setZoomedImageUrl(getDirectImageUrl(block.value))}
+                    className="max-h-52 object-contain cursor-zoom-in mx-auto"
+                  />
+                </div>
+              );
+            }
+            if (block.type === 'audio') {
+              const qKey = `q-aud-${idx}`;
+              const isPlaying = playingAudioKey === qKey;
+              return (
+                <div key={idx}>
+                  <button
+                    type="button"
+                    onClick={() => togglePlayAudio(qKey, block.value)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold hover:bg-sky-100 cursor-pointer"
+                  >
+                    <Volume2 className="w-4 h-4 text-sky-600" />
+                    <span>{isPlaying ? 'إيقاف صوت السؤال' : 'استمع لصوت السؤال'}</span>
+                  </button>
+                </div>
+              );
+            }
+            return (
+              <h3 key={idx} className="text-base sm:text-lg font-extrabold text-slate-900 leading-relaxed">
+                {block.value}
+              </h3>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Voice interaction bar */}
+      {interactionMode === 'voice' && !exerciseFinished && (
+        <div className="bg-sky-50 rounded-2xl border border-sky-200 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-sky-900 font-semibold">
+            {selectedRightId
+              ? 'اضغط زر الميكروفون وانطق الكلمة المطابقة من العمود الأيسر:'
+              : '١) اختر بطاقة من العمود الأيمن  •  ٢) اضغط الميكروفون وانطق الإجابة المطابقة'}
+          </div>
+          {!isRecording ? (
+            <button
+              type="button"
+              disabled={!selectedRightId || isEvaluatingVoice}
+              onClick={() => void startVoiceMatch()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
+            >
+              {isEvaluatingVoice ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>جارٍ التحليل...</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-4 h-4" />
+                  <span>انطق المطابقة</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={stopVoiceMatch}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer animate-pulse"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>إيقاف وإرسال للتحقق</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {voiceFeedback && (
+        <div
+          className={`p-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+            voiceFeedback.ok
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-200 text-amber-950'
+          }`}
+        >
+          {voiceFeedback.ok ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+          )}
+          <span>{voiceFeedback.text}</span>
+        </div>
+      )}
+
+      {/* Two-Column Matching Grid */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-5">
+        {/* Right Column */}
+        <div className="space-y-2.5">
+          <div className="text-center text-xs font-bold text-slate-500 pb-1">العمود الأول</div>
+          {rightItems.map((card) => {
+            const isMatched = matchedPairIds.has(card.pairId);
+            const isLockedWrong = lockedWrongPairIds.has(card.pairId);
+            const isSelected = selectedRightId === card.id;
+            const isFlashing = wrongFlashIds.includes(card.id);
+            return (
+              <button
+                key={card.id}
+                type="button"
+                disabled={isMatched || isLockedWrong || exerciseFinished}
+                onClick={() => handleSelectRight(card)}
+                className={`w-full min-h-[60px] p-3 rounded-2xl border-2 transition-all cursor-pointer disabled:cursor-default ${
+                  isMatched
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900 opacity-85'
+                    : isLockedWrong
+                      ? 'bg-rose-50 border-rose-300 text-rose-800 opacity-70 line-through'
+                      : isFlashing
+                        ? 'bg-rose-100 border-rose-500 text-rose-900'
+                        : isSelected
+                          ? 'bg-sky-600 border-sky-700 text-white shadow-md scale-[1.01]'
+                          : 'bg-white border-slate-200 text-slate-900 hover:border-sky-400 hover:bg-sky-50/40'
+                }`}
+              >
+                {renderCardContent(card, 'r')}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Left Column */}
+        <div className="space-y-2.5">
+          <div className="text-center text-xs font-bold text-slate-500 pb-1">العمود الثاني</div>
+          {leftItems.map((card) => {
+            const isMatched = matchedPairIds.has(card.pairId);
+            const isLockedWrong = lockedWrongPairIds.has(card.pairId);
+            const isFlashing = wrongFlashIds.includes(card.id);
+            return (
+              <button
+                key={card.id}
+                type="button"
+                disabled={isMatched || isLockedWrong || exerciseFinished}
+                onClick={() => handleSelectLeft(card)}
+                className={`w-full min-h-[60px] p-3 rounded-2xl border-2 transition-all cursor-pointer disabled:cursor-default ${
+                  isMatched
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900 opacity-85'
+                    : isLockedWrong
+                      ? 'bg-rose-50 border-rose-300 text-rose-800 opacity-70 line-through'
+                      : isFlashing
+                        ? 'bg-rose-100 border-rose-500 text-rose-900'
+                        : selectedRightId
+                          ? 'bg-white border-slate-300 text-slate-900 hover:border-sky-500 hover:bg-sky-50'
+                          : 'bg-white border-slate-200 text-slate-800 opacity-90'
+                }`}
+              >
+                {renderCardContent(card, 'l')}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Completion Banner */}
+      {exerciseFinished && (
+        <div className="p-6 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center mx-auto">
+            <Award className="w-7 h-7" />
+          </div>
+          <h4 className="text-lg font-extrabold text-emerald-950">أحسنت! اكتمل التمرين</h4>
+          {submitting ? (
+            <div className="text-xs font-bold text-emerald-800 inline-flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>جارٍ حفظ النتيجة في Google Sheets...</span>
+            </div>
+          ) : (
+            submitNotice && (
+              <p className={`text-sm font-bold ${submitNotice.ok ? 'text-emerald-900' : 'text-red-700'}`}>
+                {submitNotice.text}
+              </p>
+            )
+          )}
+          {canRetry && (
+            <button
+              type="button"
+              onClick={buildShuffledCards}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>إعادة التمرين</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Image Lightbox */}
+      {zoomedImageUrl && (
+        <div
+          className="fixed inset-0 z-[80] bg-slate-950/90 flex items-center justify-center p-4"
+          onClick={() => setZoomedImageUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomedImageUrl(null)}
+            aria-label="إغلاق"
+            className="absolute top-4 left-4 w-10 h-10 rounded-xl bg-white/15 text-white hover:bg-white/25 flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={zoomedImageUrl}
+            alt="تكبير الصورة"
+            referrerPolicy="no-referrer"
+            className="max-w-full max-h-[88vh] object-contain rounded-xl shadow-2xl"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

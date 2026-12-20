@@ -10,6 +10,7 @@ export type HotspotKind =
   | 'interactive_video'
   | 'image_homework'
   | 'audio_homework'
+  | 'matching'
   | 'spoke_video';
 
 export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';
@@ -59,6 +60,8 @@ export interface HotspotItem {
   images?: HotspotImage[];
   videoUrl?: string;
   videoLessonId?: string;
+  matchingSubjectId?: string;
+  matchingExerciseNumber?: number;
   audioUrl?: string;
   model3dUrl?: string;
   exercise?: SpokeExerciseLink;
@@ -244,4 +247,46 @@ export interface VideoStudentSubmissionRow {
   recordingLink?: string;
   updatedAt?: string;
   correction?: VideoCorrectionEntry;
+}
+
+/** Word Matching Module (mirrors spoke-2 وصل / answers 2 schema independently) */
+export interface MatchingPair {
+  id: string;
+  rightText: string;
+  leftText: string;
+}
+
+export interface MatchingExercise {
+  id: string;
+  exerciseNumber: number;
+  questionText: string;
+  pairs: MatchingPair[];
+  inputMode?: 'voice_only' | 'both';
+  durationSeconds?: number;
+  lockOnMistake?: boolean;
+  showMistakeFeedback?: boolean;
+  allowSmartReassign?: boolean;
+  allowRetry?: boolean;
+  maxRetries?: number;
+}
+
+export interface MatchingLessonSubject {
+  id: string;
+  subjectName: string;
+  exercises: MatchingExercise[];
+}
+
+export interface MatchingHistoryItem {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  exerciseNumber: number;
+  totalPairs?: number;
+  correctCount?: number;
+  wrongCount?: number;
+  percentage: number;
+  formulaString: string;
+  completionStatus: string;
+  modeDescription?: string;
+  updatedAt?: string;
 }

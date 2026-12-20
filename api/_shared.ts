@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbw2JqJXAr8YDQ7RNIqnXnAVIV5oT9QvN36ZVLOGNVTn7Q8S9aXcQa1E4716PnIvTSVt/exec';
+  'https://script.google.com/macros/s/AKfycbzZ1AJKB0BnvPPbKqRvvvLTpWq4p73F-KcDzicQ6kIkqPpbeNfd7FQdIAZIuNzxTfhD/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -764,7 +764,7 @@ interface SubscriberTokenPayload {
   exp: number;
 }
 
-function normalizeDigits(input: string): string {
+export function normalizeDigits(input: string): string {
   return String(input || '')
     .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
     .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
@@ -852,7 +852,7 @@ function getOwnSheetsSecret(): string {
   return process.env.SHEETS_ADMIN_SECRET?.trim() || '';
 }
 
-async function callOwnAppsScriptGet(
+export async function callOwnAppsScriptGet(
   action: string,
   extraParams: Record<string, string> = {}
 ): Promise<Record<string, unknown>> {
@@ -880,7 +880,7 @@ async function callOwnAppsScriptGet(
   return JSON.parse(text) as Record<string, unknown>;
 }
 
-async function callOwnAppsScriptPost(
+export async function callOwnAppsScriptPost(
   payload: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   const scriptUrl = getOwnSheetsScriptUrl();

@@ -12,6 +12,7 @@ import {
   Mic,
   MonitorPlay,
   Play,
+  Puzzle,
 } from 'lucide-react';
 import type { HotspotItem, HotspotKind, ReadingDirection } from '../types/flipbook';
 import { getBadgePositionClass, getVisibleBadgeText } from '../utils/hotspotBadge';
@@ -38,6 +39,8 @@ function getKindIcon(kind: HotspotKind) {
       return <Camera className="w-3.5 h-3.5 shrink-0" />;
     case 'audio_homework':
       return <Mic className="w-3.5 h-3.5 shrink-0" />;
+    case 'matching':
+      return <Puzzle className="w-3.5 h-3.5 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3.5 h-3.5 shrink-0" />;
     case 'image':

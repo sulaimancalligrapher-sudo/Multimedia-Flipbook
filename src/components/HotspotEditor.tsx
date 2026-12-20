@@ -16,6 +16,7 @@ import {
   MonitorPlay,
   Play,
   Plus,
+  Puzzle,
   ShieldCheck,
   Trash2,
   Upload,
@@ -25,6 +26,7 @@ import type {
   HotspotIndicatorStyle,
   HotspotItem,
   HotspotKind,
+  MatchingLessonSubject,
   SpokeExerciseLink,
   VideoLesson,
 } from '../types/flipbook';
@@ -46,6 +48,8 @@ function renderPreviewKindIcon(kind: HotspotKind) {
       return <Camera className="w-3 h-3 shrink-0" />;
     case 'audio_homework':
       return <Mic className="w-3 h-3 shrink-0" />;
+    case 'matching':
+      return <Puzzle className="w-3 h-3 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3 h-3 shrink-0" />;
     case 'image':
@@ -65,6 +69,7 @@ interface HotspotEditorProps {
   renderedPages: Record<number, string>;
   hotspots: HotspotItem[];
   videoLessons?: VideoLesson[];
+  matchingSubjects?: MatchingLessonSubject[];
   onPageChange: (page: number) => void;
   onAddHotspot: (hotspot: HotspotItem) => void;
   onUpdateHotspot: (hotspot: HotspotItem) => void;
@@ -123,6 +128,7 @@ export default function HotspotEditor({
   renderedPages,
   hotspots,
   videoLessons = [],
+  matchingSubjects = [],
   onPageChange,
   onAddHotspot,
   onUpdateHotspot,
@@ -638,6 +644,7 @@ export default function HotspotEditor({
                   <option value="interactive_video">فيديو تفاعلي</option>
                   <option value="image_homework">تصوير صورة (واجب مرتبط بدرس)</option>
                   <option value="audio_homework">تسجيل صوت (واجب مرتبط بدرس)</option>
+                  <option value="matching">مطابقة كلمات (وصل)</option>
                   <option value="audio">تشغيل صوت</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
                   <option value="exercise">رابط خارجي لتمرين</option>
@@ -661,6 +668,99 @@ export default function HotspotEditor({
                 </select>
               </div>
             </div>
+
+            {selectedHotspot.kind === 'matching' && (
+              <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                    <Puzzle className="w-4 h-4 text-sky-700 shrink-0" />
+                    <span>اختر تمرين مطابقة الكلمات (وصل)</span>
+                  </label>
+                </div>
+
+                {matchingSubjects.length > 0 ? (
+                  <div className="max-h-60 overflow-y-auto space-y-1.5 pl-0.5">
+                    {matchingSubjects.flatMap((subj) =>
+                      subj.exercises.map((ex) => {
+                        const isSelectedHere =
+                          (selectedHotspot.matchingSubjectId === subj.id ||
+                            selectedHotspot.matchingSubjectId === subj.subjectName) &&
+                          Number(selectedHotspot.matchingExerciseNumber) === Number(ex.exerciseNumber);
+                        const otherPages = hotspots
+                          .filter(
+                            (hs) =>
+                              hs.id !== selectedHotspot.id &&
+                              hs.kind === 'matching' &&
+                              (hs.matchingSubjectId === subj.id ||
+                                hs.matchingSubjectId === subj.subjectName) &&
+                              Number(hs.matchingExerciseNumber) === Number(ex.exerciseNumber)
+                          )
+                          .map((hs) => hs.pageNumber)
+                          .filter((p, idx, arr) => arr.indexOf(p) === idx)
+                          .sort((a, b) => a - b);
+                        const isUsedElsewhere = otherPages.length > 0;
+                        return (
+                          <button
+                            key={`${subj.id}-${ex.exerciseNumber}`}
+                            type="button"
+                            onClick={() =>
+                              updateSelected({
+                                matchingSubjectId: subj.subjectName,
+                                matchingExerciseNumber: ex.exerciseNumber,
+                              })
+                            }
+                            className={`w-full text-right px-3 py-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
+                              isSelectedHere
+                                ? 'bg-sky-600 border-sky-700 text-white shadow-xs'
+                                : isUsedElsewhere
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950 hover:bg-emerald-100'
+                                  : 'bg-white border-slate-200 text-slate-800 hover:border-sky-300 hover:bg-sky-50/70'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-bold truncate">
+                                {subj.subjectName} — تمرين #{ex.exerciseNumber}
+                              </div>
+                              <div
+                                className={`text-[10px] truncate mt-0.5 ${
+                                  isSelectedHere
+                                    ? 'text-sky-100'
+                                    : isUsedElsewhere
+                                      ? 'text-emerald-700'
+                                      : 'text-slate-500'
+                                }`}
+                              >
+                                {ex.pairs.length} أزواج • {ex.inputMode === 'voice_only' ? 'صوت فقط' : 'نقر + صوت'}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
+                                isSelectedHere
+                                  ? 'bg-white/20 text-white'
+                                  : isUsedElsewhere
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {isSelectedHere
+                                ? 'مُختار هنا'
+                                : isUsedElsewhere
+                                  ? `مُستخدم • ص ${otherPages.join('، ')}`
+                                  : 'متاح'}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 leading-relaxed">
+                    لا توجد تمارين مطابقة محفوظة بعد. أضف تمريناً من تبويب{' '}
+                    <strong>«مطابقة الكلمات»</strong> في أعلى لوحة التحكم ليظهر هنا.
+                  </p>
+                )}
+              </div>
+            )}
 
             {selectedLessonGroup && (
               <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2.5">

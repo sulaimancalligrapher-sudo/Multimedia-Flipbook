@@ -1,4 +1,10 @@
 import {
+  handleAiStatus,
+  handleAiUsage,
+  handleEvaluateAudio,
+} from './_aiUsage.js';
+import { handleMatchingRequest } from './_matching.js';
+import {
   handleAdminRequest,
   handleCheckMedia,
   handleGoogleSheets,
@@ -60,6 +66,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'video') {
     await handleVideoRequest(req, res);
+    return;
+  }
+  if (route === 'evaluate-audio') {
+    await handleEvaluateAudio(req, res);
+    return;
+  }
+  if (route === 'ai-usage') {
+    await handleAiUsage(req, res);
+    return;
+  }
+  if (route === 'ai-status') {
+    await handleAiStatus(req, res);
+    return;
+  }
+  if (route === 'matching') {
+    await handleMatchingRequest(req, res);
     return;
   }
 

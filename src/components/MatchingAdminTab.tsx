@@ -1,0 +1,730 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Edit3,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Save,
+  Trash2,
+  Upload,
+  Users,
+} from 'lucide-react';
+import type {
+  MatchingExercise,
+  MatchingHistoryItem,
+  MatchingLessonSubject,
+  MatchingPair,
+} from '../types/flipbook';
+import {
+  deleteMatchingExerciseOnServer,
+  fetchMatchingHistory,
+  fetchMatchingSubjects,
+  saveMatchingExerciseOnServer,
+} from '../utils/matchingClient';
+import {
+  formatMatchingCardValue,
+  getCardAdminPreview,
+  getQuestionPlainText,
+  parseMatchingCardValue,
+  type MatchingCardType,
+} from '../utils/matchingMedia';
+
+interface EditablePairRow {
+  id: string;
+  rightType: MatchingCardType;
+  rightText: string;
+  rightMediaUrl: string;
+  leftType: MatchingCardType;
+  leftText: string;
+  leftMediaUrl: string;
+}
+
+function emptyPairRow(idx: number): EditablePairRow {
+  return {
+    id: `p-${Date.now().toString(36)}-${idx}`,
+    rightType: 'text',
+    rightText: '',
+    rightMediaUrl: '',
+    leftType: 'text',
+    leftText: '',
+    leftMediaUrl: '',
+  };
+}
+
+interface MatchingAdminTabProps {
+  adminToken: string;
+  onSessionExpired: (message?: string) => void;
+  onSubjectsUpdated: (subjects: MatchingLessonSubject[]) => void;
+  onUploadMedia?: (file: File) => Promise<{ url: string | null; error?: string }>;
+}
+
+export default function MatchingAdminTab({
+  adminToken,
+  onSessionExpired,
+  onSubjectsUpdated,
+  onUploadMedia,
+}: MatchingAdminTabProps) {
+  const [subView, setSubView] = useState<'exercises' | 'results'>('exercises');
+  const [subjects, setSubjects] = useState<MatchingLessonSubject[]>([]);
+  const [history, setHistory] = useState<MatchingHistoryItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Form state
+  const [subjectName, setSubjectName] = useState('');
+  const [exerciseNumber, setExerciseNumber] = useState(1);
+  const [questionText, setQuestionText] = useState('صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا');
+  const [inputMode, setInputMode] = useState<'both' | 'voice_only'>('both');
+  const [durationSeconds, setDurationSeconds] = useState(0);
+  const [lockOnMistake, setLockOnMistake] = useState(false);
+  const [showMistakeFeedback, setShowMistakeFeedback] = useState(true);
+  const [allowRetry, setAllowRetry] = useState(true);
+  const [maxRetries, setMaxRetries] = useState(3);
+  const [pairs, setPairs] = useState<EditablePairRow[]>([emptyPairRow(1), emptyPairRow(2), emptyPairRow(3)]);
+
+  const loadData = useCallback(async () => {
+    setBusy(true);
+    try {
+      const [exRes, histRes] = await Promise.all([
+        fetchMatchingSubjects(),
+        fetchMatchingHistory(adminToken),
+      ]);
+      if (exRes.success) {
+        setSubjects(exRes.subjects);
+        onSubjectsUpdated(exRes.subjects);
+      }
+      if (histRes.success) {
+        setHistory(histRes.history);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [adminToken, onSubjectsUpdated]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const resetForm = () => {
+    setSubjectName('');
+    setExerciseNumber(1);
+    setQuestionText('صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا');
+    setInputMode('both');
+    setDurationSeconds(0);
+    setLockOnMistake(false);
+    setShowMistakeFeedback(true);
+    setAllowRetry(true);
+    setMaxRetries(3);
+    setPairs([emptyPairRow(1), emptyPairRow(2), emptyPairRow(3)]);
+  };
+
+  const loadExerciseIntoForm = (subj: MatchingLessonSubject, ex: MatchingExercise) => {
+    setSubjectName(subj.subjectName);
+    setExerciseNumber(ex.exerciseNumber);
+    setQuestionText(ex.questionText);
+    setInputMode(ex.inputMode === 'voice_only' ? 'voice_only' : 'both');
+    setDurationSeconds(Number(ex.durationSeconds) || 0);
+    setLockOnMistake(Boolean(ex.lockOnMistake));
+    setShowMistakeFeedback(ex.showMistakeFeedback !== false);
+    setAllowRetry(ex.allowRetry !== false);
+    setMaxRetries(typeof ex.maxRetries === 'number' ? ex.maxRetries : 3);
+    setPairs(
+      ex.pairs.map((p, idx) => {
+        const r = parseMatchingCardValue(p.rightText);
+        const l = parseMatchingCardValue(p.leftText);
+        return {
+          id: p.id || `p-${idx}`,
+          rightType: r.type,
+          rightText: r.text,
+          rightMediaUrl: r.mediaUrl,
+          leftType: l.type,
+          leftText: l.text,
+          leftMediaUrl: l.mediaUrl,
+        };
+      })
+    );
+    setNotice({
+      ok: true,
+      text: `جارٍ تعديل «${subj.subjectName}» — تمرين #${ex.exerciseNumber}`,
+    });
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanSubject = subjectName.trim();
+    if (!cleanSubject) {
+      setNotice({ ok: false, text: 'يرجى كتابة اسم الموضوع.' });
+      return;
+    }
+    const serializedPairs: MatchingPair[] = pairs
+      .map((row, idx) => ({
+        id: row.id || `p-${idx + 1}`,
+        rightText: formatMatchingCardValue({
+          type: row.rightType,
+          text: row.rightText,
+          mediaUrl: row.rightMediaUrl,
+        }),
+        leftText: formatMatchingCardValue({
+          type: row.leftType,
+          text: row.leftText,
+          mediaUrl: row.leftMediaUrl,
+        }),
+      }))
+      .filter((p) => p.rightText && p.leftText);
+
+    if (serializedPairs.length < 2) {
+      setNotice({ ok: false, text: 'أضف زوجين مكتملين على الأقل.' });
+      return;
+    }
+
+    const exPayload: MatchingExercise = {
+      id: `${cleanSubject}-${exerciseNumber}`,
+      exerciseNumber: Math.max(1, Number(exerciseNumber) || 1),
+      questionText: questionText.trim() || 'صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا',
+      pairs: serializedPairs,
+      inputMode,
+      durationSeconds: Math.max(0, Number(durationSeconds) || 0),
+      lockOnMistake,
+      showMistakeFeedback,
+      allowRetry,
+      maxRetries: Math.max(0, Number(maxRetries) || 0),
+    };
+
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await saveMatchingExerciseOnServer(adminToken, cleanSubject, exPayload);
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (!res.success) {
+        setNotice({ ok: false, text: res.error || 'تعذر حفظ التمرين في ورقة وصل.' });
+        return;
+      }
+      if (Array.isArray(res.subjects)) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+      }
+      setNotice({
+        ok: true,
+        text: `تم حفظ «${cleanSubject}» — تمرين #${exPayload.exerciseNumber} في ورقة وصل.`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (subjName: string, exNum: number) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await deleteMatchingExerciseOnServer(adminToken, subjName, exNum);
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (!res.success) {
+        setNotice({ ok: false, text: res.error || 'تعذر الحذف.' });
+        return;
+      }
+      if (Array.isArray(res.subjects)) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+      }
+      setNotice({ ok: true, text: `تم حذف التمرين #${exNum} من «${subjName}».` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadCardMedia = async (
+    rowIdx: number,
+    side: 'right' | 'left',
+    file: File
+  ) => {
+    if (!onUploadMedia) return;
+    const key = `${rowIdx}-${side}`;
+    setUploadingKey(key);
+    try {
+      const res = await onUploadMedia(file);
+      if (res.url) {
+        setPairs((prev) =>
+          prev.map((row, idx) =>
+            idx !== rowIdx
+              ? row
+              : side === 'right'
+                ? { ...row, rightMediaUrl: res.url || '' }
+                : { ...row, leftMediaUrl: res.url || '' }
+          )
+        );
+        setNotice({ ok: true, text: 'تم رفع الملف إلى Google Drive وربطه بالبطاقة.' });
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر الرفع إلى Drive' });
+      }
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4">
+        <div className="flex items-center gap-2">
+          <Puzzle className="w-5 h-5 text-sky-600" />
+          <h2 className="text-base font-bold text-slate-900">
+            إدارة تمارين مطابقة الكلمات (ورقة وصل / answers 2)
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSubView('exercises')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+              subView === 'exercises'
+                ? 'bg-slate-900 text-white'
+                : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            التمارين ({subjects.reduce((acc, s) => acc + s.exercises.length, 0)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('results')}
+            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+              subView === 'results'
+                ? 'bg-slate-900 text-white'
+                : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>نتائج المشتركين ({history.length})</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void loadData()}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+            <span>تحديث</span>
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          className={`p-3 rounded-xl border text-xs ${
+            notice.ok
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {subView === 'exercises' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Form */}
+          <form
+            onSubmit={handleSave}
+            className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-bold text-slate-900">إضافة / تعديل تمرين مطابقة</h3>
+              <button
+                type="button"
+                onClick={resetForm}
+                className="text-xs font-semibold text-slate-600 underline cursor-pointer"
+              >
+                تمرين جديد
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">اسم الموضوع *</label>
+                <input
+                  type="text"
+                  required
+                  value={subjectName}
+                  onChange={(e) => setSubjectName(e.target.value)}
+                  placeholder="مثال: الكلمة وضدها"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">رقم التمرين *</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={exerciseNumber}
+                  onChange={(e) => setExerciseNumber(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                نص السؤال (يدعم الفصل بـ | لإضافة صورة:url أو صوت:url)
+              </label>
+              <input
+                type="text"
+                value={questionText}
+                onChange={(e) => setQuestionText(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">طريقة الإجابة</label>
+                <select
+                  value={inputMode}
+                  onChange={(e) => setInputMode(e.target.value as 'both' | 'voice_only')}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+                >
+                  <option value="both">نقر + صوت</option>
+                  <option value="voice_only">صوت فقط</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">المؤقت (ثانية، 0=بدون)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={durationSeconds}
+                  onChange={(e) => setDurationSeconds(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">مرات الإعادة</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={maxRetries}
+                  onChange={(e) => setMaxRetries(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
+                />
+              </div>
+              <div className="flex flex-col justify-end gap-1.5 pb-1">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lockOnMistake}
+                    onChange={(e) => setLockOnMistake(e.target.checked)}
+                  />
+                  <span>قفل عند الخطأ</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowRetry}
+                    onChange={(e) => setAllowRetry(e.target.checked)}
+                  />
+                  <span>سماح بإعادة</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Pairs editor */}
+            <div className="space-y-2.5 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">الأزواج ({pairs.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setPairs((prev) => [...prev, emptyPairRow(prev.length + 1)])}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة زوج</span>
+                </button>
+              </div>
+
+              {pairs.map((row, idx) => (
+                <div
+                  key={row.id}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                    <span>زوج #{idx + 1}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPairs((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-red-600 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>حذف</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {/* Right side */}
+                    <div className="space-y-1.5 bg-white p-2.5 rounded-lg border border-slate-200">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-slate-500">اليمين</span>
+                        <select
+                          value={row.rightType}
+                          onChange={(e) =>
+                            setPairs((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, rightType: e.target.value as MatchingCardType } : r
+                              )
+                            )
+                          }
+                          className="text-[10px] border border-slate-200 rounded px-1.5 py-0.5"
+                        >
+                          <option value="text">نص</option>
+                          <option value="image">صورة</option>
+                          <option value="audio">صوت</option>
+                        </select>
+                      </div>
+                      <input
+                        type="text"
+                        value={row.rightText}
+                        onChange={(e) =>
+                          setPairs((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, rightText: e.target.value } : r))
+                          )
+                        }
+                        placeholder={row.rightType === 'text' ? 'الكلمة اليمنى' : 'النص المخفي للمطابقة الصوتية'}
+                        className="w-full px-2 py-1.5 rounded border border-slate-200 text-xs"
+                      />
+                      {row.rightType !== 'text' && (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={row.rightMediaUrl}
+                            onChange={(e) =>
+                              setPairs((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, rightMediaUrl: e.target.value } : r
+                                )
+                              )
+                            }
+                            placeholder="رابط الملف أو ارفعه"
+                            className="flex-1 px-2 py-1 rounded border border-slate-200 text-[11px]"
+                          />
+                          {onUploadMedia && (
+                            <label className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold cursor-pointer shrink-0 inline-flex items-center gap-0.5">
+                              <Upload className="w-3 h-3" />
+                              <span>{uploadingKey === `${idx}-right` ? '...' : 'رفع'}</span>
+                              <input
+                                type="file"
+                                accept={row.rightType === 'image' ? 'image/*' : 'audio/*'}
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) void handleUploadCardMedia(idx, 'right', f);
+                                }}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Left side */}
+                    <div className="space-y-1.5 bg-white p-2.5 rounded-lg border border-slate-200">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-slate-500">اليسار (المطابق)</span>
+                        <select
+                          value={row.leftType}
+                          onChange={(e) =>
+                            setPairs((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, leftType: e.target.value as MatchingCardType } : r
+                              )
+                            )
+                          }
+                          className="text-[10px] border border-slate-200 rounded px-1.5 py-0.5"
+                        >
+                          <option value="text">نص</option>
+                          <option value="image">صورة</option>
+                          <option value="audio">صوت</option>
+                        </select>
+                      </div>
+                      <input
+                        type="text"
+                        value={row.leftText}
+                        onChange={(e) =>
+                          setPairs((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, leftText: e.target.value } : r))
+                          )
+                        }
+                        placeholder={row.leftType === 'text' ? 'الكلمة اليسرى' : 'النص المخفي للمطابقة الصوتية'}
+                        className="w-full px-2 py-1.5 rounded border border-slate-200 text-xs"
+                      />
+                      {row.leftType !== 'text' && (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={row.leftMediaUrl}
+                            onChange={(e) =>
+                              setPairs((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, leftMediaUrl: e.target.value } : r
+                                )
+                              )
+                            }
+                            placeholder="رابط الملف أو ارفعه"
+                            className="flex-1 px-2 py-1 rounded border border-slate-200 text-[11px]"
+                          />
+                          {onUploadMedia && (
+                            <label className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold cursor-pointer shrink-0 inline-flex items-center gap-0.5">
+                              <Upload className="w-3 h-3" />
+                              <span>{uploadingKey === `${idx}-left` ? '...' : 'رفع'}</span>
+                              <input
+                                type="file"
+                                accept={row.leftType === 'image' ? 'image/*' : 'audio/*'}
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) void handleUploadCardMedia(idx, 'left', f);
+                                }}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-xl bg-sky-600 text-white text-sm font-bold hover:bg-sky-700 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>{busy ? 'جارٍ الحفظ...' : 'حفظ التمرين في ورقة وصل'}</span>
+            </button>
+          </form>
+
+          {/* Existing exercises list */}
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+              المواضيع والتمارين المحفوظة
+            </h3>
+
+            {subjects.length === 0 ? (
+              <div className="p-8 text-center rounded-xl border border-dashed border-slate-300 text-xs text-slate-500">
+                لا توجد تمارين مطابقة محفوظة بعد. أضف أول تمرين من النموذج المجاور (وتأكد من تحديث كود Apps Script).
+              </div>
+            ) : (
+              <div className="space-y-4 max-h-[640px] overflow-y-auto">
+                {subjects.map((subj) => (
+                  <div key={subj.id} className="space-y-2">
+                    <div className="text-xs font-extrabold text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-1.5">
+                      {subj.subjectName} ({subj.exercises.length})
+                    </div>
+                    {subj.exercises.map((ex) => (
+                      <div
+                        key={ex.id}
+                        className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900">
+                              تمرين #{ex.exerciseNumber} — {ex.pairs.length} أزواج
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {getQuestionPlainText(ex.questionText)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => loadExerciseIntoForm(subj, ex)}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-sky-50 cursor-pointer"
+                              aria-label="تعديل"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(subj.subjectName, ex.exerciseNumber)}
+                              className="p-1.5 rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 cursor-pointer"
+                              aria-label="حذف"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {ex.pairs.slice(0, 4).map((p, i) => (
+                            <span
+                              key={i}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600"
+                            >
+                              {getCardAdminPreview(p.rightText)} ↔ {getCardAdminPreview(p.leftText)}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          {history.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500">
+              لا توجد نتائج مطابقة مسجلة في ورقة answers 2 بعد.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-right">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">المشترك</th>
+                    <th className="px-4 py-3 font-bold">الموضوع</th>
+                    <th className="px-4 py-3 font-bold">التمرين</th>
+                    <th className="px-4 py-3 font-bold">النتيجة</th>
+                    <th className="px-4 py-3 font-bold">النسبة</th>
+                    <th className="px-4 py-3 font-bold">الإنجاز</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {history.map((row, idx) => (
+                    <tr key={`${row.studentId}-${row.subjectName}-${row.exerciseNumber}-${idx}`}>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        {row.studentName} <span className="text-slate-400 font-mono">({row.studentId})</span>
+                      </td>
+                      <td className="px-4 py-3">{row.subjectName}</td>
+                      <td className="px-4 py-3 font-mono">#{row.exerciseNumber}</td>
+                      <td className="px-4 py-3 text-slate-700">{row.formulaString}</td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {row.percentage}%
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-slate-500">{row.completionStatus}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -40,9 +40,8 @@ import type {
 import {
   detectSpeechPulseAnalysis,
   getSupportedAudioMimeType,
-  isSpeechRecognitionSupported,
-  verifyVideoAudioPronunciation,
 } from '../utils/arabicSpeechVerify';
+import { evaluateAudioOnServer } from '../utils/matchingClient';
 import { resolveAudioUrl, resolveImageUrl, resolveVideoSource } from '../utils/mediaLinks';
 import {
   completeVideoLesson,
@@ -1121,12 +1120,13 @@ export default function InteractiveVideoPlayer({
     }
   };
 
-  // Audio Recording + Automatic Pronunciation Verification
-  const runPronunciationVerification = async (blob: Blob, targetText: string, capturedSpeech: string) => {
+  // Audio Recording + Server-side Gemini / Groq Whisper Pronunciation Verification
+  const runPronunciationVerification = async (blob: Blob, targetText: string) => {
     const cleanTarget = targetText.trim();
     if (!cleanTarget) return;
     setIsVerifyingPronunciation(true);
     try {
+      // Quick client-side silence check to avoid wasting API quota on silent clips
       const pulse = await detectSpeechPulseAnalysis(blob).catch(() => ({
         pulses: 1,
         totalDuration: 1,
@@ -1142,17 +1142,42 @@ export default function InteractiveVideoPlayer({
         return;
       }
 
-      const cleanSpoken = capturedSpeech.trim();
-      if (!isSpeechRecognitionSupported() && !cleanSpoken) {
+      if (!subscriberToken && !adminToken) {
         setPronunciationResult({
           status: 'unsupported',
           spoken: '',
           score: 0,
         });
+        setAudioFeedback({
+          ok: false,
+          text: 'سجّل دخولك كمشترك لتفعيل التحقق الصوتي عبر الخادم.',
+        });
         return;
       }
 
-      if (!cleanSpoken) {
+      const serverRes = await evaluateAudioOnServer({
+        blob,
+        targetWord: cleanTarget,
+        feature: 'pronunciation',
+        subscriberToken,
+        adminToken,
+      });
+
+      if (!serverRes.success || !serverRes.evaluation) {
+        setPronunciationResult({
+          status: 'unsupported',
+          spoken: '',
+          score: 0,
+        });
+        setAudioFeedback({
+          ok: false,
+          text: serverRes.error || 'تعذر التحقق الصوتي حالياً — يمكنك إرسال التسجيل للمعلم للمراجعة.',
+        });
+        return;
+      }
+
+      const spoken = String(serverRes.transcript || '').trim();
+      if (!spoken) {
         setPronunciationResult({
           status: 'warn',
           spoken: '',
@@ -1162,11 +1187,20 @@ export default function InteractiveVideoPlayer({
         return;
       }
 
-      const res = verifyVideoAudioPronunciation(cleanTarget, cleanSpoken);
       setPronunciationResult({
-        status: res.matched ? 'pass' : 'warn',
-        spoken: res.cleanSpoken,
-        score: res.score,
+        status: serverRes.evaluation.isMatch ? 'pass' : 'warn',
+        spoken,
+        score: serverRes.evaluation.score,
+      });
+    } catch {
+      setPronunciationResult({
+        status: 'unsupported',
+        spoken: '',
+        score: 0,
+      });
+      setAudioFeedback({
+        ok: false,
+        text: 'حدث خطأ أثناء الاتصال بخادم التحقق الصوتي — يمكنك إرسال التسجيل للمعلم للمراجعة.',
       });
     } finally {
       setIsVerifyingPronunciation(false);
@@ -1237,44 +1271,6 @@ export default function InteractiveVideoPlayer({
         setRecordedAudioUrl(null);
       }
 
-      // Start Web Speech API alongside MediaRecorder in verify mode
-      if (isAudioVerifyMode && isSpeechRecognitionSupported()) {
-        try {
-          const w = window as unknown as {
-            SpeechRecognition?: new () => SpeechRecognitionLike;
-            webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-          };
-          const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
-          if (SpeechRec) {
-            const rec = new SpeechRec();
-            rec.lang = 'ar-SA';
-            rec.continuous = true;
-            rec.interimResults = true;
-            rec.maxAlternatives = 1;
-            rec.onresult = (ev) => {
-              let finalText = '';
-              let interimText = '';
-              for (let i = 0; i < ev.results.length; i++) {
-                const res = ev.results[i];
-                const transcript = res?.[0]?.transcript || '';
-                if (res?.isFinal) finalText += `${transcript} `;
-                else interimText += `${transcript} `;
-              }
-              finalTranscriptRef.current = finalText.trim();
-              interimTranscriptRef.current = interimText.trim();
-              setLiveTranscript(`${finalText}${interimText}`.trim());
-            };
-            rec.onerror = () => {
-              // fallback handled cleanly in runPronunciationVerification
-            };
-            speechRecRef.current = rec;
-            rec.start();
-          }
-        } catch {
-          // ignore speech recognition start errors
-        }
-      }
-
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
@@ -1288,8 +1284,7 @@ export default function InteractiveVideoPlayer({
         setRecordedAudioUrl(URL.createObjectURL(blob));
 
         if (isAudioVerifyMode && targetForVerify) {
-          const spokenCombined = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim();
-          void runPronunciationVerification(blob, targetForVerify, spokenCombined);
+          void runPronunciationVerification(blob, targetForVerify);
         }
       };
 
@@ -2407,6 +2402,13 @@ export default function InteractiveVideoPlayer({
                 <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 max-w-lg">
                   <audio controls src={recordedAudioUrl} className="w-full h-10" />
 
+                  {isAudioVerifyMode && isVerifyingPronunciation && (
+                    <div className="p-3 rounded-xl border border-sky-200 bg-sky-50 text-sky-900 text-xs font-bold flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-sky-600 shrink-0" />
+                      <span>جارٍ تحليل النطق عبر الخادم...</span>
+                    </div>
+                  )}
+
                   {isAudioVerifyMode && !isVerifyingPronunciation && pronunciationResult && (
                     <div
                       className={`p-3 rounded-xl border text-xs font-bold space-y-1.5 ${
@@ -2425,7 +2427,7 @@ export default function InteractiveVideoPlayer({
                           {pronunciationResult.status === 'pass'
                             ? `نطق سليم ومطابق للمطلوب! (${pronunciationResult.score}%) يمكنك الآن إرسال الواجب للمعلم.`
                             : pronunciationResult.status === 'unsupported'
-                              ? 'متصفحك لا يدعم التدقيق التلقائي للنطق — يمكنك إرسال التسجيل للمعلم الآن للمراجعة.'
+                              ? 'تعذر التحقق التلقائي للنطق مؤقتاً — يمكنك إرسال التسجيل للمعلم الآن للمراجعة.'
                               : pronunciationResult.noSpeech
                                 ? 'لم يُسمع صوت واضح في التسجيل، أعد التسجيل وتحدث بوضوح قرب الميكروفون.'
                                 : `نطق غير مطابق تماماً (${pronunciationResult.score}%) — يمكنك إعادة التسجيل مرة أخرى أو إرسال التسجيل الحالي للمعلم الآن.`}

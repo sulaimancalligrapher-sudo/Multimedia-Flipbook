@@ -3,6 +3,12 @@ import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
+  handleAiStatus,
+  handleAiUsage,
+  handleEvaluateAudio,
+} from './api/_aiUsage.ts';
+import { handleMatchingRequest } from './api/_matching.ts';
+import {
   handleAdminRequest,
   handleCheckMedia,
   handleGoogleSheets,
@@ -19,7 +25,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -51,6 +57,22 @@ async function startServer() {
 
   app.all('/api/video', (req, res) => {
     void handleVideoRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/evaluate-audio', (req, res) => {
+    void handleEvaluateAudio(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ai-usage', (req, res) => {
+    void handleAiUsage(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ai-status', (req, res) => {
+    void handleAiStatus(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/matching', (req, res) => {
+    void handleMatchingRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   if (!isProduction) {

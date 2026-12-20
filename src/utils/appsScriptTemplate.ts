@@ -37,8 +37,36 @@ const REGISTRANTS_SHEET = 'ID registrants';
 const VIDEO_QUESTIONS_SHEET = 'فيديو_الأسئلة';
 const VIDEO_ANSWERS_SHEET = 'فيديو_الإجابات';
 const VIDEO_CORRECTIONS_SHEET = 'فيديو_التصحيح';
+const MATCHING_SHEET = 'وصل';
+const MATCHING_ANSWERS_SHEET = 'answers 2';
 
 const SETTINGS_HEADERS = ['key', 'value', 'updatedAt'];
+const SETTINGS_AI_HEADERS = ['aiDateKey', 'aiConfigJson', 'aiDailyJson', 'aiSyncedAt']; // Columns D:G
+
+const MATCHING_HEADERS = [
+  'subjectName',
+  'exerciseNumber',
+  'questionText',
+  'rightWords',
+  'leftWords',
+  'settingsJson',
+  'updatedAt'
+];
+
+const MATCHING_ANSWERS_HEADERS = [
+  'studentId',
+  'studentName',
+  'subjectName',
+  'exerciseNumber',
+  'totalPairs',
+  'correctCount',
+  'wrongCount',
+  'percentage',
+  'formulaString',
+  'completionStatus',
+  'modeDescription',
+  'updatedAt'
+];
 
 const BOOKS_HEADERS = [
   'id',
@@ -494,6 +522,7 @@ function doGet(e) {
         hasHotspotsSheet: Boolean(hotspotsSheet),
         hasRegistrantsSheet: Boolean(ss.getSheetByName(REGISTRANTS_SHEET)),
         hasVideoSheets: Boolean(ss.getSheetByName(VIDEO_QUESTIONS_SHEET)),
+        hasMatchingSheets: Boolean(ss.getSheetByName(MATCHING_SHEET)),
         booksCount: booksSheet ? Math.max(0, booksSheet.getLastRow() - 1) : 0
       });
     }
@@ -561,6 +590,62 @@ function doGet(e) {
       return jsonResponse({ success: true, lessons: readAllVideoLessons(ss) });
     }
 
+    // ---- AI Usage Monitor stored in Settings dedicated columns D:G ----
+    if (action === 'getAiUsageMonitor') {
+      const sheet = ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
+      sheet.getRange(1, 4, 1, 4).setValues([SETTINGS_AI_HEADERS]);
+      const vals = sheet.getRange(2, 4, 1, 4).getValues()[0];
+      return jsonResponse({
+        success: true,
+        location: 'Settings (D:G)',
+        dateKey: String(vals[0] || ''),
+        config: parseJsonSafe(vals[1], null),
+        daily: parseJsonSafe(vals[2], null),
+        syncedAt: String(vals[3] || '')
+      });
+    }
+
+    // ---- Word Matching exercises from ورقة "وصل" ----
+    if (action === 'getMatchingExercises') {
+      const sheet = ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
+      const rows = readSheetObjects(sheet);
+      const bySubject = {};
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const subjName = String(r.subjectName || '').trim();
+        if (!subjName) continue;
+        const exNum = Number(r.exerciseNumber) || 1;
+        const rightArr = String(r.rightWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+        const leftArr = String(r.leftWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+        const pairLen = Math.min(rightArr.length, leftArr.length);
+        const pairs = [];
+        for (let p = 0; p < pairLen; p++) {
+          pairs.push({ id: subjName + '-' + exNum + '-p-' + (p + 1), rightText: rightArr[p], leftText: leftArr[p] });
+        }
+        const cfg = parseJsonSafe(r.settingsJson, {});
+        if (!bySubject[subjName]) {
+          bySubject[subjName] = { id: subjName, subjectName: subjName, exercises: [] };
+        }
+        bySubject[subjName].exercises.push({
+          id: subjName + '-' + exNum,
+          exerciseNumber: exNum,
+          questionText: String(r.questionText || ''),
+          pairs: pairs,
+          inputMode: cfg.inputMode === 'voice_only' ? 'voice_only' : 'both',
+          durationSeconds: Number(cfg.durationSeconds) || 0,
+          lockOnMistake: Boolean(cfg.lockOnMistake),
+          showMistakeFeedback: cfg.showMistakeFeedback !== false,
+          allowRetry: cfg.allowRetry !== false,
+          maxRetries: cfg.maxRetries !== undefined ? Number(cfg.maxRetries) : 3
+        });
+      }
+      const subjects = Object.keys(bySubject).map(function (k) {
+        bySubject[k].exercises.sort(function (a, b) { return a.exerciseNumber - b.exerciseNumber; });
+        return bySubject[k];
+      });
+      return jsonResponse({ success: true, subjects: subjects });
+    }
+
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -584,14 +669,17 @@ function doPost(e) {
         const migrated = parseAllHotspotsMap(hsSheet);
         writeAllHorizontalHotspots(hsSheet, migrated);
       }
-      ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
+      const sSheet = ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
+      sSheet.getRange(1, 4, 1, 4).setValues([SETTINGS_AI_HEADERS]);
       ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
       ensureSheet(ss, VIDEO_QUESTIONS_SHEET, VIDEO_QUESTIONS_HEADERS);
       ensureSheet(ss, VIDEO_ANSWERS_SHEET, VIDEO_ANSWERS_HEADERS);
       ensureSheet(ss, VIDEO_CORRECTIONS_SHEET, VIDEO_CORRECTIONS_HEADERS);
+      ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
+      ensureSheet(ss, MATCHING_ANSWERS_SHEET, MATCHING_ANSWERS_HEADERS);
       return jsonResponse({
         success: true,
-        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings, ID registrants, فيديو_الأسئلة, فيديو_الإجابات, فيديو_التصحيح)'
+        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings مع أعمدة D:G لمراقب الذكاء، ID registrants، فيديو_*، وصل، answers 2)'
       });
     }
 
@@ -608,11 +696,27 @@ function doPost(e) {
         ['socialLinksJson', JSON.stringify(Array.isArray(settings.socialLinks) ? settings.socialLinks : []), now],
         ['updatedAt', now, now]
       ];
-      if (sheet.getLastRow() > 1) {
-        sheet.deleteRows(2, sheet.getLastRow() - 1);
+      // Update columns A:C ONLY so AI Usage Monitor in columns D:G is never wiped!
+      const clearRows = Math.max(sheet.getLastRow(), entries.length + 1) - 1;
+      if (clearRows > 0) {
+        sheet.getRange(2, 1, clearRows, 3).clearContent();
       }
-      sheet.getRange(2, 1, entries.length, SETTINGS_HEADERS.length).setValues(entries);
+      sheet.getRange(2, 1, entries.length, 3).setValues(entries);
       return jsonResponse({ success: true, settings: readSettingsObject(ss) });
+    }
+
+    // ---- AI Usage Monitor write to Settings columns D:G ----
+    if (action === 'saveAiUsageMonitor') {
+      const sheet = ensureSheet(ss, SETTINGS_SHEET, SETTINGS_HEADERS);
+      sheet.getRange(1, 4, 1, 4).setValues([SETTINGS_AI_HEADERS]);
+      const now = String(body.syncedAt || new Date().toISOString());
+      sheet.getRange(2, 4, 1, 4).setValues([[
+        String(body.dateKey || ''),
+        JSON.stringify(body.config || {}),
+        JSON.stringify(body.daily || {}),
+        now
+      ]]);
+      return jsonResponse({ success: true, location: 'Settings (D:G)', syncedAt: now });
     }
 
     if (action === 'saveBook') {
@@ -955,6 +1059,186 @@ function doPost(e) {
           ? 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1600'
           : 'https://drive.google.com/uc?export=download&id=' + fileId
       });
+    }
+
+    // ---- Word Matching CRUD ("وصل" & "answers 2") ----
+    if (action === 'saveMatchingExercise') {
+      const subjName = String(body.subjectName || '').trim();
+      const ex = body.exercise || {};
+      const exNum = Number(ex.exerciseNumber) || 1;
+      const pairs = Array.isArray(ex.pairs) ? ex.pairs : [];
+      if (!subjName || pairs.length === 0) {
+        return jsonResponse({ success: false, error: 'اسم الموضوع والأزواج مطلوبة' });
+      }
+      const sheet = ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
+      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
+      const rightWords = pairs.map(function (p) { return String(p.rightText || '').trim(); }).filter(Boolean).join(' | ');
+      const leftWords = pairs.map(function (p) { return String(p.leftText || '').trim(); }).filter(Boolean).join(' | ');
+      const settingsJson = JSON.stringify({
+        inputMode: ex.inputMode === 'voice_only' ? 'voice_only' : 'both',
+        durationSeconds: Number(ex.durationSeconds) || 0,
+        lockOnMistake: Boolean(ex.lockOnMistake),
+        showMistakeFeedback: ex.showMistakeFeedback !== false,
+        allowRetry: ex.allowRetry !== false,
+        maxRetries: ex.maxRetries !== undefined ? Number(ex.maxRetries) : 3
+      });
+      upsertRowByKeys(
+        sheet,
+        headers,
+        [
+          { header: 'subjectName', value: subjName },
+          { header: 'exerciseNumber', value: String(exNum) }
+        ],
+        {
+          subjectName: subjName,
+          exerciseNumber: exNum,
+          questionText: String(ex.questionText || ''),
+          rightWords: rightWords,
+          leftWords: leftWords,
+          settingsJson: settingsJson,
+          updatedAt: new Date().toISOString()
+        }
+      );
+      const allRows = readSheetObjects(sheet);
+      const bySubject = {};
+      for (let i = 0; i < allRows.length; i++) {
+        const r = allRows[i];
+        const sn = String(r.subjectName || '').trim();
+        if (!sn) continue;
+        const en = Number(r.exerciseNumber) || 1;
+        const rArr = String(r.rightWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+        const lArr = String(r.leftWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+        const pl = Math.min(rArr.length, lArr.length);
+        const ps = [];
+        for (let p = 0; p < pl; p++) ps.push({ id: sn + '-' + en + '-p-' + (p + 1), rightText: rArr[p], leftText: lArr[p] });
+        const cfg = parseJsonSafe(r.settingsJson, {});
+        if (!bySubject[sn]) bySubject[sn] = { id: sn, subjectName: sn, exercises: [] };
+        bySubject[sn].exercises.push({
+          id: sn + '-' + en,
+          exerciseNumber: en,
+          questionText: String(r.questionText || ''),
+          pairs: ps,
+          inputMode: cfg.inputMode === 'voice_only' ? 'voice_only' : 'both',
+          durationSeconds: Number(cfg.durationSeconds) || 0,
+          lockOnMistake: Boolean(cfg.lockOnMistake),
+          showMistakeFeedback: cfg.showMistakeFeedback !== false,
+          allowRetry: cfg.allowRetry !== false,
+          maxRetries: cfg.maxRetries !== undefined ? Number(cfg.maxRetries) : 3
+        });
+      }
+      return jsonResponse({
+        success: true,
+        subjects: Object.keys(bySubject).map(function (k) {
+          bySubject[k].exercises.sort(function (a, b) { return a.exerciseNumber - b.exerciseNumber; });
+          return bySubject[k];
+        })
+      });
+    }
+
+    if (action === 'deleteMatchingExercise') {
+      const subjName = String(body.subjectName || '').trim();
+      const exNum = String(body.exerciseNumber || '').trim();
+      const sheet = ensureSheet(ss, MATCHING_SHEET, MATCHING_HEADERS);
+      const data = sheet.getDataRange().getValues();
+      const headers = data[0].map(String);
+      const sCol = Math.max(0, headers.indexOf('subjectName'));
+      const eCol = Math.max(1, headers.indexOf('exerciseNumber'));
+      for (let i = data.length - 1; i >= 1; i--) {
+        if (String(data[i][sCol]).trim() === subjName && String(data[i][eCol]).trim() === exNum) {
+          sheet.deleteRow(i + 1);
+        }
+      }
+      const allRows = readSheetObjects(sheet);
+      const bySubject = {};
+      for (let i = 0; i < allRows.length; i++) {
+        const r = allRows[i];
+        const sn = String(r.subjectName || '').trim();
+        if (!sn) continue;
+        const en = Number(r.exerciseNumber) || 1;
+        const rArr = String(r.rightWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+        const lArr = String(r.leftWords || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+        const pl = Math.min(rArr.length, lArr.length);
+        const ps = [];
+        for (let p = 0; p < pl; p++) ps.push({ id: sn + '-' + en + '-p-' + (p + 1), rightText: rArr[p], leftText: lArr[p] });
+        const cfg = parseJsonSafe(r.settingsJson, {});
+        if (!bySubject[sn]) bySubject[sn] = { id: sn, subjectName: sn, exercises: [] };
+        bySubject[sn].exercises.push({
+          id: sn + '-' + en,
+          exerciseNumber: en,
+          questionText: String(r.questionText || ''),
+          pairs: ps,
+          inputMode: cfg.inputMode === 'voice_only' ? 'voice_only' : 'both',
+          durationSeconds: Number(cfg.durationSeconds) || 0,
+          lockOnMistake: Boolean(cfg.lockOnMistake),
+          showMistakeFeedback: cfg.showMistakeFeedback !== false,
+          allowRetry: cfg.allowRetry !== false,
+          maxRetries: cfg.maxRetries !== undefined ? Number(cfg.maxRetries) : 3
+        });
+      }
+      return jsonResponse({
+        success: true,
+        subjects: Object.keys(bySubject).map(function (k) {
+          bySubject[k].exercises.sort(function (a, b) { return a.exerciseNumber - b.exerciseNumber; });
+          return bySubject[k];
+        })
+      });
+    }
+
+    if (action === 'getMatchingAnswers') {
+      const filterStudent = String(body.studentId || '').trim();
+      const sheet = ensureSheet(ss, MATCHING_ANSWERS_SHEET, MATCHING_ANSWERS_HEADERS);
+      const rows = readSheetObjects(sheet);
+      const history = rows
+        .map(function (r) {
+          return {
+            studentId: String(r.studentId || '').trim(),
+            studentName: String(r.studentName || '').trim(),
+            subjectName: String(r.subjectName || '').trim(),
+            exerciseNumber: Number(r.exerciseNumber) || 1,
+            totalPairs: Number(r.totalPairs) || 0,
+            correctCount: Number(r.correctCount) || 0,
+            wrongCount: Number(r.wrongCount) || 0,
+            percentage: Number(r.percentage) || 0,
+            formulaString: String(r.formulaString || ''),
+            completionStatus: String(r.completionStatus || ''),
+            modeDescription: String(r.modeDescription || ''),
+            updatedAt: String(r.updatedAt || '')
+          };
+        })
+        .filter(function (h) { return !filterStudent || h.studentId === filterStudent; })
+        .reverse();
+      return jsonResponse({ success: true, history: history });
+    }
+
+    if (action === 'submitMatchingAnswer') {
+      const studentId = String(body.studentId || '').trim();
+      const subjectName = String(body.subjectName || '').trim();
+      const exerciseNumber = Number(body.exerciseNumber) || 1;
+      if (!studentId || !subjectName) {
+        return jsonResponse({ success: false, error: 'بيانات المشترك والموضوع مطلوبة' });
+      }
+      const sheet = ensureSheet(ss, MATCHING_ANSWERS_SHEET, MATCHING_ANSWERS_HEADERS);
+      const completed = Number(body.completedCountInSubject) || 1;
+      const totalEx = Math.max(1, Number(body.totalExercisesInSubject) || 1);
+      const overallPct = Number(body.overallPercentage) || Number(body.percentage) || 0;
+      const completionStatus = completed >= totalEx
+        ? 'مكتمل (' + completed + ' من ' + totalEx + ' تمارين) - النسبة: ' + overallPct + '%'
+        : 'جاري الإنجاز (' + completed + ' من ' + totalEx + ' تمارين) - النسبة التراكمية: ' + overallPct + '%';
+      sheet.appendRow([
+        studentId,
+        String(body.studentName || ''),
+        subjectName,
+        exerciseNumber,
+        Number(body.totalPairs) || 0,
+        Number(body.correctCount) || 0,
+        Number(body.wrongCount) || 0,
+        Number(body.percentage) || 0,
+        String(body.formulaString || ''),
+        completionStatus,
+        String(body.modeDescription || ''),
+        new Date().toISOString()
+      ]);
+      return jsonResponse({ success: true, completionStatus: completionStatus });
     }
 
     return jsonResponse({ success: false, error: 'Unknown POST action: ' + action });

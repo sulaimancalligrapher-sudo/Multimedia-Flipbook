@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
+  Activity,
   AlertTriangle,
   BookPlus,
   Check,
@@ -13,6 +14,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Puzzle,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -25,6 +27,7 @@ import type {
   BookSummary,
   FlipbookConfig,
   HotspotItem,
+  MatchingLessonSubject,
   ReadingDirection,
   SiteSettings,
   SocialIconKey,
@@ -53,9 +56,12 @@ import {
   uploadMediaToDrive,
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
+import { fetchMatchingSubjects } from '../utils/matchingClient';
 import { fetchVideoLessons } from '../utils/videoClient';
+import AiUsageMonitorPanel from './AiUsageMonitorPanel';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
+import MatchingAdminTab from './MatchingAdminTab';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
 import SubscribersAdminTab from './SubscribersAdminTab';
@@ -123,7 +129,7 @@ interface AdminWorkspaceProps {
   onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'subscribers' | 'video' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'subscribers' | 'video' | 'matching' | 'ai' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -181,6 +187,7 @@ export default function AdminWorkspace({
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
   const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
+  const [matchingSubjects, setMatchingSubjects] = useState<MatchingLessonSubject[]>([]);
   const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
   const [pdfCheckResult, setPdfCheckResult] = useState<{
     ok: boolean;
@@ -298,6 +305,13 @@ export default function AdminWorkspace({
       void fetchVideoLessons()
         .then((res) => {
           if (res.success) setVideoLessons(res.lessons);
+        })
+        .catch(() => {
+          // ignore
+        });
+      void fetchMatchingSubjects()
+        .then((res) => {
+          if (res.success) setMatchingSubjects(res.subjects);
         })
         .catch(() => {
           // ignore
@@ -934,6 +948,30 @@ export default function AdminWorkspace({
             </button>
             <button
               type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('matching'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'matching'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Puzzle className="w-3.5 h-3.5" />
+              <span>مطابقة الكلمات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('ai'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'ai'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>مراقب الذكاء</span>
+            </button>
+            <button
+              type="button"
               onClick={() => runWithUnsavedGuard(() => setTab('display'))}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'display'
@@ -1493,6 +1531,7 @@ export default function AdminWorkspace({
                 renderedPages={mergedRendered}
                 hotspots={activeConfig.hotspots}
                 videoLessons={videoLessons}
+                matchingSubjects={matchingSubjects}
                 onPageChange={setEditorPage}
                 onAddHotspot={(spot) => handleEditorHotspotsChange([...activeConfig.hotspots, spot])}
                 onUpdateHotspot={(updated) =>
@@ -1533,6 +1572,24 @@ export default function AdminWorkspace({
             onNotice={(type, text) => setStatusBanner({ type, text })}
             onLessonsUpdated={setVideoLessons}
             onUploadMedia={handleUploadMediaFromEditor}
+          />
+        )}
+
+        {/* TAB: WORD MATCHING (وصل / answers 2) */}
+        {tab === 'matching' && adminToken && (
+          <MatchingAdminTab
+            adminToken={adminToken}
+            onSessionExpired={handleSessionExpired}
+            onSubjectsUpdated={setMatchingSubjects}
+            onUploadMedia={handleUploadMediaFromEditor}
+          />
+        )}
+
+        {/* TAB: AI USAGE MONITOR & FALLBACK */}
+        {tab === 'ai' && adminToken && (
+          <AiUsageMonitorPanel
+            adminToken={adminToken}
+            onSessionExpired={handleSessionExpired}
           />
         )}
 
@@ -1885,7 +1942,7 @@ export default function AdminWorkspace({
                     onClick={() => void handleInitSheets()}
                     className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                   >
-                    تهيئة جميع أوراق النظام (الكتب، المشتركين، الفيديو التفاعلي)
+                    تهيئة جميع أوراق النظام (الكتب، المشتركين، الفيديو، المطابقة، مراقب الذكاء)
                   </button>
                 </div>
               </div>
@@ -2003,6 +2060,7 @@ export default function AdminWorkspace({
         key={previewHotspot?.id || 'admin-preview'}
         hotspot={previewHotspot}
         videoLessons={videoLessons}
+        matchingSubjects={matchingSubjects}
         adminToken={adminToken}
         onClose={() => setPreviewHotspot(null)}
       />
