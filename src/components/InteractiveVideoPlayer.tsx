@@ -166,6 +166,32 @@ function formatTime(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function sanitizeDriveFilePart(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60);
+}
+
+function buildHomeworkFileName(
+  kind: 'image' | 'audio',
+  subscriber: SubscriberProfile | null | undefined,
+  lesson: VideoLesson,
+  ext: string
+): string {
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const kindLabel = kind === 'image' ? 'صورة' : 'صوت';
+  const namePart = sanitizeDriveFilePart(subscriber?.name || 'مشترك');
+  const idPart = sanitizeDriveFilePart(subscriber?.id || '0');
+  const lessonPart = sanitizeDriveFilePart(lesson.title || lesson.id);
+  return `${kindLabel}_${namePart}_${idPart}_${dateStr}_${lessonPart}.${ext}`;
+}
+
 function isMobileOrTabletDevice(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
@@ -256,6 +282,9 @@ export default function InteractiveVideoPlayer({
   });
   const [correction, setCorrection] = useState<VideoCorrectionEntry | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [loadingProgress, setLoadingProgress] = useState<boolean>(() =>
+    Boolean(subscriberToken || adminToken)
+  );
   const [refreshingSync, setRefreshingSync] = useState(false);
   const [showCorrections, setShowCorrections] = useState(false);
   const [zoomedImg, setZoomedImg] = useState<string | null>(null);
@@ -407,29 +436,36 @@ export default function InteractiveVideoPlayer({
   }, [progress]);
 
   const loadProgress = useCallback(async () => {
-    if (!subscriberToken && !adminToken) return;
-    const res = await fetchVideoProgress(subscriberToken, adminToken);
-    if (!res.success) return;
-    const found = res.answers.find((a) => a.lessonId === lesson.id);
-    if (found) {
-      const merged: VideoStudentProgress = {
-        lessonId: lesson.id,
-        topic: found.topic || lesson.topic,
-        title: found.title || lesson.title,
-        completed: found.completed || '',
-        videoScore: Number(found.videoScore) || 0,
-        explainAudioScore: Number(found.explainAudioScore) || 0,
-        answeredQuestions: found.answeredQuestions || {},
-        retryResetCount: found.retryResetCount ?? lesson.retryCount,
-        imageLink: found.imageLink,
-        recordingLink: found.recordingLink,
-        updatedAt: found.updatedAt,
-      };
-      setProgress(merged);
-      Object.keys(merged.answeredQuestions).forEach((k) => triggeredKeysRef.current.add(k));
+    if (!subscriberToken && !adminToken) {
+      setLoadingProgress(false);
+      return;
     }
-    const corr = res.corrections.find((c) => c.lessonTitle.trim() === lesson.title.trim());
-    setCorrection(corr || null);
+    try {
+      const res = await fetchVideoProgress(subscriberToken, adminToken);
+      if (!res.success) return;
+      const found = res.answers.find((a) => a.lessonId === lesson.id);
+      if (found) {
+        const merged: VideoStudentProgress = {
+          lessonId: lesson.id,
+          topic: found.topic || lesson.topic,
+          title: found.title || lesson.title,
+          completed: found.completed || '',
+          videoScore: Number(found.videoScore) || 0,
+          explainAudioScore: Number(found.explainAudioScore) || 0,
+          answeredQuestions: found.answeredQuestions || {},
+          retryResetCount: found.retryResetCount ?? lesson.retryCount,
+          imageLink: found.imageLink,
+          recordingLink: found.recordingLink,
+          updatedAt: found.updatedAt,
+        };
+        setProgress(merged);
+        Object.keys(merged.answeredQuestions).forEach((k) => triggeredKeysRef.current.add(k));
+      }
+      const corr = res.corrections.find((c) => c.lessonTitle.trim() === lesson.title.trim());
+      setCorrection(corr || null);
+    } finally {
+      setLoadingProgress(false);
+    }
   }, [adminToken, lesson.id, lesson.retryCount, lesson.title, lesson.topic, subscriberToken]);
 
   // Reset state when switching lesson
@@ -452,6 +488,7 @@ export default function InteractiveVideoPlayer({
     setStatusNotice(null);
     setImageFeedback(null);
     setAudioFeedback(null);
+    setLoadingProgress(Boolean(subscriberToken || adminToken));
     setActiveTab(isStandaloneImage ? 'image' : isStandaloneAudio ? 'audio' : 'study');
     setProgress({
       lessonId: lesson.id,
@@ -464,7 +501,17 @@ export default function InteractiveVideoPlayer({
       retryResetCount: lesson.retryCount,
     });
     void loadProgress().catch(() => {});
-  }, [lesson.id, lesson.retryCount, lesson.title, lesson.topic, loadProgress]);
+  }, [
+    adminToken,
+    isStandaloneAudio,
+    isStandaloneImage,
+    lesson.id,
+    lesson.retryCount,
+    lesson.title,
+    lesson.topic,
+    loadProgress,
+    subscriberToken,
+  ]);
 
   // Track fullscreen & mobile/tablet orientation changes (matching spoke-2, video mode only)
   useEffect(() => {
@@ -1052,14 +1099,14 @@ export default function InteractiveVideoPlayer({
       const res = await uploadVideoHomework(
         subscriberToken,
         resBlob,
-        `hw-img-${subscriber?.id || 's'}-${lesson.id}-${Date.now()}.${ext}`,
+        buildHomeworkFileName('image', subscriber, lesson, ext),
         capturedImageMime
       );
       if (res.success && res.url) {
-        setProgress((prev) => ({ ...prev, imageLink: res.url }));
-        await persistProgressSnapshot({ imageLink: res.url });
-        setCapturedImageData(null);
         if (isRetryUnlocked) setRetryImageReplaced(true);
+        setProgress((prev) => ({ ...prev, imageLink: res.url }));
+        setCapturedImageData(null);
+        await persistProgressSnapshot({ imageLink: res.url });
         setImageFeedback({
           ok: true,
           text: 'تم رفع صورة الواجب وحفظها بنجاح! (تم قفل الإرسال)',
@@ -1294,17 +1341,17 @@ export default function InteractiveVideoPlayer({
       const res = await uploadVideoHomework(
         subscriberToken,
         recordedAudioBlob,
-        `hw-audio-${subscriber?.id || 's'}-${lesson.id}-${Date.now()}.${ext}`,
+        buildHomeworkFileName('audio', subscriber, lesson, ext),
         recordedAudioBlob.type || 'audio/webm'
       );
       if (res.success && res.url) {
+        if (isRetryUnlocked) setRetryAudioReplaced(true);
         setProgress((prev) => ({ ...prev, recordingLink: res.url }));
-        await persistProgressSnapshot({ recordingLink: res.url });
         setRecordedAudioBlob(null);
         setRecordedAudioUrl(null);
         setPronunciationResult(null);
         setLiveTranscript('');
-        if (isRetryUnlocked) setRetryAudioReplaced(true);
+        await persistProgressSnapshot({ recordingLink: res.url });
         setAudioFeedback({
           ok: true,
           text: 'تم رفع التسجيل الصوتي وحفظه بنجاح! (تم قفل الإرسال)',
@@ -1366,7 +1413,8 @@ export default function InteractiveVideoPlayer({
 
   return (
     <div dir="rtl" className="p-3 sm:p-5 space-y-4">
-      {/* Top Action Bar (matching spoke-2 order) */}
+      {/* Top Action Bar (full interactive video mode only) */}
+      {isFullVideoMode && (
       <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-white rounded-2xl border border-slate-200 shadow-xs">
         <div className="flex flex-col min-w-0 pr-1">
           {lesson.topic && (
@@ -1409,13 +1457,14 @@ export default function InteractiveVideoPlayer({
             </button>
           )}
 
-          {isFullVideoMode && totalQsCount > 0 && (
+          {totalQsCount > 0 && (
             <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-extrabold text-slate-800 whitespace-nowrap font-mono">
               الأسئلة: {answeredCount}/{totalQsCount} • {progress.videoScore}%
             </div>
           )}
         </div>
       </div>
+      )}
 
       {!subscriber && (
         <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
@@ -1440,8 +1489,8 @@ export default function InteractiveVideoPlayer({
         </div>
       )}
 
-      {/* Teacher Correction Drawer */}
-      {showCorrections && (
+      {/* Teacher Correction Drawer (full mode only) */}
+      {isFullVideoMode && showCorrections && (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
@@ -2033,14 +2082,19 @@ export default function InteractiveVideoPlayer({
                 <h4 className="text-base font-extrabold text-slate-900">
                   {lesson.uploadTitle || 'تسليم واجب الصورة'}
                 </h4>
-                {!isImageLocked && (
+                {!loadingProgress && !isImageLocked && (
                   <p className="text-xs text-slate-500 mt-0.5">
                     التقط صورة واضحة لواجبك مباشرة عبر الكاميرا أو اختر صورة من جهازك.
                   </p>
                 )}
               </div>
 
-              {isImageLocked ? (
+              {loadingProgress ? (
+                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center gap-2.5 text-sm font-bold text-slate-600">
+                  <Loader2 className="w-5 h-5 animate-spin text-indigo-600 shrink-0" />
+                  <span>جارٍ التحقق من حالة التسليم...</span>
+                </div>
+              ) : isImageLocked ? (
                 <div className="p-3.5 rounded-2xl bg-emerald-100/80 border border-emerald-300 text-xs sm:text-sm font-extrabold text-emerald-900 flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
                   <span>تم تسليم صورة الواجب وحفظها بنجاح ✓ (الإرسال مقفل)</span>
@@ -2054,12 +2108,13 @@ export default function InteractiveVideoPlayer({
                   )}
 
                   {/* Side-by-side Live Camera & Upload Buttons (matching spoke-2) */}
-                  <div className="grid grid-cols-2 gap-3 max-w-sm">
+                  <div className={`grid grid-cols-2 gap-3 max-w-sm ${uploadingImage ? 'pointer-events-none opacity-60' : ''}`}>
                     {!isCameraOpen ? (
                       <button
                         type="button"
+                        disabled={uploadingImage}
                         onClick={() => void startCamera(cameraFacing)}
-                        className="h-16 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white flex flex-col items-center justify-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer"
+                        className="h-16 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white flex flex-col items-center justify-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer disabled:opacity-50"
                       >
                         <Camera className="w-6 h-6" />
                         <span className="text-[11px] font-bold">فتح الكاميرا</span>
@@ -2067,8 +2122,9 @@ export default function InteractiveVideoPlayer({
                     ) : (
                       <button
                         type="button"
+                        disabled={uploadingImage}
                         onClick={stopCamera}
-                        className="h-16 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white flex flex-col items-center justify-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer"
+                        className="h-16 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white flex flex-col items-center justify-center gap-1 shadow-xs transition-transform active:scale-95 cursor-pointer disabled:opacity-50"
                       >
                         <X className="w-6 h-6" />
                         <span className="text-[11px] font-bold">إغلاق الكاميرا</span>
@@ -2081,6 +2137,7 @@ export default function InteractiveVideoPlayer({
                       <input
                         type="file"
                         accept="image/*"
+                        disabled={uploadingImage}
                         onChange={handleImageFileUpload}
                         className="hidden"
                       />
@@ -2090,7 +2147,7 @@ export default function InteractiveVideoPlayer({
               )}
 
               {/* Live Camera Viewport */}
-              {!isImageLocked && isCameraOpen && (
+              {!loadingProgress && !isImageLocked && isCameraOpen && (
                 <div className="rounded-2xl overflow-hidden bg-black border border-slate-800 max-w-lg">
                   <video
                     ref={cameraVideoRef}
@@ -2101,20 +2158,22 @@ export default function InteractiveVideoPlayer({
                   <div className="p-3 bg-slate-900 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
+                      disabled={uploadingImage}
                       onClick={() => {
                         const next = cameraFacing === 'environment' ? 'user' : 'environment';
                         setCameraFacing(next);
                         void startCamera(next);
                       }}
-                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <SwitchCamera className="w-4 h-4" />
                       <span>تبديل الكاميرا</span>
                     </button>
                     <button
                       type="button"
+                      disabled={uploadingImage}
                       onClick={captureCameraSnapshot}
-                      className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                      className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Camera className="w-4 h-4" />
                       <span>التقاط الصورة</span>
@@ -2124,7 +2183,7 @@ export default function InteractiveVideoPlayer({
               )}
 
               {/* Pending Image Preview */}
-              {!isImageLocked && capturedImageData && (
+              {!loadingProgress && !isImageLocked && capturedImageData && (
                 <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 max-w-lg">
                   <img
                     src={capturedImageData}
@@ -2134,8 +2193,9 @@ export default function InteractiveVideoPlayer({
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
+                      disabled={uploadingImage}
                       onClick={() => setCapturedImageData(null)}
-                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
                     >
                       إلغاء
                     </button>
@@ -2143,7 +2203,7 @@ export default function InteractiveVideoPlayer({
                       type="button"
                       disabled={uploadingImage}
                       onClick={() => void handleUploadImageHomework()}
-                      className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-2 cursor-pointer disabled:opacity-70"
+                      className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {uploadingImage ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -2193,7 +2253,7 @@ export default function InteractiveVideoPlayer({
             <div className="space-y-4">
               <div>
                 <h4 className="text-base font-extrabold text-slate-900">تسجيل الواجب الصوتي</h4>
-                {!isAudioLocked && (
+                {!loadingProgress && !isAudioLocked && (
                   <p className="text-xs text-slate-500 mt-0.5">
                     الحد الأقصى للتسجيل: {lesson.maxRecordingTime || 60} ثانية
                   </p>
@@ -2201,7 +2261,7 @@ export default function InteractiveVideoPlayer({
               </div>
 
               {/* Prompt Card (shown in BOTH free mode if prompt set and verify mode) */}
-              {(lesson.audioHomeworkPrompt?.trim() || isAudioVerifyMode) && !isAudioLocked && (
+              {!loadingProgress && (lesson.audioHomeworkPrompt?.trim() || isAudioVerifyMode) && !isAudioLocked && (
                 <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2 max-w-xl">
                   {lesson.audioHomeworkPrompt?.trim() && (
                     <div className="text-xs sm:text-sm font-bold text-amber-950">
@@ -2226,7 +2286,12 @@ export default function InteractiveVideoPlayer({
                 </div>
               )}
 
-              {isAudioLocked ? (
+              {loadingProgress ? (
+                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center gap-2.5 text-sm font-bold text-slate-600">
+                  <Loader2 className="w-5 h-5 animate-spin text-indigo-600 shrink-0" />
+                  <span>جارٍ التحقق من حالة التسليم...</span>
+                </div>
+              ) : isAudioLocked ? (
                 <div className="p-3.5 rounded-2xl bg-emerald-100/80 border border-emerald-300 text-xs sm:text-sm font-extrabold text-emerald-900 flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
                   <span>تم تسليم الواجب الصوتي وحفظه بنجاح ✓ (الإرسال مقفل)</span>
@@ -2338,7 +2403,7 @@ export default function InteractiveVideoPlayer({
               )}
 
               {/* Recorded Audio Preview + Verification Result */}
-              {!isAudioLocked && recordedAudioUrl && (
+              {!loadingProgress && !isAudioLocked && recordedAudioUrl && (
                 <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 max-w-lg">
                   <audio controls src={recordedAudioUrl} className="w-full h-10" />
 
