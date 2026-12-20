@@ -8,13 +8,15 @@ import {
   Layers,
   Maximize2,
   Minimize2,
+  MonitorPlay,
   Play,
   RotateCcw,
   RotateCw,
   X,
 } from 'lucide-react';
-import type { HotspotItem } from '../types/flipbook';
+import type { HotspotItem, SubscriberProfile } from '../types/flipbook';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
+import { buildSpokeExerciseUrl, buildSpokeVideoUrl } from '../utils/spokeLinks';
 import Model3DViewer, {
   type Model3DLoadingState,
   type Model3DViewerHandle,
@@ -24,6 +26,8 @@ import ResilientImage from './ResilientImage';
 interface HotspotModalProps {
   hotspot: HotspotItem | null;
   onClose: () => void;
+  spokeAppUrl?: string;
+  subscriber?: SubscriberProfile | null;
 }
 
 const EXERCISE_TYPE_LABELS: Record<string, string> = {
@@ -35,12 +39,17 @@ const EXERCISE_TYPE_LABELS: Record<string, string> = {
   custom: 'رابط تمرين مخصص',
 };
 
-export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
+export default function HotspotModal({
+  hotspot,
+  onClose,
+  spokeAppUrl,
+  subscriber,
+}: HotspotModalProps) {
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [workingImageUrls, setWorkingImageUrls] = useState<Record<number, string>>({});
   const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
   const [audioError, setAudioError] = useState(false);
-  const [exerciseToast, setExerciseToast] = useState<string | null>(null);
+  const [inlineSpokeUrl, setInlineSpokeUrl] = useState<string | null>(null);
 
   const [transparent3d, setTransparent3d] = useState(true);
   const [autoRotate3d, setAutoRotate3d] = useState(false);
@@ -59,10 +68,25 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
   const resolvedVideo = resolveVideoSource(hotspot?.videoUrl);
   const resolvedAudio = resolveAudioUrl(hotspot?.audioUrl);
   const resolvedModel3d = resolveModel3dSource(hotspot?.model3dUrl);
+  const isSpokeVideoHotspot = hotspot?.kind === 'spoke_video';
+  const spokeVideoUrl = useMemo(
+    () => (isSpokeVideoHotspot ? buildSpokeVideoUrl(spokeAppUrl, subscriber) : null),
+    [isSpokeVideoHotspot, spokeAppUrl, subscriber]
+  );
+  const resolvedExercise = useMemo(
+    () =>
+      hotspot?.exercise
+        ? buildSpokeExerciseUrl(hotspot.exercise, spokeAppUrl, subscriber)
+        : null,
+    [hotspot?.exercise, spokeAppUrl, subscriber]
+  );
+
+  const activeSpokeIframeUrl = inlineSpokeUrl || spokeVideoUrl;
 
   const hasNonGlbMedia = Boolean(
     hotspot &&
-      (images.length > 0 ||
+      (isSpokeVideoHotspot ||
+        images.length > 0 ||
         resolvedVideo ||
         resolvedAudio ||
         (resolvedModel3d && resolvedModel3d.mode === 'iframe'))
@@ -81,7 +105,7 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
     setWorkingImageUrls({});
     setZoomedImageUrl(null);
     setAudioError(false);
-    setExerciseToast(null);
+    setInlineSpokeUrl(null);
     if (!hotspot || !hasNonGlbMedia) {
       setMediaPending(false);
       return;
@@ -108,8 +132,9 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
 
   if (!hotspot) return null;
 
-  const pendingMediaLabel =
-    resolvedModel3d?.mode === 'iframe'
+  const pendingMediaLabel = activeSpokeIframeUrl
+    ? 'جارٍ فتح الفيديو التفاعلي من spoke-2'
+    : resolvedModel3d?.mode === 'iframe'
       ? 'جارٍ تحميل المجسم ثلاثي الأبعاد'
       : resolvedVideo
         ? 'جارٍ تحميل فيديو الشرح'
@@ -135,12 +160,10 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
     onClose();
   };
 
-  const handleExerciseClick = () => {
-    const typeLabel =
-      EXERCISE_TYPE_LABELS[hotspot.exercise?.exerciseType || 'arWriting'] || 'تمرين المنصة';
-    setExerciseToast(
-      `معاينة الربط مع spoke-2: سيتم توجيه الطالب مباشرة إلى (${typeLabel}) للدرس "${hotspot.exercise?.lessonId || 'الافتراضي'}" عند الدمج داخل المنصة.`
-    );
+  const openInlineSpokeFrame = (url: string) => {
+    setMediaPending(true);
+    setInlineSpokeUrl(url);
+    window.setTimeout(() => setMediaPending(false), 5500);
   };
 
   // Touch-blocking full-screen overlay while a hotspot's media is loading
@@ -186,6 +209,93 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
         </div>
       </div>
     ) : null;
+
+  // FULL-HEIGHT EMBEDDED SPOKE-2 WINDOW (unmodified Interactive Video / exercise iframe)
+  if (activeSpokeIframeUrl) {
+    return (
+      <>
+        <div
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hotspot-modal-title"
+          className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 sm:p-4 overscroll-contain"
+        >
+          <div className="flex flex-col flex-1 min-h-0 w-full max-w-6xl mx-auto bg-white sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
+            <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <MonitorPlay className="w-4 h-4 text-sky-600 shrink-0" />
+                <div className="min-w-0">
+                  <h2
+                    id="hotspot-modal-title"
+                    className="text-sm sm:text-base font-bold text-slate-900 truncate"
+                  >
+                    {hotspot.title}
+                  </h2>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    {subscriber
+                      ? `spoke-2 · ${subscriber.name} (#${subscriber.id})`
+                      : 'نافذة spoke-2 التفاعلية'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {inlineSpokeUrl && !isSpokeVideoHotspot && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlineSpokeUrl(null);
+                      setMediaPending(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    رجوع للبطاقة
+                  </button>
+                )}
+                <a
+                  href={activeSpokeIframeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-sky-700 hover:bg-sky-50"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">نافذة مستقلة</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="إغلاق"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {!subscriber && (
+              <div className="shrink-0 px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">
+                وضع المعاينة: عند فتح الكتاب بحساب مشترك ستُمرَّر بياناته تلقائياً لتُسجَّل الإجابات مباشرة في ورقة spoke-2.
+              </div>
+            )}
+
+            <div className="relative flex-1 min-h-0 bg-slate-50">
+              <iframe
+                src={activeSpokeIframeUrl}
+                title={hotspot.title}
+                onLoad={() => setMediaPending(false)}
+                allow="camera; microphone; fullscreen; autoplay; clipboard-write"
+                allowFullScreen
+                className="w-full h-full border-0"
+              />
+            </div>
+          </div>
+        </div>
+
+        {blocking3dLoader}
+      </>
+    );
+  }
 
   // FRAMELESS SEMI-TRANSPARENT 3D VIEWER (Top bar only, book softly visible behind model)
   if (isFrameless3d && resolvedModel3d) {
@@ -538,45 +648,59 @@ export default function HotspotModal({ hotspot, onClose }: HotspotModalProps) {
               </section>
             )}
 
-            {hotspot.exercise && (
+            {hotspot.exercise && resolvedExercise && (
               <section className="p-4 rounded-xl border border-slate-200 bg-slate-900 text-white space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="text-xs text-sky-300 font-medium">
-                      ربط التمرين مع منصة spoke-2
+                      ربط مباشر مع منصة spoke-2
                     </div>
                     <div className="text-base font-bold mt-0.5">{hotspot.exercise.label}</div>
-                    <div className="text-xs text-slate-300 mt-1 font-mono">
-                      {hotspot.exercise.exerciseType}
+                    <div className="text-xs text-slate-300 mt-1">
+                      {EXERCISE_TYPE_LABELS[hotspot.exercise.exerciseType] || hotspot.exercise.exerciseType}
                       {hotspot.exercise.lessonId ? ` · ${hotspot.exercise.lessonId}` : ''}
                     </div>
                   </div>
-                  {hotspot.exercise.url ? (
-                    <a
-                      href={hotspot.exercise.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <span>افتح التمرين</span>
-                      <ExternalLink className="w-4 h-4" />
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleExerciseClick}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <span>افتح التمرين</span>
-                      <ExternalLink className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-                {exerciseToast && (
-                  <div className="p-3 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-200 leading-relaxed">
-                    {exerciseToast}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {resolvedExercise.url && resolvedExercise.isSpokeOrigin && (
+                      <button
+                        type="button"
+                        onClick={() => openInlineSpokeFrame(resolvedExercise.url!)}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <MonitorPlay className="w-4 h-4" />
+                        <span>فتح داخل الكتاب</span>
+                      </button>
+                    )}
+                    {resolvedExercise.url && (
+                      <a
+                        href={resolvedExercise.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap ${
+                          resolvedExercise.isSpokeOrigin
+                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700'
+                            : 'bg-sky-600 hover:bg-sky-500 text-white'
+                        }`}
+                      >
+                        <span>نافذة مستقلة</span>
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    )}
                   </div>
+                </div>
+                {!resolvedExercise.url && (
+                  <p className="text-xs text-amber-300">
+                    لم يتم إضافة رابط صالح لهذا التمرين المخصص بعد.
+                  </p>
                 )}
+                {resolvedExercise.url &&
+                  resolvedExercise.isSpokeOrigin &&
+                  !resolvedExercise.directModeSupported && (
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      سيفتح حسابك في spoke-2 مباشرة لاختيار التمرين المطلوب (بدون تعديل على كود المنصة).
+                    </p>
+                  )}
               </section>
             )}
           </div>

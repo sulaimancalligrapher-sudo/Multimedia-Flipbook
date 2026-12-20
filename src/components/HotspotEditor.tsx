@@ -11,6 +11,7 @@ import {
   Headphones,
   Image as ImageIcon,
   Layers,
+  MonitorPlay,
   Play,
   Plus,
   ShieldCheck,
@@ -35,6 +36,8 @@ function renderPreviewKindIcon(kind: HotspotKind) {
   switch (kind) {
     case 'video':
       return <Play className="w-3 h-3 shrink-0" />;
+    case 'spoke_video':
+      return <MonitorPlay className="w-3 h-3 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3 h-3 shrink-0" />;
     case 'image':
@@ -562,6 +565,7 @@ export default function HotspotEditor({
                   <option value="rich">بطاقة شاملة (صور + صوت + فيديو + 3D)</option>
                   <option value="image">تكبير / صور شرح</option>
                   <option value="video">تشغيل فيديو</option>
+                  <option value="spoke_video">فيديو تفاعلي (spoke-2)</option>
                   <option value="audio">تشغيل صوت</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
                   <option value="exercise">انتقال إلى تمرين</option>
@@ -585,6 +589,21 @@ export default function HotspotEditor({
                 </select>
               </div>
             </div>
+
+            {selectedHotspot.kind === 'spoke_video' && (
+              <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 space-y-1 leading-relaxed">
+                <div className="font-bold flex items-center gap-1.5">
+                  <MonitorPlay className="w-4 h-4 text-sky-700 shrink-0" />
+                  <span>ربط مباشر مع الفيديو التفاعلي في spoke-2</span>
+                </div>
+                <p>
+                  عند نقر المشترك على هذه النقطة ستُفتح نافذة الفيديو التفاعلي من spoke-2 كما هي مع تمرير بيانات حسابه تلقائياً، وتُسجَّل الإجابات مباشرة في ورقة spoke-2 دون أي تعديل على كود المنصة.
+                </p>
+                <p className="text-[11px] text-sky-700">
+                  ملاحظة: لأننا لا نعدّل spoke-2، يختار المشترك الدرس المطلوب من قائمة دروسه داخل نافذة الفيديو.
+                </p>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -878,6 +897,9 @@ export default function HotspotEditor({
                     placeholder="رابط مباشر اختياري (إن وُجد)"
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                   />
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    خيار «الفيديو التفاعلي (video)» يفتح قسم الفيديو مباشرة في spoke-2. بقية الأنواع تفتح حساب المشترك في spoke-2 مباشرة ما لم تضف رابطاً مخصصاً أعلاه.
+                  </p>
                 </div>
               )}
             </div>

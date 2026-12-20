@@ -2006,6 +2006,7 @@ export default function AdminWorkspace({
       <HotspotModal
         key={previewHotspot?.id || 'admin-preview'}
         hotspot={previewHotspot}
+        spokeAppUrl={settingsDraft.spokeAppUrl || undefined}
         onClose={() => setPreviewHotspot(null)}
       />
     </div>

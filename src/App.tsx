@@ -838,6 +838,8 @@ export default function App() {
       <HotspotModal
         key={activeHotspot?.id || 'closed'}
         hotspot={activeHotspot}
+        spokeAppUrl={siteSettings.spokeAppUrl || spokeReturnUrl || DEFAULT_SPOKE_APP_URL}
+        subscriber={subscriber}
         onClose={() => setActiveHotspot(null)}
       />
     </div>

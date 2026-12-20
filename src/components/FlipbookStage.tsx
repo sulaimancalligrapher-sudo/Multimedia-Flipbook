@@ -8,6 +8,7 @@ import {
   Headphones,
   Image as ImageIcon,
   Layers,
+  MonitorPlay,
   Play,
 } from 'lucide-react';
 import type { HotspotItem, HotspotKind, ReadingDirection } from '../types/flipbook';
@@ -28,6 +29,8 @@ function getKindIcon(kind: HotspotKind) {
   switch (kind) {
     case 'video':
       return <Play className="w-3.5 h-3.5 shrink-0" />;
+    case 'spoke_video':
+      return <MonitorPlay className="w-3.5 h-3.5 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3.5 h-3.5 shrink-0" />;
     case 'image':

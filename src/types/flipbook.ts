@@ -1,6 +1,13 @@
 export type ReadingDirection = 'rtl' | 'ltr';
 
-export type HotspotKind = 'rich' | 'image' | 'video' | 'audio' | 'model3d' | 'exercise';
+export type HotspotKind =
+  | 'rich'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'model3d'
+  | 'exercise'
+  | 'spoke_video';
 
 export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';
 
