@@ -39,6 +39,8 @@ const VIDEO_ANSWERS_SHEET = 'فيديو_الإجابات';
 const VIDEO_CORRECTIONS_SHEET = 'فيديو_التصحيح';
 const MATCHING_SHEET = 'وصل';
 const MATCHING_ANSWERS_SHEET = 'answers 2';
+const SCHEDULE_GROUPS_SHEET = 'مجموعات_الجدول';
+const SCHEDULE_DAYS_SHEET = 'الجدول_اليومي';
 
 const SETTINGS_HEADERS = ['key', 'value', 'updatedAt'];
 const SETTINGS_AI_HEADERS = ['aiDateKey', 'aiConfigJson', 'aiDailyJson', 'aiSyncedAt']; // Columns D:G
@@ -250,6 +252,216 @@ function readAllMatchingAnswersGS(ss, filterStudent) {
     }
   }
   return out.reverse();
+}
+
+// =========================================================================
+// Course Programs, Classrooms, Groups & Daily Schedule (exact spoke-2 schema)
+// مجموعات_الجدول (6 cols) & الجدول_اليومي (14 cols)
+// =========================================================================
+function getScheduleGroupsSheetExact(ss) {
+  let sheet = ss.getSheetByName(SCHEDULE_GROUPS_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(SCHEDULE_GROUPS_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = ['ID المجموعة', 'اسم المجموعة', 'الوصف', 'الدروس المختارة JSON', 'تاريخ الإنشاء', 'ID البرنامج'];
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers])
+      .setBackground('#0c3868').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getScheduleDaysSheetExact(ss) {
+  let sheet = ss.getSheetByName(SCHEDULE_DAYS_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(SCHEDULE_DAYS_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = [
+      'معرف اليوم', 'التاريخ', 'نوع اليوم', 'ID المجموعة', 'عنوان مخصص', 'ملاحظات',
+      'إعدادات الجدول JSON', 'ID البرنامج', 'وقت الحصة', 'المدة (دقيقة)',
+      'نمط الحصة', 'رابط البث المباشر', 'مكان الفصل الحضوري', 'ID الفصل'
+    ];
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers])
+      .setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function formatScheduleDateISO(raw, tz) {
+  if (!raw) return '';
+  if (Object.prototype.toString.call(raw) === '[object Date]' && !isNaN(raw.getTime())) {
+    return Utilities.formatDate(raw, tz || 'Asia/Riyadh', 'yyyy-MM-dd');
+  }
+  const s = String(raw).trim();
+  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (m) {
+    return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  }
+  return '';
+}
+
+function parseScheduleGroupIdsGS(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+  }
+  const s = String(raw || '').trim();
+  if (!s) return [];
+  if (s.charAt(0) === '[') {
+    try {
+      const p = JSON.parse(s);
+      if (Array.isArray(p)) return p.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    } catch (e) {}
+  }
+  return s.split(/[,|]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+}
+
+function readCourseScheduleGS(ss) {
+  const gSheet = getScheduleGroupsSheetExact(ss);
+  const dSheet = getScheduleDaysSheetExact(ss);
+  const tz = ss.getSpreadsheetTimeZone() || 'Asia/Riyadh';
+  const groups = [];
+  const days = [];
+  let settings = { lockFutureDays: true, courseTitle: 'جدول الدورة اليومي' };
+  let programs = [];
+  let classrooms = [];
+  let customSchedules = [];
+
+  if (gSheet.getLastRow() > 1) {
+    const gRows = gSheet.getRange(2, 1, gSheet.getLastRow() - 1, Math.max(6, gSheet.getLastColumn())).getValues();
+    for (let i = 0; i < gRows.length; i++) {
+      const r = gRows[i];
+      const gid = String(r[0] || '').trim();
+      const gname = String(r[1] || '').trim();
+      if (!gid && !gname) continue;
+      let lessonsArr = [];
+      try { if (r[3]) lessonsArr = JSON.parse(String(r[3])); } catch (e) {}
+      groups.push({
+        id: gid || ('grp_' + (i + 1)),
+        name: gname || ('مجموعة ' + (i + 1)),
+        description: String(r[2] || '').trim(),
+        lessons: Array.isArray(lessonsArr) ? lessonsArr : [],
+        createdAt: String(r[4] || '').trim(),
+        programId: String(r[5] || '').trim() || 'prog_default'
+      });
+    }
+  }
+
+  if (dSheet.getLastRow() > 1) {
+    const dRows = dSheet.getRange(2, 1, dSheet.getLastRow() - 1, Math.max(14, dSheet.getLastColumn())).getValues();
+    let settingsLoaded = false;
+    for (let j = 0; j < dRows.length; j++) {
+      const dr = dRows[j];
+      if (!settingsLoaded && dr[6]) {
+        try {
+          const parsed = JSON.parse(String(dr[6]));
+          if (parsed && typeof parsed === 'object') {
+            settings = parsed;
+            if (Array.isArray(parsed.programs)) programs = parsed.programs;
+            if (Array.isArray(parsed.classrooms)) classrooms = parsed.classrooms;
+            if (Array.isArray(parsed.customSchedules)) customSchedules = parsed.customSchedules;
+            settingsLoaded = true;
+          }
+        } catch (se) {}
+      }
+      const did = String(dr[0] || '').trim();
+      const dDate = formatScheduleDateISO(dr[1], tz);
+      if (!dDate || did === '__SETTINGS__') continue;
+      const gIds = parseScheduleGroupIdsGS(dr[3]);
+      days.push({
+        id: did || ('day_' + dDate),
+        date: dDate,
+        dayType: String(dr[2] || 'lesson').trim() || 'lesson',
+        groupIds: gIds,
+        groupId: gIds[0] || '',
+        customTitle: String(dr[4] || '').trim(),
+        notes: String(dr[5] || '').trim(),
+        programId: String(dr[7] || '').trim() || 'prog_default',
+        startTime: String(dr[8] || '').trim() || undefined,
+        durationMinutes: (dr[9] !== '' && dr[9] !== null && !isNaN(Number(dr[9])) && Number(dr[9]) > 0) ? Number(dr[9]) : undefined,
+        attendanceMode: String(dr[10] || '').trim() || undefined,
+        liveUrl: String(dr[11] || '').trim() || undefined,
+        classroomLocation: String(dr[12] || '').trim() || undefined,
+        classroomId: String(dr[13] || '').trim() || undefined
+      });
+    }
+  }
+
+  return {
+    groups: groups,
+    days: days,
+    settings: settings,
+    programs: programs,
+    classrooms: classrooms,
+    customSchedules: customSchedules
+  };
+}
+
+function writeCourseScheduleGS(ss, payload) {
+  const gSheet = getScheduleGroupsSheetExact(ss);
+  const dSheet = getScheduleDaysSheetExact(ss);
+  const groups = Array.isArray(payload.groups) ? payload.groups : [];
+  const days = Array.isArray(payload.days) ? payload.days : [];
+  const programs = Array.isArray(payload.programs) ? payload.programs : [];
+  const classrooms = Array.isArray(payload.classrooms) ? payload.classrooms : [];
+  const customSchedules = Array.isArray(payload.customSchedules) ? payload.customSchedules : [];
+  const settings = (payload.settings && typeof payload.settings === 'object') ? payload.settings : {};
+
+  const settingsPayload = Object.assign({}, settings, {
+    programs: programs,
+    classrooms: classrooms,
+    customSchedules: customSchedules
+  });
+  const settingsJson = JSON.stringify(settingsPayload);
+
+  if (gSheet.getLastRow() > 1) {
+    gSheet.getRange(2, 1, gSheet.getLastRow() - 1, Math.max(6, gSheet.getLastColumn())).clearContent();
+  }
+  if (groups.length > 0) {
+    const gValues = groups.map(function (g, idx) {
+      return [
+        String(g.id || ('grp_' + (idx + 1))),
+        String(g.name || ''),
+        String(g.description || ''),
+        JSON.stringify(Array.isArray(g.lessons) ? g.lessons : []),
+        String(g.createdAt || ''),
+        String(g.programId || 'prog_default')
+      ];
+    });
+    gSheet.getRange(2, 1, gValues.length, 6).setValues(gValues);
+  }
+
+  if (dSheet.getLastRow() > 1) {
+    dSheet.getRange(2, 1, dSheet.getLastRow() - 1, Math.max(14, dSheet.getLastColumn())).clearContent();
+  }
+  const dValues = [];
+  if (days.length > 0) {
+    for (let j = 0; j < days.length; j++) {
+      const d = days[j];
+      const gIds = parseScheduleGroupIdsGS(d.groupIds || d.groupId);
+      dValues.push([
+        String(d.id || ('day_' + d.date)),
+        String(d.date || ''),
+        String(d.dayType || 'lesson'),
+        JSON.stringify(gIds),
+        String(d.customTitle || ''),
+        String(d.notes || ''),
+        j === 0 ? settingsJson : '',
+        String(d.programId || 'prog_default'),
+        String(d.startTime || ''),
+        d.durationMinutes ? Number(d.durationMinutes) : '',
+        String(d.attendanceMode || ''),
+        String(d.liveUrl || ''),
+        String(d.classroomLocation || ''),
+        String(d.classroomId || '')
+      ]);
+    }
+  } else {
+    dValues.push(['__SETTINGS__', '', '', '', '', '', settingsJson, '', '', '', '', '', '', '']);
+  }
+  dSheet.getRange(2, 1, dValues.length, 14).setValues(dValues);
 }
 
 const BOOKS_HEADERS = [
@@ -707,6 +919,7 @@ function doGet(e) {
         hasRegistrantsSheet: Boolean(ss.getSheetByName(REGISTRANTS_SHEET)),
         hasVideoSheets: Boolean(ss.getSheetByName(VIDEO_QUESTIONS_SHEET)),
         hasMatchingSheets: Boolean(ss.getSheetByName(MATCHING_SHEET)),
+        hasScheduleSheets: Boolean(ss.getSheetByName(SCHEDULE_GROUPS_SHEET) && ss.getSheetByName(SCHEDULE_DAYS_SHEET)),
         booksCount: booksSheet ? Math.max(0, booksSheet.getLastRow() - 1) : 0
       });
     }
@@ -794,6 +1007,12 @@ function doGet(e) {
       return jsonResponse({ success: true, subjects: readAllMatchingSubjectsGS(ss) });
     }
 
+    // ---- Course Programs, Classrooms, Groups & Daily Schedule ----
+    if (action === 'getCourseSchedule' || action === 'get_course_schedule') {
+      const sched = readCourseScheduleGS(ss);
+      return jsonResponse(Object.assign({ success: true }, sched));
+    }
+
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -825,9 +1044,11 @@ function doPost(e) {
       ensureSheet(ss, VIDEO_CORRECTIONS_SHEET, VIDEO_CORRECTIONS_HEADERS);
       getMatchingSheetExact(ss);
       getAnswers2SheetExact(ss);
+      getScheduleGroupsSheetExact(ss);
+      getScheduleDaysSheetExact(ss);
       return jsonResponse({
         success: true,
-        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings مع أعمدة D:G لمراقب الذكاء، ID registrants، فيديو_*، وصل، answers 2 بنفس هيكل spoke-2)'
+        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings مع أعمدة D:G لمراقب الذكاء، ID registrants، فيديو_*، وصل، answers 2، مجموعات_الجدول، الجدول_اليومي بنفس هيكل spoke-2)'
       });
     }
 
@@ -1344,6 +1565,15 @@ function doPost(e) {
         success: true,
         completionStatus: compStatus,
         message: 'تم تسجيل إجابة تمرين الوصل في ورقة (answers 2) بنجاح'
+      });
+    }
+
+    // ---- Save Course Programs, Classrooms, Groups & Daily Schedule ----
+    if (action === 'saveCourseSchedule' || action === 'save_course_schedule') {
+      writeCourseScheduleGS(ss, body);
+      return jsonResponse({
+        success: true,
+        message: 'تم حفظ البرامج والفصول والمجموعات والجدول اليومي في Google Sheets بنجاح!'
       });
     }
 

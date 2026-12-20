@@ -4,6 +4,7 @@ import {
   handleEvaluateAudio,
 } from './_aiUsage.js';
 import { handleMatchingRequest } from './_matching.js';
+import { handleScheduleRequest } from './_schedule.js';
 import {
   handleAdminRequest,
   handleCheckMedia,
@@ -82,6 +83,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'matching') {
     await handleMatchingRequest(req, res);
+    return;
+  }
+  if (route === 'schedule') {
+    await handleScheduleRequest(req, res);
     return;
   }
 

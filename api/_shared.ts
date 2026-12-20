@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbz0Ot1dYFnDdEuBydehYFa4fvk7rXaZW53OEY--pfiiSdahlx9IUwFG662nQTvBdvUL/exec';
+  'https://script.google.com/macros/s/AKfycbzcDyqaQIM52fm9fGWpbHhHagtzxj9rHyaZ7-117Ff4MGdC31U6K4Q6Jg5JXSzpBxiC/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -1038,16 +1038,42 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
         return;
       }
       const names = new Set<string>();
+      const programItems: Array<{ id: string; name: string }> = [];
+      const seenIds = new Set<string>();
+      try {
+        const schedRes = await callOwnAppsScriptGet('getCourseSchedule');
+        if (schedRes.success && Array.isArray(schedRes.programs)) {
+          for (const p of schedRes.programs as Array<Record<string, unknown>>) {
+            const id = String(p.id || '').trim();
+            const name = String(p.name || id).trim();
+            if (id && !seenIds.has(id)) {
+              seenIds.add(id);
+              programItems.push({ id, name });
+              names.add(name);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
       for (const b of books) {
         const p = String(b.programId || '').trim();
-        if (p) names.add(p);
+        for (const token of p.split(',').map((s) => s.trim()).filter(Boolean)) {
+          if (!names.has(token) && !seenIds.has(token)) {
+            names.add(token);
+            programItems.push({ id: token, name: token });
+          }
+        }
       }
       try {
         const regRes = await callOwnAppsScriptPost({ action: 'getRegistrants' });
         if (regRes.success && Array.isArray(regRes.registrants)) {
           for (const r of regRes.registrants as Array<Record<string, unknown>>) {
             const p = String(r.programId ?? r.ProgramId ?? '').trim();
-            if (p) names.add(p);
+            if (p && !names.has(p) && !seenIds.has(p)) {
+              names.add(p);
+              programItems.push({ id: p, name: p });
+            }
           }
         }
       } catch {
@@ -1055,7 +1081,7 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
       }
       res.status(200).json({
         success: true,
-        programs: Array.from(names).map((id) => ({ id, name: id })),
+        programs: programItems,
       });
       return;
     }

@@ -21,12 +21,21 @@ import SocialFooter from './components/SocialFooter';
 import SubscriberLoginView from './components/SubscriberLoginView';
 import type {
   BookSummary,
+  CourseScheduleData,
   FlipbookConfig,
   HotspotItem,
   SiteSettings,
   SubscriberProfile,
   VideoLesson,
 } from './types/flipbook';
+import {
+  CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
+  bookMatchesProgram,
+  isCustomOnlyClassroomValue,
+  resolveCourseClassroom,
+  resolveCourseProgram,
+} from './utils/courseSchedule';
+import { fetchCourseSchedule } from './utils/scheduleClient';
 import { resolvePdfFetchUrl } from './utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from './utils/pdfEngine';
 import {
@@ -120,6 +129,7 @@ export default function App() {
   const [subscriberError, setSubscriberError] = useState<string | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
   const [matchingSubjects, setMatchingSubjects] = useState<import('./types/flipbook').MatchingLessonSubject[]>([]);
+  const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [config, setConfig] = useState<FlipbookConfig | null>(null);
@@ -357,6 +367,13 @@ export default function App() {
         .catch(() => {
           // ignore
         });
+      void fetchCourseSchedule()
+        .then((schedRes) => {
+          if (schedRes.success && schedRes.schedule) setCourseSchedule(schedRes.schedule);
+        })
+        .catch(() => {
+          // ignore
+        });
 
       // If the user opened a direct book link (/read?book=...), open THAT exact book immediately!
       if (route.view === 'reader' && route.bookId) {
@@ -415,6 +432,14 @@ export default function App() {
           const matchRes = await fetchMatchingSubjects();
           if (active && matchRes.success) {
             setMatchingSubjects(matchRes.subjects);
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          const schedRes = await fetchCourseSchedule();
+          if (active && schedRes.success && schedRes.schedule) {
+            setCourseSchedule(schedRes.schedule);
           }
         } catch {
           // ignore
@@ -547,6 +572,26 @@ export default function App() {
     return map;
   }, [config?.hotspots]);
 
+  const visibleLibraryBooks = useMemo(() => {
+    if (adminToken || !subscriber) return libraryBooks;
+    return libraryBooks.filter((book) =>
+      bookMatchesProgram(book.programId, subscriber.programId, courseSchedule)
+    );
+  }, [libraryBooks, subscriber, adminToken, courseSchedule]);
+
+  const subscriberProgramLabel = useMemo(() => {
+    if (!subscriber) return undefined;
+    if (!courseSchedule || courseSchedule.programs.length === 0) {
+      return subscriber.programId || undefined;
+    }
+    const prog = resolveCourseProgram(courseSchedule, subscriber.programId);
+    if (isCustomOnlyClassroomValue(subscriber.classroomId)) {
+      return `${prog.name} · ${CUSTOM_ONLY_CLASSROOM_SHEET_LABEL}`;
+    }
+    const cls = resolveCourseClassroom(courseSchedule, prog.id, subscriber.classroomId);
+    return cls ? `${prog.name} · ${cls.name}` : prog.name;
+  }, [subscriber, courseSchedule]);
+
   const handleActivateFromAdmin = (
     nextConfig: FlipbookConfig,
     nextPdfDoc: PDFDocumentProxy,
@@ -608,10 +653,11 @@ export default function App() {
   if (!showingBookReader) {
     return (
       <LibraryView
-        books={libraryBooks}
+        books={visibleLibraryBooks}
         loading={libraryLoading}
         siteSettings={siteSettings}
         subscriberName={subscriber?.name}
+        programLabel={subscriberProgramLabel}
         onLogout={subscriber ? handleSubscriberLogout : undefined}
         onOpenBook={(bookId) => navigate(`/read?book=${encodeURIComponent(bookId)}`)}
         onOpenSample={() => navigate('/read?book=sample-arabic-calligraphy-book')}
@@ -620,6 +666,45 @@ export default function App() {
   }
 
   const direction = config?.direction || siteSettings.defaultDirection || 'rtl';
+
+  const isBookRestrictedForSubscriber = Boolean(
+    !adminToken &&
+      subscriber &&
+      config &&
+      config.id !== 'sample-arabic-calligraphy-book' &&
+      !bookMatchesProgram(config.programId, subscriber.programId, courseSchedule)
+  );
+
+  if (isBookRestrictedForSubscriber) {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen flex items-center justify-center bg-[#F8FAFC] p-4"
+      >
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mx-auto">
+            <BookOpen className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-bold text-slate-900">
+              هذا الكتاب مخصص لبرنامج آخر
+            </h2>
+            <p className="text-sm text-slate-600">
+              لا يظهر هذا الكتاب ضمن البرنامج المسجّل عليه حالياً
+              {subscriberProgramLabel ? ` (${subscriberProgramLabel})` : ''}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/library')}
+            className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 cursor-pointer"
+          >
+            العودة إلى مكتبة الكتب
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -907,6 +992,7 @@ export default function App() {
         hotspot={activeHotspot}
         videoLessons={videoLessons}
         matchingSubjects={matchingSubjects}
+        courseSchedule={courseSchedule}
         subscriber={subscriber}
         subscriberToken={subscriberToken}
         adminToken={adminToken}

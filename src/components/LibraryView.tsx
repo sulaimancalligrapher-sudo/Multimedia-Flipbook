@@ -9,6 +9,7 @@ interface LibraryViewProps {
   loading: boolean;
   siteSettings: SiteSettings;
   subscriberName?: string;
+  programLabel?: string;
   onLogout?: () => void;
   onOpenBook: (bookId: string) => void;
   onOpenSample: () => void;
@@ -103,6 +104,7 @@ export default function LibraryView({
   loading,
   siteSettings,
   subscriberName,
+  programLabel,
   onLogout,
   onOpenBook,
   onOpenSample,
@@ -166,9 +168,16 @@ export default function LibraryView({
               {loading ? 'جارٍ التحديث...' : `${books.length} ${books.length === 1 ? 'كتاب' : 'كتب'}`}
             </span>
             {subscriberName && (
-              <span className="text-xs font-semibold text-slate-700 truncate max-w-[120px] sm:max-w-[180px]">
-                {subscriberName}
-              </span>
+              <div className="flex flex-col items-end leading-tight max-w-[140px] sm:max-w-[200px]">
+                <span className="text-xs font-semibold text-slate-800 truncate w-full text-left">
+                  {subscriberName}
+                </span>
+                {programLabel && (
+                  <span className="text-[10px] text-sky-700 font-medium truncate w-full text-left">
+                    {programLabel}
+                  </span>
+                )}
+              </div>
             )}
             {onLogout && (
               <button

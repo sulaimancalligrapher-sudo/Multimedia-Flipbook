@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Film,
   KeyRound,
+  Layers,
   Lock,
   Pencil,
   Plus,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import type {
   BookSummary,
+  CourseScheduleData,
   FlipbookConfig,
   HotspotItem,
   MatchingLessonSubject,
@@ -57,11 +59,14 @@ import {
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
 import { fetchMatchingSubjects } from '../utils/matchingClient';
+import { parseBookProgramIds, resolveCourseProgram } from '../utils/courseSchedule';
+import { fetchCourseSchedule } from '../utils/scheduleClient';
 import { fetchVideoLessons } from '../utils/videoClient';
 import AiUsageMonitorPanel from './AiUsageMonitorPanel';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
 import MatchingAdminTab from './MatchingAdminTab';
+import ProgramsScheduleAdminTab from './ProgramsScheduleAdminTab';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
 import SubscribersAdminTab from './SubscribersAdminTab';
@@ -129,7 +134,7 @@ interface AdminWorkspaceProps {
   onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'subscribers' | 'video' | 'matching' | 'ai' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'ai' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -186,6 +191,7 @@ export default function AdminWorkspace({
   const [bookProgramIdInput, setBookProgramIdInput] = useState('');
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
   const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
+  const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
   const [matchingSubjects, setMatchingSubjects] = useState<MatchingLessonSubject[]>([]);
   const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
@@ -312,6 +318,13 @@ export default function AdminWorkspace({
       void fetchMatchingSubjects()
         .then((res) => {
           if (res.success) setMatchingSubjects(res.subjects);
+        })
+        .catch(() => {
+          // ignore
+        });
+      void fetchCourseSchedule()
+        .then((res) => {
+          if (res.success && res.schedule) setCourseSchedule(res.schedule);
         })
         .catch(() => {
           // ignore
@@ -924,6 +937,18 @@ export default function AdminWorkspace({
             </button>
             <button
               type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('programs'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'programs'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>البرامج والجدول</span>
+            </button>
+            <button
+              type="button"
               onClick={() => runWithUnsavedGuard(() => setTab('subscribers'))}
               className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === 'subscribers'
@@ -1220,6 +1245,68 @@ export default function AdminWorkspace({
               </div>
 
 
+              {/* Assigned Programs (empty = open to all programs) */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-sky-600" />
+                    <span>البرامج المسموح لها بهذا الكتاب</span>
+                  </span>
+                  {bookProgramIdInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setBookProgramIdInput('')}
+                      className="text-[11px] font-semibold text-sky-700 hover:underline cursor-pointer"
+                    >
+                      إتاحة للجميع
+                    </button>
+                  )}
+                </div>
+                {courseSchedule && courseSchedule.programs.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {courseSchedule.programs.map((prog) => {
+                      const selectedTokens = parseBookProgramIds(bookProgramIdInput);
+                      const isChecked = selectedTokens.some(
+                        (tok) => tok === prog.id || tok === prog.name
+                      );
+                      return (
+                        <button
+                          key={prog.id}
+                          type="button"
+                          onClick={() => {
+                            const next = isChecked
+                              ? selectedTokens.filter((t) => t !== prog.id && t !== prog.name)
+                              : [...selectedTokens, prog.name];
+                            setBookProgramIdInput(next.join(', '));
+                          }}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                            isChecked
+                              ? 'bg-sky-600 text-white border-sky-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {isChecked && <Check className="w-3 h-3" />}
+                          <span>{prog.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={bookProgramIdInput}
+                    onChange={(e) => setBookProgramIdInput(e.target.value)}
+                    placeholder="اتركه فارغاً ليكون متاحاً لجميع البرامج"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                  />
+                )}
+                <p className="text-[11px] text-slate-500">
+                  {parseBookProgramIds(bookProgramIdInput).length === 0
+                    ? 'متاح حالياً لجميع المشتركين (لم يُخصَّص لبرنامج معين).'
+                    : `مخصص لـ: ${parseBookProgramIds(bookProgramIdInput).join('، ')}`}
+                </p>
+              </div>
+
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1307,6 +1394,16 @@ export default function AdminWorkspace({
                           <span>{book.direction === 'rtl' ? 'عربي RTL' : 'إنجليزي LTR'}</span>
                           <span aria-hidden="true">·</span>
                           <span>{book.published ? 'منشور للمشتركين' : 'مسودة'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-sky-700 font-semibold">
+                            {parseBookProgramIds(book.programId).length === 0
+                              ? 'كل البرامج'
+                              : parseBookProgramIds(book.programId)
+                                  .map((tok) =>
+                                    courseSchedule ? resolveCourseProgram(courseSchedule, tok).name : tok
+                                  )
+                                  .join('، ')}
+                          </span>
                         </div>
                       </div>
 
@@ -1554,11 +1651,25 @@ export default function AdminWorkspace({
           </div>
         )}
 
+        {/* TAB: PROGRAMS, CLASSROOMS, GROUPS & DAILY SCHEDULE */}
+        {tab === 'programs' && adminToken && (
+          <ProgramsScheduleAdminTab
+            adminToken={adminToken}
+            schedule={courseSchedule}
+            onScheduleChange={setCourseSchedule}
+            videoLessons={videoLessons}
+            matchingSubjects={matchingSubjects}
+            onSessionExpired={handleSessionExpired}
+            onNotice={(type, text) => setStatusBanner({ type, text })}
+          />
+        )}
+
         {/* TAB: SUBSCRIBERS */}
         {tab === 'subscribers' && adminToken && (
           <SubscribersAdminTab
             adminToken={adminToken}
             availablePrograms={availablePrograms}
+            courseSchedule={courseSchedule}
             onSessionExpired={handleSessionExpired}
             onNotice={(type, text) => setStatusBanner({ type, text })}
           />

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Calendar,
   Camera,
   ExternalLink,
   Eye,
@@ -18,11 +19,13 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CourseScheduleData,
   HotspotItem,
   MatchingLessonSubject,
   SubscriberProfile,
   VideoLesson,
 } from '../types/flipbook';
+import { evaluateHotspotScheduleAccess } from '../utils/courseSchedule';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
 import InteractiveVideoPlayer from './InteractiveVideoPlayer';
 import Model3DViewer, {
@@ -37,6 +40,7 @@ interface HotspotModalProps {
   onClose: () => void;
   videoLessons?: VideoLesson[];
   matchingSubjects?: MatchingLessonSubject[];
+  courseSchedule?: CourseScheduleData | null;
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   adminToken?: string | null;
@@ -61,6 +65,7 @@ export default function HotspotModal({
   onClose,
   videoLessons = [],
   matchingSubjects = [],
+  courseSchedule = null,
   subscriber,
   subscriberToken,
   adminToken,
@@ -240,6 +245,88 @@ export default function HotspotModal({
         </div>
       </div>
     ) : null;
+
+  // Schedule access check for subscribers (never blocks admin; no lock badge overlaid on page)
+  if (isLessonLinkedHotspot || isMatchingHotspot) {
+    const access = evaluateHotspotScheduleAccess({
+      hotspot,
+      schedule: courseSchedule,
+      subscriber,
+      isAdmin: Boolean(adminToken),
+      videoLessons,
+      matchingSubjects,
+    });
+    if (!access.allowed) {
+      return (
+        <div
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hotspot-modal-title"
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between gap-3 px-5 h-14 border-b border-slate-100">
+              <h2
+                id="hotspot-modal-title"
+                className="text-sm sm:text-base font-bold text-slate-900 truncate"
+              >
+                {hotspot.title}
+              </h2>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="إغلاق"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-7 text-center space-y-4">
+              <div className="w-14 h-14 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mx-auto">
+                <Calendar className="w-7 h-7" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-slate-900">
+                  {access.reason === 'archived'
+                    ? 'انتهت فترة هذا البرنامج'
+                    : 'سيظهر هذا الدرس في اليوم المحدد حسب برنامجك'}
+                </h3>
+                {access.openDateLabel && access.reason === 'future' && (
+                  <p className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>موعد الفتح: {access.openDateLabel}</span>
+                  </p>
+                )}
+                {access.reason === 'unscheduled' && (
+                  <p className="text-xs text-slate-500">
+                    لم يُحدَّد موعد لهذا الدرس بعد ضمن جدول برنامجك.
+                  </p>
+                )}
+                {(access.programName || access.classroomName) && (
+                  <p className="text-xs text-slate-500 pt-1">
+                    {access.programName}
+                    {access.classroomName ? ` — ${access.classroomName}` : ''}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 cursor-pointer"
+              >
+                حسناً
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
 
   // FULL-HEIGHT NATIVE LESSON-LINKED MODAL (video / image homework / audio homework, title-only top bar)
   if (isLessonLinkedHotspot) {

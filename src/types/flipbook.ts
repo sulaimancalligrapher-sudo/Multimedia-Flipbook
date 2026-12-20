@@ -290,3 +290,125 @@ export interface MatchingHistoryItem {
   modeDescription?: string;
   updatedAt?: string;
 }
+
+/** Programs, Classrooms, Groups & Daily Schedule Module (mirrors spoke-2 schema) */
+export type ScheduleLessonType =
+  | 'video'
+  | 'image_homework'
+  | 'audio_homework'
+  | 'matching';
+
+export type ProgramColorKey =
+  | 'emerald'
+  | 'indigo'
+  | 'amber'
+  | 'rose'
+  | 'sky'
+  | 'purple';
+
+export type ScheduleDayType = 'lesson' | 'review' | 'exam' | 'attendance';
+export type AttendanceSessionMode = 'live' | 'in_person';
+
+export interface ScheduleLessonRef {
+  /** Unique identifier: `${exerciseType}::${idOrTopic}` */
+  key: string;
+  exerciseType: ScheduleLessonType;
+  topicName: string;
+  lessonId?: string;
+  subjectName?: string;
+}
+
+export interface CourseGroup {
+  id: string;
+  name: string;
+  description?: string;
+  lessons: ScheduleLessonRef[];
+  createdAt?: string;
+  programId?: string;
+}
+
+export interface CourseScheduleDay {
+  id: string;
+  date: string; // YYYY-MM-DD
+  dayType: ScheduleDayType;
+  groupIds: string[];
+  groupId?: string;
+  customTitle?: string;
+  notes?: string;
+  programId?: string;
+  classroomId?: string;
+  startTime?: string;
+  durationMinutes?: number;
+  attendanceMode?: AttendanceSessionMode;
+  liveUrl?: string;
+  classroomLocation?: string;
+}
+
+export interface CourseScheduleSettings {
+  lockFutureDays: boolean;
+  courseTitle: string;
+  defaultStartTime?: string;
+  durationMinutes?: number;
+  timezone?: string;
+  graceMinutes?: number;
+  reminderMinutesBefore?: number;
+  absenceGraceMinutes?: number;
+  autoSendReminders?: boolean;
+  autoMarkAbsent?: boolean;
+  programStartDate?: string;
+  programEndDate?: string;
+  archiveDate?: string;
+  genWeekdays?: number[];
+  genDayType?: ScheduleDayType;
+  genGroupsPerDay?: string;
+  genMode?: 'replace' | 'append';
+  defaultAttendanceMode?: AttendanceSessionMode;
+  defaultLiveUrl?: string;
+  defaultClassroomLocation?: string;
+}
+
+export interface CourseClassroom {
+  id: string;
+  programId: string;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  settings: CourseScheduleSettings;
+  createdAt?: string;
+}
+
+export interface CourseProgram {
+  id: string;
+  name: string;
+  description?: string;
+  welcomeTitle?: string;
+  welcomeMessage?: string;
+  color?: ProgramColorKey;
+  isDefault?: boolean;
+  settings: CourseScheduleSettings;
+  createdAt?: string;
+}
+
+export interface CourseCustomSchedulePlan {
+  id: string;
+  name: string;
+  programId: string;
+  studentIds: string[];
+  studentNames?: Record<string, string>;
+  notes?: string;
+  enabled?: boolean;
+  settings: CourseScheduleSettings;
+  days: CourseScheduleDay[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CourseScheduleData {
+  programs: CourseProgram[];
+  classrooms: CourseClassroom[];
+  groups: CourseGroup[];
+  days: CourseScheduleDay[];
+  customSchedules: CourseCustomSchedulePlan[];
+  settings: CourseScheduleSettings;
+}
+
