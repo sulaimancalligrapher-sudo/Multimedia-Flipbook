@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, Search, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, LogOut, Search, X } from 'lucide-react';
 import type { BookSummary, ReadingDirection, SiteSettings } from '../types/flipbook';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
@@ -8,6 +8,8 @@ interface LibraryViewProps {
   books: BookSummary[];
   loading: boolean;
   siteSettings: SiteSettings;
+  subscriberName?: string;
+  onLogout?: () => void;
   onOpenBook: (bookId: string) => void;
   onOpenSample: () => void;
 }
@@ -100,6 +102,8 @@ export default function LibraryView({
   books,
   loading,
   siteSettings,
+  subscriberName,
+  onLogout,
   onOpenBook,
   onOpenSample,
 }: LibraryViewProps) {
@@ -157,9 +161,28 @@ export default function LibraryView({
             </h1>
           </div>
 
-          <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
-            {loading ? 'جارٍ التحديث...' : `${books.length} ${books.length === 1 ? 'كتاب' : 'كتب'}`}
-          </span>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <span className="hidden sm:inline text-xs font-medium text-slate-500 whitespace-nowrap tabular-nums">
+              {loading ? 'جارٍ التحديث...' : `${books.length} ${books.length === 1 ? 'كتاب' : 'كتب'}`}
+            </span>
+            {subscriberName && (
+              <span className="text-xs font-semibold text-slate-700 truncate max-w-[120px] sm:max-w-[180px]">
+                {subscriberName}
+              </span>
+            )}
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="تسجيل خروج"
+                aria-label="تسجيل خروج"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">خروج</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 

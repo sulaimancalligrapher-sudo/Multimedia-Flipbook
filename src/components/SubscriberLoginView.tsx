@@ -68,7 +68,7 @@ export default function SubscriberLoginView({
                 {title}
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                أدخل اسم المشترك ورقم ID المسجّل لفتح كتاب برنامجك التفاعلي مباشرة.
+                أدخل اسم المشترك ورقم ID المسجّل للدخول إلى مكتبة الكتب التفاعلية.
               </p>
             </div>
           </div>

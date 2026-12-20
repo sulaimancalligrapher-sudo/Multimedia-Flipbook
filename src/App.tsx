@@ -15,11 +15,10 @@ import {
 import AdminWorkspace from './components/AdminWorkspace';
 import FlipbookStage from './components/FlipbookStage';
 import HotspotModal from './components/HotspotModal';
+import LibraryView from './components/LibraryView';
 import ResilientImage from './components/ResilientImage';
 import SocialFooter from './components/SocialFooter';
-import SubscriberLoginView, {
-  NoAssignedBookView,
-} from './components/SubscriberLoginView';
+import SubscriberLoginView from './components/SubscriberLoginView';
 import type {
   BookSummary,
   FlipbookConfig,
@@ -37,6 +36,7 @@ import {
 } from './utils/sampleBook';
 import {
   fetchBookByIdFromSheets,
+  fetchBooksFromSheets,
   fetchSettingsFromSheets,
   loginSubscriber,
 } from './utils/sheetsClient';
@@ -51,7 +51,7 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
 };
 
 function parseRouteFromLocation(): {
-  view: 'subscriber' | 'reader' | 'admin';
+  view: 'library' | 'reader' | 'admin';
   bookId: string | null;
 } {
   const path = window.location.pathname.toLowerCase();
@@ -64,7 +64,7 @@ function parseRouteFromLocation(): {
   if (path.startsWith('/read') || bookParam) {
     return { view: 'reader', bookId: bookParam };
   }
-  return { view: 'subscriber', bookId: null };
+  return { view: 'library', bookId: null };
 }
 
 export default function App() {
@@ -73,7 +73,8 @@ export default function App() {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [subscriberToken, setSubscriberToken] = useState<string | null>(null);
   const [subscriber, setSubscriber] = useState<SubscriberProfile | null>(null);
-  const [assignedBook, setAssignedBook] = useState<BookSummary | null>(null);
+  const [libraryBooks, setLibraryBooks] = useState<BookSummary[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState<boolean>(false);
   const [subscriberChecked, setSubscriberChecked] = useState<boolean>(false);
   const [subscriberError, setSubscriberError] = useState<string | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
@@ -242,6 +243,24 @@ export default function App() {
     }
   }, []);
 
+  const loadPublishedLibrary = useCallback(async () => {
+    setLibraryLoading(true);
+    try {
+      const res = await fetchBooksFromSheets(null);
+      if (res.settings) setSiteSettings(res.settings);
+      if (res.success && Array.isArray(res.books)) {
+        const published = res.books.filter(
+          (b) => b.published && Boolean((b.pdfUrl || '').trim())
+        );
+        setLibraryBooks(published);
+      }
+    } catch {
+      // keep current library list on transient error
+    } finally {
+      setLibraryLoading(false);
+    }
+  }, []);
+
   const handleSubscriberLogin = useCallback(
     async (studentName: string, studentId: string) => {
       setSubscriberError(null);
@@ -254,12 +273,8 @@ export default function App() {
 
       setSubscriberToken(res.token);
       setSubscriber(res.subscriber);
-      setAssignedBook(res.assignedBook || null);
       setSubscriberChecked(true);
 
-      if (res.assignedBook?.id) {
-        await loadRemoteBookFromSheets(res.assignedBook.id);
-      }
       void fetchVideoLessons()
         .then((videoRes) => {
           if (videoRes.success) setVideoLessons(videoRes.lessons);
@@ -267,14 +282,26 @@ export default function App() {
         .catch(() => {
           // ignore
         });
+
+      // If the user opened a direct book link (/read?book=...), open THAT exact book immediately!
+      if (route.view === 'reader' && route.bookId) {
+        if (route.bookId === 'sample-arabic-calligraphy-book') {
+          await loadSampleBook();
+        } else {
+          await loadRemoteBookFromSheets(route.bookId);
+        }
+        return;
+      }
+
+      // Otherwise show the Books Library so the subscriber chooses a book
+      await loadPublishedLibrary();
     },
-    [loadRemoteBookFromSheets]
+    [route.view, route.bookId, loadRemoteBookFromSheets, loadSampleBook, loadPublishedLibrary]
   );
 
   const handleSubscriberLogout = useCallback(() => {
     setSubscriberToken(null);
     setSubscriber(null);
-    setAssignedBook(null);
     setSubscriberError(null);
     setConfig(null);
     setPdfDoc(null);
@@ -289,7 +316,6 @@ export default function App() {
     let active = true;
 
     async function syncForRoute() {
-      // Load public display settings and interactive video lessons once
       if (!settingsLoadedRef.current) {
         settingsLoadedRef.current = true;
         try {
@@ -314,14 +340,31 @@ export default function App() {
         return;
       }
 
-      // Direct preview for sample book (or explicit /read?book=... when admin is logged in)
-      if (route.view === 'reader' && route.bookId === 'sample-arabic-calligraphy-book') {
-        await loadSampleBook();
+      const isAuthorized = Boolean(subscriberToken || adminToken);
+
+      if (!isAuthorized) {
+        if (active) setSubscriberChecked(true);
         return;
       }
 
-      if (route.view === 'reader' && route.bookId && adminToken) {
-        await loadRemoteBookFromSheets(route.bookId);
+      if (route.view === 'library') {
+        await loadPublishedLibrary();
+        if (active) setSubscriberChecked(true);
+        return;
+      }
+
+      // Reader route (/read?book=...) for logged-in subscriber OR admin preview
+      if (route.view === 'reader' && route.bookId === 'sample-arabic-calligraphy-book') {
+        if (config?.id !== 'sample-arabic-calligraphy-book') {
+          await loadSampleBook();
+        }
+        return;
+      }
+
+      if (route.view === 'reader' && route.bookId) {
+        if (config?.id !== route.bookId) {
+          await loadRemoteBookFromSheets(route.bookId);
+        }
         void fetchVideoLessons()
           .then((videoRes) => {
             if (active && videoRes.success) setVideoLessons(videoRes.lessons);
@@ -332,15 +375,6 @@ export default function App() {
         return;
       }
 
-      if (!subscriberToken) {
-        if (active) setSubscriberChecked(true);
-        return;
-      }
-
-      // Subscriber already logged in: ensure their assigned book is loaded
-      if (assignedBook?.id && config?.id !== assignedBook.id) {
-        await loadRemoteBookFromSheets(assignedBook.id);
-      }
       if (active) setSubscriberChecked(true);
     }
 
@@ -353,17 +387,15 @@ export default function App() {
     route.bookId,
     adminToken,
     subscriberToken,
-    assignedBook?.id,
     config?.id,
+    loadPublishedLibrary,
     loadRemoteBookFromSheets,
     loadSampleBook,
   ]);
 
   // Lazy render current spread pages when in reader view
-  const showingBookReader =
-    (route.view === 'reader' &&
-      (route.bookId === 'sample-arabic-calligraphy-book' || Boolean(adminToken))) ||
-    Boolean(subscriber && assignedBook);
+  const isAuthenticated = Boolean((subscriber && subscriberToken) || adminToken);
+  const showingBookReader = route.view === 'reader' && Boolean(route.bookId) && isAuthenticated;
 
   useEffect(() => {
     if (!pdfDoc || numPages === 0 || !showingBookReader) return;
@@ -455,24 +487,29 @@ export default function App() {
     );
   }
 
-  // Direct Subscriber Gate (No public library shelf — 1 subscriber = 1 program = 1 book)
-  if (!showingBookReader) {
-    if (subscriber && !assignedBook) {
-      return (
-        <NoAssignedBookView
-          subscriber={subscriber}
-          siteSettings={siteSettings}
-          onLogout={handleSubscriberLogout}
-        />
-      );
-    }
-
+  // Gate ALL reader & library routes behind Subscriber Login first (admin preview remains allowed)
+  if (!isAuthenticated) {
     return (
       <SubscriberLoginView
         siteSettings={siteSettings}
         loading={!subscriberChecked}
         initialError={subscriberError}
         onLogin={handleSubscriberLogin}
+      />
+    );
+  }
+
+  // Logged-in Books Library (home screen after login)
+  if (!showingBookReader) {
+    return (
+      <LibraryView
+        books={libraryBooks}
+        loading={libraryLoading}
+        siteSettings={siteSettings}
+        subscriberName={subscriber?.name}
+        onLogout={subscriber ? handleSubscriberLogout : undefined}
+        onOpenBook={(bookId) => navigate(`/read?book=${encodeURIComponent(bookId)}`)}
+        onOpenSample={() => navigate('/read?book=sample-arabic-calligraphy-book')}
       />
     );
   }
@@ -538,19 +575,18 @@ export default function App() {
       {!isFullscreen && (
         <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
           <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-            {/* Right Zone: Back (admin preview only) + Logo + Book Title */}
+            {/* Right Zone: Back to Library (or Admin) + Logo + Book Title */}
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              {!subscriber && (
-                <button
-                  type="button"
-                  onClick={() => navigate(adminToken ? '/admin' : '/')}
-                  title={adminToken ? 'العودة إلى لوحة الإدارة' : 'تسجيل الدخول'}
-                  aria-label="العودة"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
-                >
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => navigate(subscriber ? '/library' : adminToken ? '/admin' : '/')}
+                title={subscriber ? 'العودة إلى مكتبة الكتب' : 'العودة إلى لوحة الإدارة'}
+                aria-label="العودة"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold transition-colors shrink-0 cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span className="hidden sm:inline">{subscriber ? 'المكتبة' : 'الإدارة'}</span>
+              </button>
 
               {siteSettings.logoUrl ? (
                 <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center p-0.5">
