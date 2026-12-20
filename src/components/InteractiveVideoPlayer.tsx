@@ -165,6 +165,51 @@ function formatTime(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function isMobileOrTabletDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const hasTouch = Boolean(navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
+  const isIpadOS = /Macintosh/i.test(ua) && hasTouch;
+  const minScreenSide = Math.min(
+    window.screen?.width || window.innerWidth,
+    window.screen?.height || window.innerHeight
+  );
+  return (
+    /Android|iPhone|iPad|iPod|Tablet|Silk|PlayBook|Mobile/i.test(ua) ||
+    isIpadOS ||
+    (hasTouch && minScreenSide <= 1100)
+  );
+}
+
+function isTouchLandscapeViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return isMobileOrTabletDevice() && window.innerWidth > window.innerHeight;
+}
+
+function tryLockOrientation(mode: 'landscape' | 'portrait'): void {
+  try {
+    const orient = screen.orientation as unknown as {
+      lock?: (m: string) => Promise<void> | undefined;
+      unlock?: () => void;
+    };
+    const res = orient?.lock?.(mode);
+    if (res && typeof res.catch === 'function') {
+      res.catch(() => {});
+    }
+  } catch {
+    // ignore unsupported orientation API
+  }
+}
+
+function tryUnlockOrientation(): void {
+  try {
+    const orient = screen.orientation as unknown as { unlock?: () => void };
+    orient?.unlock?.();
+  } catch {
+    // ignore unsupported orientation API
+  }
+}
+
 function getAnsweredEntry(
   answered: Record<string, VideoAnsweredQuestionEntry>,
   type: 'video' | 'audio',
@@ -216,6 +261,12 @@ export default function InteractiveVideoPlayer({
   const explainAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMobileLandscape, setIsMobileLandscape] = useState<boolean>(() =>
+    isTouchLandscapeViewport()
+  );
+  const [landscapeDismissed, setLandscapeDismissed] = useState(false);
+  const prevMobileLandscapeRef = useRef(isMobileLandscape);
+  const restoreLandscapeAfterQuestionRef = useRef(false);
   const [useDriveEmbedFallback, setUseDriveEmbedFallback] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -408,13 +459,41 @@ export default function InteractiveVideoPlayer({
     void loadProgress().catch(() => {});
   }, [lesson.id, lesson.retryCount, lesson.title, lesson.topic, loadProgress]);
 
-  // Track fullscreen changes
+  // Track fullscreen & mobile/tablet orientation changes (matching spoke-2)
   useEffect(() => {
+    const checkLandscape = () => {
+      const landscape = isTouchLandscapeViewport();
+      setIsMobileLandscape(landscape);
+      if (landscape && !prevMobileLandscapeRef.current) {
+        setLandscapeDismissed(false);
+        if (
+          !activeQuestionRef.current &&
+          !document.fullscreenElement &&
+          stageWrapperRef.current?.requestFullscreen
+        ) {
+          stageWrapperRef.current.requestFullscreen().catch(() => {});
+        }
+        window.scrollTo?.(0, 1);
+      } else if (!landscape && prevMobileLandscapeRef.current) {
+        setLandscapeDismissed(false);
+        if (isMobileOrTabletDevice() && document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+      prevMobileLandscapeRef.current = landscape;
+    };
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
+    checkLandscape();
+    window.addEventListener('resize', checkLandscape);
+    window.addEventListener('orientationchange', checkLandscape);
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('resize', checkLandscape);
+      window.removeEventListener('orientationchange', checkLandscape);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
   }, []);
 
   const stopCamera = useCallback(() => {
@@ -444,6 +523,7 @@ export default function InteractiveVideoPlayer({
     return () => {
       stopCamera();
       stopSpeechRecognizer();
+      if (isMobileOrTabletDevice()) tryUnlockOrientation();
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
       mediaRecorderRef.current?.stream?.getTracks?.().forEach((t) => t.stop());
       if (questionAudioRef.current) {
@@ -514,8 +594,16 @@ export default function InteractiveVideoPlayer({
             explainAudioRef.current?.pause();
           }
           setIsPlaying(false);
+          const wasFsOrLandscape =
+            Boolean(document.fullscreenElement) ||
+            isTouchLandscapeViewport() ||
+            (isMobileLandscape && !landscapeDismissed);
+          restoreLandscapeAfterQuestionRef.current = wasFsOrLandscape;
           if (document.fullscreenElement) {
             document.exitFullscreen().catch(() => {});
+          }
+          if (isMobileOrTabletDevice()) {
+            tryLockOrientation('portrait');
           }
           setSelectedOption('');
           setTextAnswer('');
@@ -525,7 +613,7 @@ export default function InteractiveVideoPlayer({
         }
       }
     },
-    [lesson.audioQuestions, lesson.questions]
+    [isMobileLandscape, landscapeDismissed, lesson.audioQuestions, lesson.questions]
   );
 
   const checkTriggersRef = useRef(checkTimestampTriggers);
@@ -702,14 +790,28 @@ export default function InteractiveVideoPlayer({
 
   const toggleFullscreen = () => {
     if (!stageWrapperRef.current) return;
-    if (!document.fullscreenElement) {
+    const currentlyExpanded =
+      isFullscreen || (isMobileLandscape && !landscapeDismissed);
+    if (!currentlyExpanded) {
+      setLandscapeDismissed(false);
+      setIsFullscreen(true);
       stageWrapperRef.current.requestFullscreen?.().catch(() => {
-        setIsFullscreen(true);
+        // CSS expanded stage remains active on iOS Safari / iframes
       });
+      if (isMobileOrTabletDevice()) {
+        tryLockOrientation('landscape');
+      }
     } else {
-      document.exitFullscreen?.().catch(() => {
-        setIsFullscreen(false);
-      });
+      if (isMobileLandscape) {
+        setLandscapeDismissed(true);
+      }
+      setIsFullscreen(false);
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      if (isMobileOrTabletDevice()) {
+        tryUnlockOrientation();
+      }
     }
   };
 
@@ -723,6 +825,22 @@ export default function InteractiveVideoPlayer({
     }
     setActiveQuestion(null);
     setSubmittedModalState(null);
+
+    const shouldRestore = restoreLandscapeAfterQuestionRef.current;
+    restoreLandscapeAfterQuestionRef.current = false;
+    if (isMobileOrTabletDevice()) {
+      if (shouldRestore) {
+        setLandscapeDismissed(false);
+        tryLockOrientation('landscape');
+        stageWrapperRef.current?.requestFullscreen?.().catch(() => {});
+      } else {
+        tryUnlockOrientation();
+      }
+    } else if (shouldRestore) {
+      setIsFullscreen(true);
+      stageWrapperRef.current?.requestFullscreen?.().catch(() => {});
+    }
+
     if (qType === 'video') {
       playVideo();
     } else if (qType === 'audio') {
@@ -1235,6 +1353,8 @@ export default function InteractiveVideoPlayer({
   const isAudioLocked = Boolean(progress.recordingLink) && (!isRetryUnlocked || retryAudioReplaced);
   const canSubmitAudio =
     !isAudioVerifyMode || (!isVerifyingPronunciation && pronunciationResult !== null);
+  const isExpandedStage =
+    isFullscreen || (isMobileLandscape && !landscapeDismissed && !activeQuestion);
 
   return (
     <div dir="rtl" className="p-3 sm:p-5 space-y-4">
@@ -1388,14 +1508,14 @@ export default function InteractiveVideoPlayer({
       <div
         ref={stageWrapperRef}
         className={
-          isFullscreen
-            ? 'fixed inset-0 z-[80] w-screen h-[100dvh] bg-black flex flex-col overflow-hidden rounded-none border-0'
+          isExpandedStage
+            ? 'fixed inset-0 z-[100] w-screen h-[100dvh] bg-black flex flex-col overflow-hidden rounded-none border-0'
             : 'bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 shadow-xl flex flex-col'
         }
       >
         <div
           className={
-            isFullscreen
+            isExpandedStage
               ? 'relative flex-1 min-h-0 w-full bg-black flex items-center justify-center overflow-hidden'
               : 'relative w-full aspect-video bg-black flex items-center justify-center overflow-hidden'
           }
@@ -1492,122 +1612,216 @@ export default function InteractiveVideoPlayer({
         </div>
 
         {/* Custom Controls Bar (for YouTube & HTML5 video) */}
-        {!useDriveEmbedFallback && (youtubeId || resolvedVideo?.mode === 'video') && (
-          <div className="shrink-0 bg-slate-900/95 text-white px-3.5 sm:px-4 py-2.5 space-y-2 border-t border-slate-800">
-            {/* Timeline Scrub + Answered Question Green Dots Only */}
-            <div dir="ltr" className="relative h-5 flex items-center">
-              <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden relative">
-                <div
-                  className="h-full bg-indigo-500 transition-all duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-              {duration > 0 &&
-                lesson.questions.map((q, idx) => {
-                  const answered = Boolean(
-                    getAnsweredEntry(progress.answeredQuestions, 'video', q, idx)
-                  );
-                  if (!answered) return null;
-                  const pct = Math.min(99, Math.max(1, (Number(q.time || 0) / duration) * 100));
-                  return (
-                    <span
-                      key={q.id || idx}
-                      style={{ left: `${pct}%` }}
-                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full border-2 border-slate-900 pointer-events-none bg-emerald-400"
-                    />
-                  );
-                })}
-              <input
-                type="range"
-                min={0}
-                max={Math.max(1, Math.floor(duration))}
-                value={Math.floor(currentTime)}
-                onChange={(e) => seekVideoTo(Number(e.target.value))}
-                aria-label="شريط تقدم الفيديو"
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              />
-            </div>
-
-            {/* Control Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={togglePlayPause}
-                  className="w-9 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center transition-colors cursor-pointer"
-                  title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
-                  aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
-                >
-                  {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-white" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => seekVideoTo(currentTime - 10)}
-                  className="px-2.5 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
-                  title="ترجيع 10 ثوانٍ"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>-10ث</span>
-                </button>
-                <span className="text-xs font-mono text-slate-300 px-1 tabular-nums">
-                  {formatTime(currentTime)} / {formatTime(duration)}
-                </span>
-                {isSeekLocked && (
-                  <span
-                    className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-300 font-bold"
-                    title="التقديم مقفل حتى إتمام الأسئلة الزمنية"
-                  >
-                    <Lock className="w-3 h-3" />
-                    <span>مقفل للمشاهدة الأولى</span>
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {driveEmbedUrl && !youtubeId && (
-                  <button
-                    type="button"
-                    onClick={() => setUseDriveEmbedFallback(true)}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>مشغل Drive</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                  aria-label={isMuted ? 'إلغاء الكتم' : 'كتم الصوت'}
-                >
-                  {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                </button>
+        {!useDriveEmbedFallback &&
+          (youtubeId || resolvedVideo?.mode === 'video') &&
+          (isExpandedStage ? (
+            <div className="shrink-0 bg-slate-950/90 text-white px-2.5 py-1.5 flex items-center gap-1.5 border-t border-slate-800/80">
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                className="w-7 h-7 rounded-lg bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-white" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => seekVideoTo(currentTime - 10)}
+                className="px-1.5 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold flex items-center gap-0.5 cursor-pointer shrink-0"
+                title="ترجيع 10 ثوانٍ"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>-10ث</span>
+              </button>
+              <span className="text-[10px] font-mono text-slate-300 shrink-0 px-0.5 tabular-nums">
+                {formatTime(currentTime)}/{formatTime(duration)}
+              </span>
+              <div dir="ltr" className="relative flex-1 min-w-[60px] h-5 flex items-center">
+                <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden relative">
+                  <div
+                    className="h-full bg-indigo-500 transition-all duration-150"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                {duration > 0 &&
+                  lesson.questions.map((q, idx) => {
+                    const answered = Boolean(
+                      getAnsweredEntry(progress.answeredQuestions, 'video', q, idx)
+                    );
+                    if (!answered) return null;
+                    const pct = Math.min(99, Math.max(1, (Number(q.time || 0) / duration) * 100));
+                    return (
+                      <span
+                        key={q.id || idx}
+                        style={{ left: `${pct}%` }}
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full border border-slate-900 pointer-events-none bg-emerald-400"
+                      />
+                    );
+                  })}
                 <input
                   type="range"
                   min={0}
-                  max={100}
-                  value={isMuted ? 0 : volume}
-                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                  aria-label="مستوى الصوت"
-                  className="hidden sm:block w-16 md:w-20 accent-indigo-500 cursor-pointer"
+                  max={Math.max(1, Math.floor(duration))}
+                  value={Math.floor(currentTime)}
+                  onChange={(e) => seekVideoTo(Number(e.target.value))}
+                  aria-label="شريط تقدم الفيديو"
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                 />
+              </div>
+              {driveEmbedUrl && !youtubeId && (
                 <button
                   type="button"
-                  onClick={toggleFullscreen}
-                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                  title={isFullscreen ? 'تصغير الشاشة' : 'ملء الشاشة'}
-                  aria-label={isFullscreen ? 'تصغير الشاشة' : 'ملء الشاشة'}
+                  onClick={() => setUseDriveEmbedFallback(true)}
+                  className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer shrink-0"
+                  title="مشغل Drive"
                 >
-                  {isFullscreen ? (
-                    <Minimize2 className="w-4 h-4" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4" />
-                  )}
+                  <ExternalLink className="w-3.5 h-3.5" />
                 </button>
+              )}
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+                aria-label={isMuted ? 'إلغاء الكتم' : 'كتم الصوت'}
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={isMuted ? 0 : volume}
+                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                aria-label="مستوى الصوت"
+                className="hidden md:block w-14 accent-indigo-500 cursor-pointer shrink-0"
+              />
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+                title="تصغير الشاشة"
+                aria-label="تصغير الشاشة"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="shrink-0 bg-slate-900/95 text-white px-3.5 sm:px-4 py-2.5 space-y-2 border-t border-slate-800">
+              {/* Timeline Scrub + Answered Question Green Dots Only */}
+              <div dir="ltr" className="relative h-5 flex items-center">
+                <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden relative">
+                  <div
+                    className="h-full bg-indigo-500 transition-all duration-150"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                {duration > 0 &&
+                  lesson.questions.map((q, idx) => {
+                    const answered = Boolean(
+                      getAnsweredEntry(progress.answeredQuestions, 'video', q, idx)
+                    );
+                    if (!answered) return null;
+                    const pct = Math.min(99, Math.max(1, (Number(q.time || 0) / duration) * 100));
+                    return (
+                      <span
+                        key={q.id || idx}
+                        style={{ left: `${pct}%` }}
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full border-2 border-slate-900 pointer-events-none bg-emerald-400"
+                      />
+                    );
+                  })}
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(1, Math.floor(duration))}
+                  value={Math.floor(currentTime)}
+                  onChange={(e) => seekVideoTo(Number(e.target.value))}
+                  aria-label="شريط تقدم الفيديو"
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
+              </div>
+
+              {/* Control Buttons */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={togglePlayPause}
+                    className="w-9 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center transition-colors cursor-pointer"
+                    title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                    aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-4 h-4" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-white" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => seekVideoTo(currentTime - 10)}
+                    className="px-2.5 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    title="ترجيع 10 ثوانٍ"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>-10ث</span>
+                  </button>
+                  <span className="text-xs font-mono text-slate-300 px-1 tabular-nums">
+                    {formatTime(currentTime)} / {formatTime(duration)}
+                  </span>
+                  {isSeekLocked && (
+                    <span
+                      className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-300 font-bold"
+                      title="التقديم مقفل حتى إتمام الأسئلة الزمنية"
+                    >
+                      <Lock className="w-3 h-3" />
+                      <span>مقفل للمشاهدة الأولى</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {driveEmbedUrl && !youtubeId && (
+                    <button
+                      type="button"
+                      onClick={() => setUseDriveEmbedFallback(true)}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>مشغل Drive</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                    aria-label={isMuted ? 'إلغاء الكتم' : 'كتم الصوت'}
+                  >
+                    {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={isMuted ? 0 : volume}
+                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                    aria-label="مستوى الصوت"
+                    className="hidden sm:block w-16 md:w-20 accent-indigo-500 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={toggleFullscreen}
+                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                    title="ملء الشاشة"
+                    aria-label="ملء الشاشة"
+                  >
+                    <Maximize2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          ))}
       </div>
 
       {/* 3 Companion Tabs Card (exact spoke-2 order) */}
@@ -2239,7 +2453,7 @@ export default function InteractiveVideoPlayer({
       {activeQuestion && (
         <div
           dir="rtl"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/75 p-4"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/75 p-4"
         >
           <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
             {/* Modal Header */}

@@ -38,9 +38,42 @@ import {
   fetchBookByIdFromSheets,
   fetchBooksFromSheets,
   fetchSettingsFromSheets,
+  fetchSubscriberSession,
   loginSubscriber,
 } from './utils/sheetsClient';
 import { fetchVideoLessons } from './utils/videoClient';
+
+const SUBSCRIBER_STORAGE_KEY = 'flipbook_subscriber_session_v1';
+
+function readStoredSubscriberSession(): { token: string; subscriber: SubscriberProfile } | null {
+  try {
+    const raw = window.localStorage.getItem(SUBSCRIBER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token?: string; subscriber?: SubscriberProfile };
+    if (parsed?.token && parsed?.subscriber?.id && parsed?.subscriber?.name) {
+      return { token: parsed.token, subscriber: parsed.subscriber };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSubscriberSession(token: string, subscriber: SubscriberProfile): void {
+  try {
+    window.localStorage.setItem(SUBSCRIBER_STORAGE_KEY, JSON.stringify({ token, subscriber }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearStoredSubscriberSession(): void {
+  try {
+    window.localStorage.removeItem(SUBSCRIBER_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTitle: 'الكتاب التفاعلي',
@@ -69,13 +102,20 @@ function parseRouteFromLocation(): {
 
 export default function App() {
   const [route, setRoute] = useState(parseRouteFromLocation);
-  // Both admin and subscriber Bearer tokens stay strictly in React memory (never localStorage)
+  const initialStoredSession = useMemo(() => readStoredSubscriberSession(), []);
+  // Admin Bearer token stays strictly in React memory; subscriber session persists until explicit logout
   const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [subscriberToken, setSubscriberToken] = useState<string | null>(null);
-  const [subscriber, setSubscriber] = useState<SubscriberProfile | null>(null);
+  const [subscriberToken, setSubscriberToken] = useState<string | null>(
+    () => initialStoredSession?.token || null
+  );
+  const [subscriber, setSubscriber] = useState<SubscriberProfile | null>(
+    () => initialStoredSession?.subscriber || null
+  );
   const [libraryBooks, setLibraryBooks] = useState<BookSummary[]>([]);
   const [libraryLoading, setLibraryLoading] = useState<boolean>(false);
-  const [subscriberChecked, setSubscriberChecked] = useState<boolean>(false);
+  const [checkingSavedSession, setCheckingSavedSession] = useState<boolean>(
+    () => Boolean(initialStoredSession?.token)
+  );
   const [subscriberError, setSubscriberError] = useState<string | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
 
@@ -98,6 +138,7 @@ export default function App() {
   const sampleAudioUrlsRef = useRef<{ warm: string; cadence: string } | null>(null);
   const indexPopoverRef = useRef<HTMLDivElement | null>(null);
   const settingsLoadedRef = useRef<boolean>(false);
+  const sessionVerifiedRef = useRef<boolean>(false);
 
   useEffect(() => {
     const onPopState = () => setRoute(parseRouteFromLocation());
@@ -273,7 +314,8 @@ export default function App() {
 
       setSubscriberToken(res.token);
       setSubscriber(res.subscriber);
-      setSubscriberChecked(true);
+      saveStoredSubscriberSession(res.token, res.subscriber);
+      setCheckingSavedSession(false);
 
       void fetchVideoLessons()
         .then((videoRes) => {
@@ -300,9 +342,11 @@ export default function App() {
   );
 
   const handleSubscriberLogout = useCallback(() => {
+    clearStoredSubscriberSession();
     setSubscriberToken(null);
     setSubscriber(null);
     setSubscriberError(null);
+    setCheckingSavedSession(false);
     setConfig(null);
     setPdfDoc(null);
     setNumPages(0);
@@ -340,16 +384,37 @@ export default function App() {
         return;
       }
 
+      if (!sessionVerifiedRef.current && subscriberToken) {
+        sessionVerifiedRef.current = true;
+        try {
+          const check = await fetchSubscriberSession(subscriberToken);
+          if (!active) return;
+          if (!check.authenticated || !check.subscriber) {
+            clearStoredSubscriberSession();
+            setSubscriberToken(null);
+            setSubscriber(null);
+            setCheckingSavedSession(false);
+            return;
+          }
+          setSubscriber(check.subscriber);
+          saveStoredSubscriberSession(subscriberToken, check.subscriber);
+        } catch {
+          // Keep locally restored session on transient network error
+        } finally {
+          if (active) setCheckingSavedSession(false);
+        }
+      } else if (active && checkingSavedSession) {
+        setCheckingSavedSession(false);
+      }
+
       const isAuthorized = Boolean(subscriberToken || adminToken);
 
       if (!isAuthorized) {
-        if (active) setSubscriberChecked(true);
         return;
       }
 
       if (route.view === 'library') {
         await loadPublishedLibrary();
-        if (active) setSubscriberChecked(true);
         return;
       }
 
@@ -374,8 +439,6 @@ export default function App() {
           });
         return;
       }
-
-      if (active) setSubscriberChecked(true);
     }
 
     void syncForRoute();
@@ -387,6 +450,7 @@ export default function App() {
     route.bookId,
     adminToken,
     subscriberToken,
+    checkingSavedSession,
     config?.id,
     loadPublishedLibrary,
     loadRemoteBookFromSheets,
@@ -492,7 +556,7 @@ export default function App() {
     return (
       <SubscriberLoginView
         siteSettings={siteSettings}
-        loading={!subscriberChecked}
+        loading={checkingSavedSession}
         initialError={subscriberError}
         onLogin={handleSubscriberLogin}
       />

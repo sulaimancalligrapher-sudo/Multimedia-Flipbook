@@ -788,7 +788,7 @@ function signSubscriberToken(profile: Omit<SubscriberTokenPayload, 'role' | 'exp
     JSON.stringify({
       role: 'subscriber',
       ...profile,
-      exp: Date.now() + 1000 * 60 * 60 * 24,
+      exp: Date.now() + 1000 * 60 * 60 * 24 * 30,
     }),
     'utf8'
   ).toString('base64url');
