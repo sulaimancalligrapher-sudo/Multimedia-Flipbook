@@ -50,7 +50,7 @@ interface SubscriberCalendarModalProps {
   books: BookSummary[];
   videoLessons?: VideoLesson[];
   matchingSubjects?: MatchingLessonSubject[];
-  onOpenBook: (bookId: string, page?: number) => void;
+  onOpenBook: (bookId: string, page?: number, lesson?: ScheduleLessonRef) => void;
 }
 
 type ModalTab = 'calendar' | 'days';
@@ -331,7 +331,7 @@ export default function SubscriberCalendarModal({
     setNotice(null);
     pushedHistoryRef.current = false;
     onCloseRef.current();
-    onOpenBook(bookId, targetPage);
+    onOpenBook(bookId, targetPage, lesson);
   };
 
   if (!open) return null;

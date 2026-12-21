@@ -918,6 +918,16 @@ export default function FlipbookStage({
                 swipeDistance={28}
                 showPageCorners={true}
                 disableFlipByClick={true}
+                onInit={() => {
+                  const targetIdx = displaySlots.findIndex((s) => s.pageNumber === currentPage);
+                  if (targetIdx >= 0) {
+                    setActiveDisplayIdx(targetIdx);
+                    const api = flipBookRef.current?.pageFlip();
+                    if (api && api.getCurrentPageIndex() !== targetIdx) {
+                      api.turnToPage(targetIdx);
+                    }
+                  }
+                }}
                 onChangeState={(e) => {
                   setIsFlipping(e.data !== 'read');
                 }}

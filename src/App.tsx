@@ -32,6 +32,7 @@ import {
   CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
   evaluateBookAccessForSubscriber,
   isCustomOnlyClassroomValue,
+  normalizeScheduleLabel,
   resolveCourseClassroom,
   resolveCourseProgram,
 } from './utils/courseSchedule';
@@ -97,20 +98,28 @@ function parseRouteFromLocation(): {
   view: 'library' | 'reader' | 'admin';
   bookId: string | null;
   page: number | null;
+  lessonType: string | null;
+  lessonId: string | null;
+  subject: string | null;
+  topic: string | null;
 } {
   const path = window.location.pathname.toLowerCase();
   const params = new URLSearchParams(window.location.search);
   const bookParam = params.get('book');
   const rawPage = Number(params.get('page'));
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : null;
+  const lessonType = params.get('lessonType');
+  const lessonId = params.get('lessonId');
+  const subject = params.get('subject');
+  const topic = params.get('topic');
 
   if (path.startsWith('/admin') || params.get('admin') === '1') {
-    return { view: 'admin', bookId: bookParam, page };
+    return { view: 'admin', bookId: bookParam, page, lessonType, lessonId, subject, topic };
   }
   if (path.startsWith('/read') || bookParam) {
-    return { view: 'reader', bookId: bookParam, page };
+    return { view: 'reader', bookId: bookParam, page, lessonType, lessonId, subject, topic };
   }
-  return { view: 'library', bookId: null, page: null };
+  return { view: 'library', bookId: null, page: null, lessonType: null, lessonId: null, subject: null, topic: null };
 }
 
 export default function App() {
@@ -160,6 +169,7 @@ export default function App() {
   const sessionVerifiedRef = useRef<boolean>(false);
 
   const modalHistoryPushedRef = useRef<boolean>(false);
+  const autoOpenedDeepLinkRef = useRef<string | null>(null);
 
   const openHotspotModal = useCallback((spot: HotspotItem) => {
     setActiveHotspot(spot);
@@ -536,6 +546,98 @@ export default function App() {
     loadSampleBook,
   ]);
 
+  // Auto-jump to the exact lesson page and open its modal automatically when arriving via «فتح في الكتاب»
+  useEffect(() => {
+    if (route.view !== 'reader' || !route.bookId || !route.lessonType) {
+      autoOpenedDeepLinkRef.current = null;
+      return;
+    }
+    if (!config || config.id !== route.bookId || !pdfDoc || numPages <= 0) return;
+    if (loadingStatus) return;
+
+    const deepLinkKey = `${route.bookId}|${route.lessonType}|${route.lessonId || ''}|${route.subject || ''}|${route.page || ''}`;
+    if (autoOpenedDeepLinkRef.current === deepLinkKey) return;
+    autoOpenedDeepLinkRef.current = deepLinkKey;
+
+    const spots = config.hotspots || [];
+    let matched: HotspotItem | undefined;
+
+    if (route.lessonType === 'matching') {
+      const targetNorm = normalizeScheduleLabel(route.subject || route.topic || '');
+      if (targetNorm) {
+        matched = spots.find((h) => {
+          if (h.kind !== 'matching') return false;
+          const raw = String(h.matchingSubjectId || '').trim();
+          if (normalizeScheduleLabel(raw) === targetNorm) return true;
+          const subj = matchingSubjects.find((s) => s.id === raw || s.subjectName === raw);
+          return Boolean(
+            subj &&
+              (normalizeScheduleLabel(subj.subjectName) === targetNorm ||
+                normalizeScheduleLabel(subj.id) === targetNorm)
+          );
+        });
+      }
+    } else if (route.lessonId) {
+      matched = spots.find(
+        (h) =>
+          h.videoLessonId === route.lessonId &&
+          ((route.lessonType === 'image_homework' && h.kind === 'image_homework') ||
+            (route.lessonType === 'audio_homework' && h.kind === 'audio_homework') ||
+            (route.lessonType === 'video' &&
+              (h.kind === 'interactive_video' || h.kind === 'spoke_video')))
+      );
+      if (!matched) {
+        matched = spots.find((h) => h.videoLessonId === route.lessonId);
+      }
+    }
+
+    const targetPage = matched?.pageNumber || route.page || 1;
+    const clampedPage = Math.max(1, Math.min(numPages, targetPage));
+    setCurrentPage(clampedPage);
+
+    const hotspotToOpen: HotspotItem = matched || {
+      id: `deep_open_${route.lessonType}_${route.lessonId || route.subject || clampedPage}`,
+      pageNumber: clampedPage,
+      x: 0.5,
+      y: 0.5,
+      width: 0.1,
+      height: 0.1,
+      title: route.topic || route.subject || 'الدرس المحدد',
+      indicatorStyle: 'badge',
+      kind:
+        route.lessonType === 'matching'
+          ? 'matching'
+          : route.lessonType === 'image_homework'
+            ? 'image_homework'
+            : route.lessonType === 'audio_homework'
+              ? 'audio_homework'
+              : 'interactive_video',
+      videoLessonId: route.lessonType === 'matching' ? undefined : route.lessonId || undefined,
+      matchingSubjectId:
+        route.lessonType === 'matching' ? route.subject || route.topic || undefined : undefined,
+    };
+
+    // Slight delay so FlipbookStage finishes turning to the target page before opening the modal on top
+    const timer = window.setTimeout(() => {
+      openHotspotModal(hotspotToOpen);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [
+    route.view,
+    route.bookId,
+    route.page,
+    route.lessonType,
+    route.lessonId,
+    route.subject,
+    route.topic,
+    config,
+    pdfDoc,
+    numPages,
+    loadingStatus,
+    matchingSubjects,
+    openHotspotModal,
+  ]);
+
   // Lazy render current spread pages when in reader view
   const isAuthenticated = Boolean((subscriber && subscriberToken) || adminToken);
   const showingBookReader = route.view === 'reader' && Boolean(route.bookId) && isAuthenticated;
@@ -694,9 +796,17 @@ export default function App() {
           subscriberName={subscriber?.name}
           programLabel={subscriberProgramLabel}
           onLogout={subscriber ? handleSubscriberLogout : undefined}
-          onOpenBook={(bookId, page) => {
-            const pageSuffix = page && page >= 1 ? `&page=${Math.floor(page)}` : '';
-            navigate(`/read?book=${encodeURIComponent(bookId)}${pageSuffix}`);
+          onOpenBook={(bookId, page, lesson) => {
+            const qp = new URLSearchParams();
+            qp.set('book', bookId);
+            if (page && page >= 1) qp.set('page', String(Math.floor(page)));
+            if (lesson) {
+              qp.set('lessonType', lesson.exerciseType);
+              if (lesson.lessonId) qp.set('lessonId', lesson.lessonId);
+              if (lesson.subjectName) qp.set('subject', lesson.subjectName);
+              if (lesson.topicName) qp.set('topic', lesson.topicName);
+            }
+            navigate(`/read?${qp.toString()}`);
           }}
           onOpenSample={() => navigate('/read?book=sample-arabic-calligraphy-book')}
         />

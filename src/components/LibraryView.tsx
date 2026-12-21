@@ -15,6 +15,7 @@ import type {
   CourseScheduleData,
   MatchingLessonSubject,
   ReadingDirection,
+  ScheduleLessonRef,
   SiteSettings,
   SubscriberProfile,
   VideoLesson,
@@ -36,7 +37,7 @@ interface LibraryViewProps {
   subscriberName?: string;
   programLabel?: string;
   onLogout?: () => void;
-  onOpenBook: (bookId: string, page?: number) => void;
+  onOpenBook: (bookId: string, page?: number, lesson?: ScheduleLessonRef) => void;
   onOpenSample: () => void;
 }
 
