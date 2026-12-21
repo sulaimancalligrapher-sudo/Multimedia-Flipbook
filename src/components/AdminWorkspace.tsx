@@ -2135,7 +2135,7 @@ export default function AdminWorkspace({
           />
         )}
 
-        {/* TAB: PRONUNCIATION & VOCABULARY (المفردات / answers 1) */}
+        {/* TAB: PRONUNCIATION & VOCABULARY (الدروس / answers 1) */}
         {tab === 'pronunciation' && adminToken && (
           <PronunciationAdminTab
             adminToken={adminToken}

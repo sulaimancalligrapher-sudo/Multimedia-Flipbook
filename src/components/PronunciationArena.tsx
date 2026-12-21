@@ -120,7 +120,7 @@ export default function PronunciationArena({
     }
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(card.word);
+      const utter = new SpeechSynthesisUtterance(card.autoReadText || card.word);
       utter.lang = 'ar-SA';
       utter.rate = 0.85;
       utter.onstart = () => setPlayingModel(true);
@@ -128,7 +128,7 @@ export default function PronunciationArena({
       utter.onerror = () => setPlayingModel(false);
       window.speechSynthesis.speak(utter);
     }
-  }, [card.audioUrl, card.word]);
+  }, [card.audioUrl, card.autoReadText, card.word]);
 
   const startRecording = async () => {
     setNotice(null);
@@ -244,8 +244,12 @@ export default function PronunciationArena({
         )}
 
         <div className="p-6 text-center space-y-3">
-          <div className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 inline-flex px-2.5 py-0.5 rounded-full">
-            {subject.subjectName} — بطاقة #{card.cardNumber}
+          <div className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded-full">
+            <span>{subject.subjectName} — بطاقة #{card.cardNumber}</span>
+            {card.category && <span>· {card.category}</span>}
+            {card.repeatCount && card.repeatCount > 1 && (
+              <span>· التكرار: {card.repeatCount}</span>
+            )}
           </div>
 
           <h3
@@ -259,15 +263,15 @@ export default function PronunciationArena({
             <p className="text-sm font-semibold text-slate-600">{card.meaning}</p>
           )}
 
-          {card.exampleSentence && (
+          {(card.autoReadText || card.exampleSentence) && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800">
-              {card.exampleSentence}
+              {card.autoReadText || card.exampleSentence}
             </div>
           )}
 
-          {card.notes && (
+          {(card.makhrajTip || card.notes) && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-              {card.notes}
+              {card.makhrajTip || card.notes}
             </p>
           )}
 

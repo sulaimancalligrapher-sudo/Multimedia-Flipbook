@@ -33,8 +33,12 @@ interface PronunciationAdminTabProps {
 const EMPTY_CARD = (num = 1): PronunciationCard => ({
   id: `pron-${num}`,
   cardNumber: num,
+  category: 'الكلمة',
   word: '',
   meaning: '',
+  makhrajTip: '',
+  autoReadText: '',
+  repeatCount: 1,
   exampleSentence: '',
   imageUrl: '',
   audioUrl: '',
@@ -102,9 +106,9 @@ export default function PronunciationAdminTab({
       if (res.success && res.subjects) {
         setSubjects(res.subjects);
         onSubjectsUpdated(res.subjects);
-        setNotice({ ok: true, text: 'تم حفظ البطاقة في ورقة «المفردات» بنجاح!' });
+        setNotice({ ok: true, text: 'تم حفظ البطاقة في ورقة «الدروس» بنجاح!' });
       } else {
-        setNotice({ ok: false, text: res.error || 'تعذر الحفظ في ورقة المفردات.' });
+        setNotice({ ok: false, text: res.error || 'تعذر الحفظ في ورقة الدروس.' });
       }
     } finally {
       setSaving(false);
@@ -159,7 +163,7 @@ export default function PronunciationAdminTab({
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              النطق والمفردات (المفردات / answers 1)
+              النطق والمفردات (الدروس / answers 1)
             </h2>
             <p className="text-xs text-slate-500">
               أضف بطاقات الكلمات مع النطق النموذجي والصورة لتدريب المشتركين وحفظ تسجيلاتهم مباشرة.
@@ -267,22 +271,38 @@ export default function PronunciationAdminTab({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                الكلمة أو العبارة المطلوب نطقها *
-              </label>
-              <input
-                type="text"
-                value={draft.word}
-                onChange={(e) => setDraft((p) => ({ ...p, word: e.target.value }))}
-                placeholder="مثال: اَلْحَمْدُ لِلَّهِ"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-bold"
-              />
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  الفئة
+                </label>
+                <select
+                  value={draft.category || 'الكلمة'}
+                  onChange={(e) => setDraft((p) => ({ ...p, category: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                >
+                  <option value="الكلمة">الكلمة</option>
+                  <option value="الحرف">الحرف</option>
+                  <option value="الجملة">الجملة</option>
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  نص الدرس (الكلمة أو العبارة المطلوب نطقها) *
+                </label>
+                <input
+                  type="text"
+                  value={draft.word}
+                  onChange={(e) => setDraft((p) => ({ ...p, word: e.target.value }))}
+                  placeholder="مثال: اَلْحَمْدُ لِلَّهِ"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-bold"
+                />
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                المعنى أو الوصف (اختياري)
+                المعنى والتوضيح (اختياري)
               </label>
               <input
                 type="text"
@@ -294,12 +314,18 @@ export default function PronunciationAdminTab({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                مثال في جملة (اختياري)
+                نص للقراءة الآلية (اختياري — يُستخدم للنطق الآلي إذا لا يوجد ملف صوت)
               </label>
               <input
                 type="text"
-                value={draft.exampleSentence || ''}
-                onChange={(e) => setDraft((p) => ({ ...p, exampleSentence: e.target.value }))}
+                value={draft.autoReadText ?? draft.exampleSentence ?? ''}
+                onChange={(e) =>
+                  setDraft((p) => ({
+                    ...p,
+                    autoReadText: e.target.value,
+                    exampleSentence: e.target.value,
+                  }))
+                }
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
               />
             </div>
@@ -361,29 +387,35 @@ export default function PronunciationAdminTab({
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  ملاحظة للمشترك
+                  إرشادات المخرج (اختياري)
                 </label>
                 <input
                   type="text"
-                  value={draft.notes || ''}
-                  onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
+                  value={draft.makhrajTip ?? draft.notes ?? ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      makhrajTip: e.target.value,
+                      notes: e.target.value,
+                    }))
+                  }
                   placeholder="انتبه لمخرج الحرف..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  مدة التسجيل (ث)
+                  عدد التكرار
                 </label>
                 <input
                   type="number"
-                  min={5}
-                  max={180}
-                  value={draft.maxRecordingSeconds}
+                  min={1}
+                  max={20}
+                  value={draft.repeatCount ?? 1}
                   onChange={(e) =>
                     setDraft((p) => ({
                       ...p,
-                      maxRecordingSeconds: Math.max(5, Math.min(180, Number(e.target.value) || 30)),
+                      repeatCount: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
                     }))
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
@@ -399,7 +431,7 @@ export default function PronunciationAdminTab({
                 className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-600 text-white hover:bg-teal-700 text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-4 h-4" />
-                <span>{saving ? 'جارٍ الحفظ...' : 'حفظ في ورقة المفردات'}</span>
+                <span>{saving ? 'جارٍ الحفظ...' : 'حفظ في ورقة الدروس'}</span>
               </button>
               <button
                 type="button"
@@ -498,16 +530,17 @@ export default function PronunciationAdminTab({
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="px-4 py-3 font-bold">المشترك</th>
-                  <th className="px-4 py-3 font-bold">الموضوع</th>
-                  <th className="px-4 py-3 font-bold">الكلمة</th>
+                  <th className="px-4 py-3 font-bold">موضوع الدرس</th>
+                  <th className="px-4 py-3 font-bold">الكلمة المستهدفة</th>
                   <th className="px-4 py-3 font-bold">التسجيل</th>
-                  <th className="px-4 py-3 font-bold">الحالة</th>
+                  <th className="px-4 py-3 font-bold">الدرجة</th>
+                  <th className="px-4 py-3 font-bold">التقدير</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {history.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                       لا توجد تسجيلات نطق محفوظة في ورقة answers 1 بعد.
                     </td>
                   </tr>
@@ -519,7 +552,14 @@ export default function PronunciationAdminTab({
                         <span className="text-[10px] text-slate-400 font-mono">({row.studentId})</span>
                       </td>
                       <td className="px-4 py-2.5 text-slate-700">{row.subjectName}</td>
-                      <td className="px-4 py-2.5 font-bold text-slate-900">{row.word}</td>
+                      <td className="px-4 py-2.5 font-bold text-slate-900">
+                        {row.word}
+                        {row.spokenText && (
+                          <div className="text-[10px] font-normal text-slate-500">
+                            {row.spokenText}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5">
                         {row.audioLink ? (
                           <a
@@ -535,7 +575,10 @@ export default function PronunciationAdminTab({
                           '—'
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-slate-600">{row.status || 'تم الإرسال'}</td>
+                      <td className="px-4 py-2.5 font-bold text-teal-700 tabular-nums">
+                        {row.selfScore > 0 ? `${row.selfScore}%` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-600">{row.grade || row.status || 'تم الإرسال'}</td>
                     </tr>
                   ))
                 )}

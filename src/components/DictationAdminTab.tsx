@@ -21,6 +21,7 @@ import {
   fetchDictationSubjects,
   getDictationModeLabel,
   saveDictationExerciseAdmin,
+  splitDictationTokens,
 } from '../utils/dictationClient';
 import DictationArena from './DictationArena';
 
@@ -35,7 +36,9 @@ const EMPTY_EXERCISE = (num = 1): DictationExercise => ({
   id: `dict-${num}`,
   exerciseNumber: num,
   questionText: 'رتّب الكلمات لتكوين الجملة الصحيحة',
+  scrambledPool: '',
   targetText: '',
+  durationSeconds: 5,
   audioUrl: '',
   hint: '',
   mode: 'arrange_words',
@@ -304,6 +307,33 @@ export default function DictationAdminTab({
             </div>
 
             <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  الحروف والكلمات المشتتة (مطابق لعمود spoke-2 — اختياري)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tokens = splitDictationTokens(draft.targetText, draft.mode);
+                    if (tokens.length === 0) return;
+                    const shuffled = [...tokens].sort(() => Math.random() - 0.5);
+                    setDraft((p) => ({ ...p, scrambledPool: shuffled.join(' | ') }));
+                  }}
+                  className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                >
+                  توليد تلقائي
+                </button>
+              </div>
+              <input
+                type="text"
+                value={draft.scrambledPool || ''}
+                onChange={(e) => setDraft((p) => ({ ...p, scrambledPool: e.target.value }))}
+                placeholder="مثال: الله | السلام | ورحمة | عليكم"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
+              />
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 تلميح اختياري
               </label>
@@ -512,7 +542,7 @@ export default function DictationAdminTab({
                       <td className="px-4 py-2.5 text-slate-700">{row.subjectName}</td>
                       <td className="px-4 py-2.5 tabular-nums">#{row.exerciseNumber}</td>
                       <td className="px-4 py-2.5 text-slate-700 max-w-xs truncate">
-                        {row.studentAnswer || '—'}
+                        {row.formulaString || row.studentAnswer || '—'}
                       </td>
                       <td className="px-4 py-2.5 font-bold text-indigo-700 tabular-nums">
                         {row.percentage}%

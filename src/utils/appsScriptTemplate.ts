@@ -45,15 +45,190 @@ const TELEGRAM_CONFIG_SHEET = 'تيليغرام_الإعدادات';
 const TELEGRAM_USERS_SHEET = 'تيليغرام_الطلاب';
 const DICTATION_SHEET = 'كلمات';
 const DICTATION_ANSWERS_SHEET = 'answers 3';
-const PRONUNCIATION_SHEET = 'المفردات';
+const PRONUNCIATION_SHEET = 'الدروس';
 const PRONUNCIATION_ANSWERS_SHEET = 'answers 1';
 
 const TELEGRAM_CONFIG_HEADERS = ['key', 'value', 'updatedAt'];
 const TELEGRAM_USERS_HEADERS = ['studentId', 'studentName', 'chatId', 'telegramUsername', 'enabled', 'linkedAt', 'updatedAt'];
-const DICTATION_HEADERS = ['subjectName', 'exerciseNumber', 'questionText', 'targetText', 'audioUrl', 'hint', 'mode', 'ignoreDiacritics', 'allowRetry', 'maxRetries', 'updatedAt'];
-const DICTATION_ANSWERS_HEADERS = ['timestamp', 'studentId', 'studentName', 'subjectName', 'exerciseNumber', 'mode', 'targetText', 'studentAnswer', 'percentage', 'completionStatus'];
-const PRONUNCIATION_HEADERS = ['subjectName', 'cardNumber', 'word', 'meaning', 'exampleSentence', 'imageUrl', 'audioUrl', 'notes', 'maxRecordingSeconds', 'updatedAt'];
-const PRONUNCIATION_ANSWERS_HEADERS = ['timestamp', 'studentId', 'studentName', 'subjectName', 'cardNumber', 'word', 'audioLink', 'selfScore', 'status', 'notes'];
+
+// Exact spoke-2 horizontal layout for "كلمات" (Dictation questions):
+// Col A: موضوع الدرس | Ex 1 (B:E) | Ex 2 (F:I) | ... (4 cols per exercise)
+function getWordsSheetExact(ss) {
+  let sheet = ss.getSheetByName(DICTATION_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim() === DICTATION_SHEET) {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(DICTATION_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = ['موضوع الدرس'];
+    for (let ex = 1; ex <= 10; ex++) {
+      headers.push('السؤال ' + ex);
+      headers.push('الحروف والكلمات المشتتة ' + ex);
+      headers.push('الإجابة الصحيحة ' + ex);
+      headers.push('الإعدادات ' + ex);
+    }
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function ensureWordsHeadersGS(sheet, maxColNeeded) {
+  const col1 = sheet.getRange(1, 1).getValue();
+  if (!col1) {
+    sheet.getRange(1, 1).setValue('موضوع الدرس').setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+  }
+  const targetMax = Math.max(sheet.getLastColumn(), maxColNeeded || 41);
+  const totalEx = Math.ceil((targetMax - 1) / 4);
+  for (let ex = 1; ex <= totalEx; ex++) {
+    const startC = 2 + (ex - 1) * 4;
+    if (sheet.getMaxColumns() < startC + 3) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), (startC + 3) - sheet.getMaxColumns());
+    }
+    if (!sheet.getRange(1, startC).getValue()) {
+      sheet.getRange(1, startC, 1, 4).setValues([[
+        'السؤال ' + ex,
+        'الحروف والكلمات المشتتة ' + ex,
+        'الإجابة الصحيحة ' + ex,
+        'الإعدادات ' + ex
+      ]]).setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+    }
+  }
+}
+
+// Exact spoke-2 horizontal layout for "answers 3" (Dictation answers):
+// Col A: وقت الإرسال | B: ID المشترك | C: اسم المشترك | D: موضوع الدرس | E: حالة الإنجاز | F..Y: تمرين 1..20
+function getAnswers3SheetExact(ss) {
+  let sheet = ss.getSheetByName(DICTATION_ANSWERS_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim().toLowerCase() === 'answers 3') {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(DICTATION_ANSWERS_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = ['وقت الإرسال', 'ID المشترك', 'اسم المشترك', 'موضوع الدرس', 'حالة الإنجاز'];
+    for (let ex = 1; ex <= 20; ex++) {
+      headers.push('تمرين ' + ex);
+    }
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#115e59').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+// Exact spoke-2 horizontal layout for "الدروس" (Pronunciation / Vocabulary lessons):
+// Col A: موضوع الدرس | Block k (8 cols): الفئة k | رابط الصورة k | رابط الصوت k | نص للقراءة الآلية k | نص الدرس k | المعنى والتوضيح k | إرشادات المخرج k | عدد التكرار k
+function ensureLessonsHeadersGS(sheet, maxColNeeded) {
+  const col1 = sheet.getRange(1, 1).getValue();
+  if (!col1) {
+    sheet.getRange(1, 1).setValue('موضوع الدرس').setBackground('#0c3868').setFontColor('#ffffff').setFontWeight('bold');
+  }
+  const targetColMax = Math.max(sheet.getLastColumn(), maxColNeeded || 33);
+  const totalBlocks = Math.ceil((targetColMax - 1) / 8);
+  for (let k = 1; k <= totalBlocks; k++) {
+    const startC = 2 + (k - 1) * 8;
+    if (sheet.getMaxColumns() < startC + 7) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), (startC + 7) - sheet.getMaxColumns());
+    }
+    if (!sheet.getRange(1, startC).getValue()) {
+      sheet.getRange(1, startC, 1, 8).setValues([[
+        'الفئة ' + k,
+        'رابط الصورة ' + k,
+        'رابط الصوت ' + k,
+        'نص للقراءة الآلية ' + k,
+        'نص الدرس ' + k,
+        'المعنى والتوضيح ' + k,
+        'إرشادات المخرج ' + k,
+        'عدد التكرار ' + k
+      ]]).setBackground('#e6f4ea').setFontColor('#065f46').setFontWeight('bold');
+    }
+  }
+}
+
+function getLessonsSheetExact(ss) {
+  let sheet = ss.getSheetByName(PRONUNCIATION_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      const name = all[i].getName().trim();
+      if (name === 'الدروس' || name === 'دروس') {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(PRONUNCIATION_SHEET);
+  }
+  ensureLessonsHeadersGS(sheet, 33);
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+// Exact spoke-2 horizontal layout for "answers 1" (Pronunciation answers):
+// Col A: وقت الارسال | B: ID المشترك | C: اسم المشترك | D: موضوع الدرس | E: حالة الإنجاز
+// Block k (5 cols starting Col F): الكلمة المستهدفة k | النص المنطوق k | رابط ملف الصوت k | الدرجة k (%) | التقدير k
+function ensureAnswers1HeadersGS(sheet, maxColNeeded) {
+  const col1 = sheet.getRange(1, 1).getValue();
+  if (!col1) {
+    sheet.getRange(1, 1, 1, 5).setValues([[
+      'وقت الارسال', 'ID المشترك', 'اسم المشترك', 'موضوع الدرس', 'حالة الإنجاز'
+    ]]).setBackground('#047857').setFontColor('#ffffff').setFontWeight('bold');
+  }
+  const targetColMax = Math.max(sheet.getLastColumn(), maxColNeeded || 25);
+  const totalBlocks = Math.ceil((targetColMax - 5) / 5);
+  for (let k = 1; k <= totalBlocks; k++) {
+    const startC = 6 + (k - 1) * 5;
+    if (sheet.getMaxColumns() < startC + 4) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), (startC + 4) - sheet.getMaxColumns());
+    }
+    if (!sheet.getRange(1, startC).getValue()) {
+      sheet.getRange(1, startC, 1, 5).setValues([[
+        'الكلمة المستهدفة ' + k,
+        'النص المنطوق ' + k,
+        'رابط ملف الصوت ' + k,
+        'الدرجة ' + k + ' (%)',
+        'التقدير ' + k
+      ]]).setBackground('#e6f4ea').setFontColor('#065f46').setFontWeight('bold');
+    }
+  }
+}
+
+function getAnswers1SheetExact(ss) {
+  let sheet = ss.getSheetByName(PRONUNCIATION_ANSWERS_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim().toLowerCase() === 'answers 1') {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(PRONUNCIATION_ANSWERS_SHEET);
+  }
+  ensureAnswers1HeadersGS(sheet, 25);
+  sheet.setFrozenRows(1);
+  return sheet;
+}
 
 const SETTINGS_HEADERS = ['key', 'value', 'updatedAt'];
 const SETTINGS_AI_HEADERS = ['aiDateKey', 'aiConfigJson', 'aiDailyJson', 'aiSyncedAt']; // Columns D:G
@@ -1229,7 +1404,7 @@ function doGet(e) {
       return jsonResponse({ success: true, subjects: readAllDictationSubjectsGS(ss) });
     }
 
-    // ---- Pronunciation & Vocabulary (المفردات) ----
+    // ---- Pronunciation & Vocabulary (الدروس) ----
     if (action === 'getPronunciationCards') {
       return jsonResponse({ success: true, subjects: readAllPronunciationSubjectsGS(ss) });
     }
@@ -1275,13 +1450,13 @@ function doPost(e) {
       getScheduleDaysSheetExact(ss);
       ensureSheet(ss, TELEGRAM_CONFIG_SHEET, TELEGRAM_CONFIG_HEADERS);
       ensureSheet(ss, TELEGRAM_USERS_SHEET, TELEGRAM_USERS_HEADERS);
-      ensureSheet(ss, DICTATION_SHEET, DICTATION_HEADERS);
-      ensureSheet(ss, DICTATION_ANSWERS_SHEET, DICTATION_ANSWERS_HEADERS);
-      ensureSheet(ss, PRONUNCIATION_SHEET, PRONUNCIATION_HEADERS);
-      ensureSheet(ss, PRONUNCIATION_ANSWERS_SHEET, PRONUNCIATION_ANSWERS_HEADERS);
+      getWordsSheetExact(ss);
+      getAnswers3SheetExact(ss);
+      getLessonsSheetExact(ss);
+      getAnswers1SheetExact(ss);
       return jsonResponse({
         success: true,
-        message: 'تم تجهيز كل الأوراق بنجاح (بما فيها تيليغرام وكلمات وanswers 3 والمفردات وanswers 1)'
+        message: 'تم تجهيز كل الأوراق بنجاح بنفس هيكل spoke-2 (كلمات، answers 3، الدروس، answers 1)'
       });
     }
 
@@ -1873,51 +2048,55 @@ function doPost(e) {
       return jsonResponse({ success: true, users: readTelegramUsersGS(ss) });
     }
 
-    // ---- Dictation & Reordering CRUD (كلمات / answers 3) ----
+    // ---- Dictation & Reordering CRUD — exact spoke-2 horizontal layout (كلمات / answers 3) ----
     if (action === 'saveDictationExercise') {
       const subj = String(body.subjectName || '').trim();
       const ex = body.exercise || {};
       const targetText = String(ex.targetText || '').trim();
       const exNum = Math.max(1, Number(ex.exerciseNumber) || 1);
       if (!subj || !targetText) {
-        return jsonResponse({ success: false, error: 'موضوع الدرس والنص الصحيح مطلوبان' });
+        return jsonResponse({ success: false, error: 'موضوع الدرس والإجابة الصحيحة مطلوبان' });
       }
-      const sheet = ensureSheet(ss, DICTATION_SHEET, DICTATION_HEADERS);
-      upsertRowByKeys(
-        sheet,
-        DICTATION_HEADERS,
-        [
-          { header: 'subjectName', value: subj },
-          { header: 'exerciseNumber', value: String(exNum) }
-        ],
-        {
-          subjectName: subj,
-          exerciseNumber: exNum,
-          questionText: String(ex.questionText || '').trim(),
-          targetText: targetText,
-          audioUrl: String(ex.audioUrl || '').trim(),
-          hint: String(ex.hint || '').trim(),
-          mode: String(ex.mode || 'arrange_words').trim(),
-          ignoreDiacritics: ex.ignoreDiacritics === false ? 'false' : 'true',
-          allowRetry: ex.allowRetry === false ? 'false' : 'true',
-          maxRetries: ex.maxRetries === undefined ? 3 : Number(ex.maxRetries),
-          updatedAt: new Date().toISOString()
+      const wSheet = getWordsSheetExact(ss);
+      const startCol = 2 + (exNum - 1) * 4;
+      ensureWordsHeadersGS(wSheet, startCol + 3);
+      const lastR = wSheet.getLastRow();
+      let targetRow = -1;
+      if (lastR > 1) {
+        const sVals = wSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            targetRow = i + 2;
+            break;
+          }
         }
-      );
+      }
+      if (targetRow === -1) {
+        targetRow = lastR + 1;
+        wSheet.getRange(targetRow, 1).setValue(subj);
+      }
+      const qText = String(ex.questionText || ('رتّب الكلمات أو الحروف ' + exNum)).trim();
+      const poolStr = String(ex.scrambledPool || '').trim();
+      const setStr = String(ex.settingsString || buildDictationSettingsStringGS(ex)).trim();
+      wSheet.getRange(targetRow, startCol, 1, 4).setValues([[qText, poolStr, targetText, setStr]]);
       return jsonResponse({ success: true, subjects: readAllDictationSubjectsGS(ss) });
     }
 
     if (action === 'deleteDictationExercise') {
       const subj = String(body.subjectName || '').trim();
-      const exNum = String(Math.max(1, Number(body.exerciseNumber) || 1));
-      const sheet = ensureSheet(ss, DICTATION_SHEET, DICTATION_HEADERS);
-      const data = sheet.getDataRange().getValues();
-      const headers = data[0].map(String);
-      const sCol = headers.indexOf('subjectName');
-      const eCol = headers.indexOf('exerciseNumber');
-      for (let i = data.length - 1; i >= 1; i--) {
-        if (String(data[i][sCol]).trim() === subj && String(data[i][eCol]).trim() === exNum) {
-          sheet.deleteRow(i + 1);
+      const exNum = Math.max(1, Number(body.exerciseNumber) || 1);
+      const wSheet = getWordsSheetExact(ss);
+      const lastR = wSheet.getLastRow();
+      if (lastR > 1) {
+        const sVals = wSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            const startCol = 2 + (exNum - 1) * 4;
+            if (wSheet.getMaxColumns() >= startCol + 3) {
+              wSheet.getRange(i + 2, startCol, 1, 4).clearContent();
+            }
+            break;
+          }
         }
       }
       return jsonResponse({ success: true, subjects: readAllDictationSubjectsGS(ss) });
@@ -1925,95 +2104,177 @@ function doPost(e) {
 
     if (action === 'getDictationAnswers') {
       const filterStudent = String(body.studentId || '').trim();
-      const sheet = ensureSheet(ss, DICTATION_ANSWERS_SHEET, DICTATION_ANSWERS_HEADERS);
-      const rows = readSheetObjects(sheet).map(function (r) {
-        return {
-          updatedAt: String(r.timestamp || ''),
-          studentId: String(r.studentId || '').trim(),
-          studentName: String(r.studentName || '').trim(),
-          subjectName: String(r.subjectName || '').trim(),
-          exerciseNumber: Number(r.exerciseNumber) || 1,
-          mode: String(r.mode || ''),
-          targetText: String(r.targetText || ''),
-          studentAnswer: String(r.studentAnswer || ''),
-          percentage: Number(r.percentage) || 0,
-          completionStatus: String(r.completionStatus || '')
-        };
-      }).filter(function (a) { return !filterStudent || a.studentId === filterStudent; });
-      return jsonResponse({ success: true, history: rows.reverse() });
+      const a3Sheet = getAnswers3SheetExact(ss);
+      const lastR = a3Sheet.getLastRow();
+      const lastC = Math.max(6, a3Sheet.getLastColumn());
+      const out = [];
+      if (lastR > 1) {
+        const rows = a3Sheet.getRange(2, 1, lastR - 1, lastC).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r];
+          const rowTime = String(row[0] || '').trim();
+          const rowId = String(row[1] || '').trim();
+          const rowName = String(row[2] || '').trim();
+          const rowSubj = String(row[3] || '').trim();
+          const rowStatus = String(row[4] || '').trim();
+          if (filterStudent && rowId !== filterStudent) continue;
+          if (!rowSubj) continue;
+          for (let c = 5; c < row.length; c++) {
+            const cellRaw = row[c];
+            const cellStr = String(cellRaw || '').trim();
+            if (!cellStr) continue;
+            const normCell = cellStr.replace(/[٠-٩]/g, function(d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); });
+            const pctMatch = normCell.match(/(\\d+(?:\\.\\d+)?)\\s*[%٪]/) || normCell.match(/[%٪]\\s*(\\d+(?:\\.\\d+)?)/) || normCell.match(/=\\s*(\\d+(?:\\.\\d+)?)/);
+            let pctVal = 0;
+            if (pctMatch) {
+              pctVal = Math.round(parseFloat(pctMatch[1]));
+            } else if (typeof cellRaw === 'number' && cellRaw > 0 && cellRaw <= 1) {
+              pctVal = Math.round(cellRaw * 100);
+            }
+            out.push({
+              updatedAt: rowTime,
+              studentId: rowId,
+              studentName: rowName,
+              subjectName: rowSubj,
+              exerciseNumber: (c - 5) + 1,
+              percentage: pctVal,
+              formulaString: cellStr,
+              studentAnswer: cellStr,
+              targetText: '',
+              mode: '',
+              completionStatus: rowStatus
+            });
+          }
+        }
+      }
+      return jsonResponse({ success: true, history: out.reverse() });
     }
 
     if (action === 'submitDictationAnswer') {
+      const a3Sheet = getAnswers3SheetExact(ss);
+      const timestamp = String(body.timestamp || new Date().toLocaleString('ar-SA'));
       const sId = String(body.studentId || '').trim();
       const sName = String(body.studentName || '').trim();
-      const subj = String(body.subjectName || '').trim();
-      const exNum = Math.max(1, Number(body.exerciseNumber) || 1);
+      const subj = String(body.subjectName || body.lessonSubject || '').trim();
+      const exNum = Math.max(1, Number(body.exerciseNumber || body.exerciseIndex) || 1);
+      const pct = Math.round(Number(body.percentage) || 0);
       const completed = Number(body.completedCountInSubject) || 1;
       const total = Math.max(1, Number(body.totalExercisesInSubject) || 1);
-      const overallPct = Number(body.overallPercentage) || Number(body.percentage) || 0;
-      const compStatus = completed >= total
-        ? 'مكتمل (' + completed + ' من ' + total + ' تمارين) - التراكمي: ' + overallPct + '%'
-        : 'جاري الإنجاز (' + completed + ' من ' + total + ' تمارين) - التراكمي: ' + overallPct + '%';
-      const sheet = ensureSheet(ss, DICTATION_ANSWERS_SHEET, DICTATION_ANSWERS_HEADERS);
-      sheet.appendRow([
-        new Date().toISOString(),
-        sId,
-        sName,
-        subj,
-        exNum,
-        String(body.modeLabel || body.mode || ''),
-        String(body.targetText || ''),
-        String(body.studentAnswer || ''),
-        Number(body.percentage) || 0,
-        compStatus
-      ]);
-      return jsonResponse({ success: true, completionStatus: compStatus });
+      const overallPct = Math.round(Number(body.overallPercentage) || pct);
+      const formula = String(
+        body.formulaString ||
+        body.resultFormula ||
+        (pct >= 100
+          ? '(صحيح من أول محاولة = 100%)'
+          : '(تمت الإجابة - النتيجة = ' + pct + '%)')
+      ).trim();
+      const compStatus = String(
+        body.completionStatus ||
+        (completed >= total
+          ? 'مكتمل (' + completed + ' من ' + total + ' تمارين) - النسبة: ' + overallPct + '%'
+          : 'جاري الإنجاز (' + completed + ' من ' + total + ' تمارين) - النسبة التراكمية: ' + overallPct + '%')
+      );
+      const exCol = 6 + (exNum - 1);
+      if (a3Sheet.getMaxColumns() < exCol) {
+        a3Sheet.insertColumnsAfter(a3Sheet.getMaxColumns(), exCol - a3Sheet.getMaxColumns());
+      }
+      if (!a3Sheet.getRange(1, exCol).getValue()) {
+        a3Sheet.getRange(1, exCol).setValue('تمرين ' + exNum).setBackground('#115e59').setFontColor('#ffffff').setFontWeight('bold');
+      }
+      const lastR = a3Sheet.getLastRow();
+      let foundRow = -1;
+      if (lastR > 1) {
+        const rows = a3Sheet.getRange(2, 2, lastR - 1, 3).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const rId = String(rows[r][0] || '').trim();
+          const rName = String(rows[r][1] || '').trim();
+          const rSubj = String(rows[r][2] || '').trim();
+          if (((sId && rId === sId) || (!sId && rName === sName)) && rSubj === subj) {
+            foundRow = r + 2;
+            break;
+          }
+        }
+      }
+      if (foundRow > 0) {
+        a3Sheet.getRange(foundRow, 1).setValue(timestamp);
+        if (sId) a3Sheet.getRange(foundRow, 2).setValue(sId);
+        if (sName) a3Sheet.getRange(foundRow, 3).setValue(sName);
+        if (subj) a3Sheet.getRange(foundRow, 4).setValue(subj);
+        if (compStatus) a3Sheet.getRange(foundRow, 5).setValue(compStatus);
+        a3Sheet.getRange(foundRow, exCol).setValue(formula);
+      } else {
+        const newRow = [timestamp, sId, sName, subj, compStatus];
+        while (newRow.length < 5 + exNum) {
+          newRow.push('');
+        }
+        newRow[5 + (exNum - 1)] = formula;
+        a3Sheet.appendRow(newRow);
+      }
+      return jsonResponse({ success: true, completionStatus: compStatus, formulaString: formula });
     }
 
-    // ---- Pronunciation & Vocabulary CRUD (المفردات / answers 1) ----
+    // ---- Pronunciation & Vocabulary CRUD — exact spoke-2 horizontal layout (الدروس / answers 1) ----
     if (action === 'savePronunciationCard') {
       const subj = String(body.subjectName || '').trim();
       const c = body.card || {};
       const word = String(c.word || '').trim();
       const cardNum = Math.max(1, Number(c.cardNumber) || 1);
       if (!subj || !word) {
-        return jsonResponse({ success: false, error: 'موضوع الدرس والكلمة مطلوبان' });
+        return jsonResponse({ success: false, error: 'موضوع الدرس ونص الدرس مطلوبان' });
       }
-      const sheet = ensureSheet(ss, PRONUNCIATION_SHEET, PRONUNCIATION_HEADERS);
-      upsertRowByKeys(
-        sheet,
-        PRONUNCIATION_HEADERS,
-        [
-          { header: 'subjectName', value: subj },
-          { header: 'cardNumber', value: String(cardNum) }
-        ],
-        {
-          subjectName: subj,
-          cardNumber: cardNum,
-          word: word,
-          meaning: String(c.meaning || '').trim(),
-          exampleSentence: String(c.exampleSentence || '').trim(),
-          imageUrl: String(c.imageUrl || '').trim(),
-          audioUrl: String(c.audioUrl || '').trim(),
-          notes: String(c.notes || '').trim(),
-          maxRecordingSeconds: Math.max(5, Math.min(180, Number(c.maxRecordingSeconds) || 30)),
-          updatedAt: new Date().toISOString()
+      const lSheet = getLessonsSheetExact(ss);
+      const startCol = 2 + (cardNum - 1) * 8;
+      ensureLessonsHeadersGS(lSheet, startCol + 7);
+      const lastR = lSheet.getLastRow();
+      let targetRow = -1;
+      if (lastR > 1) {
+        const sVals = lSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            targetRow = i + 2;
+            break;
+          }
         }
-      );
+      }
+      if (targetRow === -1) {
+        targetRow = lastR + 1;
+        lSheet.getRange(targetRow, 1).setValue(subj);
+      }
+      const category = String(c.category || 'الكلمة').trim();
+      const imgUrl = String(c.imageUrl || '').trim();
+      const audioUrl = String(c.audioUrl || '').trim();
+      const autoReadText = String(c.autoReadText || c.exampleSentence || '').trim();
+      const meaning = String(c.meaning || '').trim();
+      const makhraj = String(c.makhrajTip || c.notes || '').trim();
+      const repeatCount = Math.max(1, Number(c.repeatCount) || 1);
+      lSheet.getRange(targetRow, startCol, 1, 8).setValues([[
+        category,
+        imgUrl,
+        audioUrl,
+        autoReadText,
+        word,
+        meaning,
+        makhraj,
+        repeatCount
+      ]]);
       return jsonResponse({ success: true, subjects: readAllPronunciationSubjectsGS(ss) });
     }
 
     if (action === 'deletePronunciationCard') {
       const subj = String(body.subjectName || '').trim();
-      const cardNum = String(Math.max(1, Number(body.cardNumber) || 1));
-      const sheet = ensureSheet(ss, PRONUNCIATION_SHEET, PRONUNCIATION_HEADERS);
-      const data = sheet.getDataRange().getValues();
-      const headers = data[0].map(String);
-      const sCol = headers.indexOf('subjectName');
-      const cCol = headers.indexOf('cardNumber');
-      for (let i = data.length - 1; i >= 1; i--) {
-        if (String(data[i][sCol]).trim() === subj && String(data[i][cCol]).trim() === cardNum) {
-          sheet.deleteRow(i + 1);
+      const cardNum = Math.max(1, Number(body.cardNumber) || 1);
+      const lSheet = getLessonsSheetExact(ss);
+      const lastR = lSheet.getLastRow();
+      if (lastR > 1) {
+        const sVals = lSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            const startCol = 2 + (cardNum - 1) * 8;
+            if (lSheet.getMaxColumns() >= startCol + 7) {
+              lSheet.getRange(i + 2, startCol, 1, 8).clearContent();
+            }
+            break;
+          }
         }
       }
       return jsonResponse({ success: true, subjects: readAllPronunciationSubjectsGS(ss) });
@@ -2021,38 +2282,116 @@ function doPost(e) {
 
     if (action === 'getPronunciationAnswers') {
       const filterStudent = String(body.studentId || '').trim();
-      const sheet = ensureSheet(ss, PRONUNCIATION_ANSWERS_SHEET, PRONUNCIATION_ANSWERS_HEADERS);
-      const rows = readSheetObjects(sheet).map(function (r) {
-        return {
-          updatedAt: String(r.timestamp || ''),
-          studentId: String(r.studentId || '').trim(),
-          studentName: String(r.studentName || '').trim(),
-          subjectName: String(r.subjectName || '').trim(),
-          cardNumber: Number(r.cardNumber) || 1,
-          word: String(r.word || ''),
-          audioLink: String(r.audioLink || ''),
-          selfScore: Number(r.selfScore) || 0,
-          status: String(r.status || 'تم الإرسال'),
-          notes: String(r.notes || '')
-        };
-      }).filter(function (a) { return !filterStudent || a.studentId === filterStudent; });
-      return jsonResponse({ success: true, history: rows.reverse() });
+      const a1Sheet = getAnswers1SheetExact(ss);
+      const lastR = a1Sheet.getLastRow();
+      const lastC = Math.max(10, a1Sheet.getLastColumn());
+      const out = [];
+      if (lastR > 1) {
+        const rows = a1Sheet.getRange(2, 1, lastR - 1, lastC).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r];
+          const rowTime = String(row[0] || '').trim();
+          const rowId = String(row[1] || '').trim();
+          const rowName = String(row[2] || '').trim();
+          const rowSubj = String(row[3] || '').trim();
+          const rowStatus = String(row[4] || '').trim();
+          if (filterStudent && rowId !== filterStudent) continue;
+          if (!rowSubj) continue;
+          for (let c = 5; c < row.length; c += 5) {
+            const targetWord = String(row[c] || '').trim();
+            const spoken = String(row[c + 1] || '').trim();
+            const audio = String(row[c + 2] || '').trim();
+            const scoreRaw = String(row[c + 3] || '').replace(/[^0-9.]/g, '');
+            const grade = String(row[c + 4] || '').trim();
+            if (!targetWord && !audio) continue;
+            out.push({
+              updatedAt: rowTime,
+              studentId: rowId,
+              studentName: rowName,
+              subjectName: rowSubj,
+              cardNumber: Math.floor((c - 5) / 5) + 1,
+              word: targetWord,
+              spokenText: spoken,
+              audioLink: audio,
+              selfScore: scoreRaw ? Math.round(parseFloat(scoreRaw)) : 0,
+              grade: grade || 'تم الإرسال',
+              status: grade || rowStatus || 'تم الإرسال',
+              notes: spoken
+            });
+          }
+        }
+      }
+      return jsonResponse({ success: true, history: out.reverse() });
     }
 
     if (action === 'submitPronunciationAnswer') {
-      const sheet = ensureSheet(ss, PRONUNCIATION_ANSWERS_SHEET, PRONUNCIATION_ANSWERS_HEADERS);
-      sheet.appendRow([
-        new Date().toISOString(),
-        String(body.studentId || '').trim(),
-        String(body.studentName || '').trim(),
-        String(body.subjectName || '').trim(),
-        Math.max(1, Number(body.cardNumber) || 1),
-        String(body.word || '').trim(),
-        String(body.audioLink || '').trim(),
-        Number(body.selfScore) || 100,
-        String(body.status || 'تم الإرسال'),
-        String(body.notes || '')
-      ]);
+      const a1Sheet = getAnswers1SheetExact(ss);
+      const studentId = String(body.studentId || '').trim();
+      const studentName = String(body.studentName || '').trim();
+      const lessonSubject = String(body.subjectName || body.lessonSubject || '').trim();
+      const targetWord = String(body.word || '').trim();
+      const spokenText = String(body.spokenText || body.notes || '').trim();
+      const audioLink = String(body.audioLink || '').trim();
+      const scoreVal = Math.round(Number(body.selfScore) || 0);
+      const grade = String(body.grade || body.status || 'تم الإرسال').trim();
+      const cardNum = Math.max(1, Number(body.cardNumber) || 1);
+      const timeFormatted = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'GMT+3', 'yyyy/MM/dd HH:mm:ss');
+
+      const lastRow = a1Sheet.getLastRow();
+      let targetRow = -1;
+      let existingRowValues = [];
+      if (lastRow > 1) {
+        const lastCol = Math.max(5, a1Sheet.getLastColumn());
+        const allRows = a1Sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+        for (let r = 0; r < allRows.length; r++) {
+          const rId = String(allRows[r][1] || '').trim();
+          const rName = String(allRows[r][2] || '').trim();
+          const rSubj = String(allRows[r][3] || '').trim();
+          const idMatch = studentId && rId === studentId;
+          const nameMatch = (!studentId || !rId) && rName === studentName;
+          if ((idMatch || nameMatch) && rSubj === lessonSubject) {
+            targetRow = r + 2;
+            existingRowValues = allRows[r];
+            break;
+          }
+        }
+      }
+
+      // Match existing word block first, else use cardNumber slot (1-based)
+      let targetBlockCol = -1;
+      const cleanTarget = targetWord.replace(/[\\u064B-\\u0652]/g, '');
+      if (targetRow !== -1 && existingRowValues.length > 5) {
+        for (let c = 5; c < existingRowValues.length; c += 5) {
+          const wCell = String(existingRowValues[c] || '').trim();
+          if (wCell && (wCell === targetWord || wCell.replace(/[\\u064B-\\u0652]/g, '') === cleanTarget)) {
+            targetBlockCol = c + 1;
+            break;
+          }
+        }
+      }
+      if (targetBlockCol === -1) {
+        targetBlockCol = 6 + (cardNum - 1) * 5;
+      }
+
+      const requiredColMax = targetBlockCol + 4;
+      ensureAnswers1HeadersGS(a1Sheet, requiredColMax);
+      const blockData = [[targetWord, spokenText, audioLink, scoreVal > 0 ? scoreVal + '%' : '', grade]];
+
+      if (targetRow !== -1) {
+        a1Sheet.getRange(targetRow, 1).setValue(timeFormatted);
+        if (studentId) a1Sheet.getRange(targetRow, 2).setValue(studentId);
+        if (studentName) a1Sheet.getRange(targetRow, 3).setValue(studentName);
+        a1Sheet.getRange(targetRow, 4).setValue(lessonSubject);
+        a1Sheet.getRange(targetRow, targetBlockCol, 1, 5).setValues(blockData);
+      } else {
+        const newRow = [timeFormatted, studentId, studentName, lessonSubject, ''];
+        const padCount = targetBlockCol - 6;
+        for (let p = 0; p < padCount; p++) {
+          newRow.push('');
+        }
+        const fullRow = newRow.concat(blockData[0]);
+        a1Sheet.appendRow(fullRow);
+      }
       return jsonResponse({ success: true });
     }
 
@@ -2062,61 +2401,158 @@ function doPost(e) {
   }
 }
 
+function parseDictationSettingsGS(setStr) {
+  const s = String(setStr || '');
+  const durMatch = s.match(/(\\d+)\\s*ثوان/);
+  const durationSeconds = durMatch ? parseInt(durMatch[1], 10) : 5;
+  const allowRetry = !(s.indexOf('لا تراجع') !== -1 || s.indexOf('قفل') !== -1 || s.indexOf('ممنوع') !== -1);
+  let maxRetries = allowRetry ? 3 : 0;
+  const retryMatch = s.match(/(?:الإعادة|إعادة|اعادة|محاولات)\\s*[:：]?\\s*(-?\\d+)/);
+  if (retryMatch) {
+    maxRetries = parseInt(retryMatch[1], 10);
+  } else if (s.indexOf('مفتوح') !== -1 || s.indexOf('غير محدود') !== -1) {
+    maxRetries = -1;
+  }
+  const hintMatch = s.match(/تلميح:\\s*([^|]+)/);
+  const audioMatch = s.match(/صوت:\\s*([^|]+)/);
+  const modeMatch = s.match(/النمط:\\s*([^|]+)/);
+  let mode = 'arrange_words';
+  if (modeMatch) {
+    const mRaw = String(modeMatch[1]).trim();
+    if (mRaw === 'arrange_letters' || mRaw === 'type_dictation' || mRaw === 'arrange_words') {
+      mode = mRaw;
+    }
+  } else if (s.indexOf('صوت فقط') !== -1) {
+    mode = 'type_dictation';
+  }
+  const ignoreDiacritics = s.indexOf('مع التشكيل') === -1;
+  return {
+    durationSeconds: durationSeconds,
+    allowRetry: allowRetry,
+    maxRetries: maxRetries,
+    hint: hintMatch ? String(hintMatch[1]).trim() : '',
+    audioUrl: audioMatch ? String(audioMatch[1]).trim() : '',
+    mode: mode,
+    ignoreDiacritics: ignoreDiacritics
+  };
+}
+
+function buildDictationSettingsStringGS(ex) {
+  const modeStr = ex.mode === 'type_dictation' ? 'صوت فقط' : 'فأرة وصوت';
+  const lockStr = ex.allowRetry === false ? 'لا تراجع' : 'إتاحة المحاولة';
+  const retryVal = ex.allowRetry === false ? 0 : (ex.maxRetries === undefined ? 3 : Number(ex.maxRetries));
+  const retryStr = retryVal < 0 ? 'عدد الإعادة: غير محدود' : 'عدد الإعادة: ' + retryVal;
+  const dur = Math.max(1, Number(ex.durationSeconds) || 5);
+  const parts = [modeStr, lockStr, retryStr, dur + ' ثواني'];
+  if (ex.mode && ex.mode !== 'arrange_words') parts.push('النمط: ' + ex.mode);
+  if (ex.ignoreDiacritics === false) parts.push('مع التشكيل');
+  if (ex.hint) parts.push('تلميح: ' + String(ex.hint).replace(/\\|/g, ' ').trim());
+  if (ex.audioUrl) parts.push('صوت: ' + String(ex.audioUrl).trim());
+  return parts.join(' | ');
+}
+
 function readAllDictationSubjectsGS(ss) {
-  const sheet = ensureSheet(ss, DICTATION_SHEET, DICTATION_HEADERS);
-  const rows = readSheetObjects(sheet);
-  const map = {};
-  rows.forEach(function (r) {
-    const subj = String(r.subjectName || '').trim();
-    const target = String(r.targetText || '').trim();
-    if (!subj || !target) return;
-    if (!map[subj]) map[subj] = [];
-    const exNum = Math.max(1, Number(r.exerciseNumber) || (map[subj].length + 1));
-    map[subj].push({
-      id: 'dict-' + exNum,
-      exerciseNumber: exNum,
-      questionText: String(r.questionText || ''),
-      targetText: target,
-      audioUrl: String(r.audioUrl || ''),
-      hint: String(r.hint || ''),
-      mode: String(r.mode || 'arrange_words'),
-      ignoreDiacritics: String(r.ignoreDiacritics || 'true').toLowerCase() !== 'false',
-      allowRetry: String(r.allowRetry || 'true').toLowerCase() !== 'false',
-      maxRetries: r.maxRetries === '' || r.maxRetries === undefined ? 3 : Number(r.maxRetries)
-    });
-  });
-  return Object.keys(map).map(function (subj, idx) {
-    map[subj].sort(function (a, b) { return a.exerciseNumber - b.exerciseNumber; });
-    return { id: 'dsubj-' + (idx + 1), subjectName: subj, exercises: map[subj] };
-  });
+  const wSheet = getWordsSheetExact(ss);
+  const lastR = wSheet.getLastRow();
+  const lastC = Math.max(5, wSheet.getLastColumn());
+  const dictSubjects = [];
+  if (lastR > 1) {
+    const rows = wSheet.getRange(2, 1, lastR - 1, lastC).getValues();
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const subjName = String(row[0] || '').trim();
+      if (!subjName) continue;
+      const exercises = [];
+      let exNum = 1;
+      for (let c = 1; c < row.length; c += 4) {
+        const qText = String(row[c] || '').trim();
+        const poolStr = String(row[c + 1] || '').trim();
+        const ansStr = String(row[c + 2] || '').trim();
+        const setStr = String(row[c + 3] || '').trim();
+        if (qText || poolStr || ansStr || setStr) {
+          const parsed = parseDictationSettingsGS(setStr);
+          exercises.push({
+            id: 'dict-ex-' + (r + 2) + '-' + exNum,
+            exerciseNumber: exNum,
+            questionText: qText || ('تمرين إملاء ' + exNum),
+            scrambledPool: poolStr,
+            targetText: ansStr || poolStr,
+            settingsString: setStr,
+            durationSeconds: parsed.durationSeconds,
+            audioUrl: parsed.audioUrl,
+            hint: parsed.hint,
+            mode: parsed.mode,
+            ignoreDiacritics: parsed.ignoreDiacritics,
+            allowRetry: parsed.allowRetry,
+            maxRetries: parsed.maxRetries
+          });
+        }
+        exNum++;
+      }
+      if (exercises.length > 0) {
+        dictSubjects.push({
+          id: 'dict-subj-' + (r + 1),
+          subjectName: subjName,
+          exercises: exercises
+        });
+      }
+    }
+  }
+  return dictSubjects;
 }
 
 function readAllPronunciationSubjectsGS(ss) {
-  const sheet = ensureSheet(ss, PRONUNCIATION_SHEET, PRONUNCIATION_HEADERS);
-  const rows = readSheetObjects(sheet);
-  const map = {};
-  rows.forEach(function (r) {
-    const subj = String(r.subjectName || '').trim();
-    const word = String(r.word || '').trim();
-    if (!subj || !word) return;
-    if (!map[subj]) map[subj] = [];
-    const cardNum = Math.max(1, Number(r.cardNumber) || (map[subj].length + 1));
-    map[subj].push({
-      id: 'pron-' + cardNum,
-      cardNumber: cardNum,
-      word: word,
-      meaning: String(r.meaning || ''),
-      exampleSentence: String(r.exampleSentence || ''),
-      imageUrl: String(r.imageUrl || ''),
-      audioUrl: String(r.audioUrl || ''),
-      notes: String(r.notes || ''),
-      maxRecordingSeconds: Math.max(5, Math.min(180, Number(r.maxRecordingSeconds) || 30))
-    });
-  });
-  return Object.keys(map).map(function (subj, idx) {
-    map[subj].sort(function (a, b) { return a.cardNumber - b.cardNumber; });
-    return { id: 'psubj-' + (idx + 1), subjectName: subj, cards: map[subj] };
-  });
+  const lSheet = getLessonsSheetExact(ss);
+  const lastR = lSheet.getLastRow();
+  const lastC = Math.max(9, lSheet.getLastColumn());
+  const subjects = [];
+  if (lastR > 1) {
+    const rows = lSheet.getRange(2, 1, lastR - 1, lastC).getValues();
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const subjName = String(row[0] || '').trim();
+      if (!subjName) continue;
+      const cards = [];
+      let cardNum = 1;
+      for (let c = 1; c < row.length; c += 8) {
+        const category = String(row[c] || '').trim();
+        const imageUrl = String(row[c + 1] || '').trim();
+        const audioUrl = String(row[c + 2] || '').trim();
+        const autoReadText = String(row[c + 3] || '').trim();
+        const word = String(row[c + 4] || '').trim();
+        const meaning = String(row[c + 5] || '').trim();
+        const makhrajTip = String(row[c + 6] || '').trim();
+        const repeatRaw = Number(row[c + 7]);
+        const repeatCount = Number.isFinite(repeatRaw) && repeatRaw > 0 ? repeatRaw : 1;
+        if (word || imageUrl || audioUrl || autoReadText) {
+          cards.push({
+            id: 'sheet-r' + (r + 2) + '-c' + c,
+            cardNumber: cardNum,
+            category: category || 'الكلمة',
+            imageUrl: imageUrl,
+            audioUrl: audioUrl,
+            autoReadText: autoReadText,
+            word: word || autoReadText,
+            meaning: meaning,
+            makhrajTip: makhrajTip,
+            notes: makhrajTip,
+            exampleSentence: autoReadText,
+            repeatCount: repeatCount,
+            maxRecordingSeconds: 30
+          });
+        }
+        cardNum++;
+      }
+      if (cards.length > 0) {
+        subjects.push({
+          id: 'pron-subj-' + (r + 1),
+          subjectName: subjName,
+          cards: cards
+        });
+      }
+    }
+  }
+  return subjects;
 }
 `;
 }

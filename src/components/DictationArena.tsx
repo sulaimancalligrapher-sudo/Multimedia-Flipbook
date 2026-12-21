@@ -18,7 +18,9 @@ import type {
 import {
   computeDictationScore,
   fetchDictationHistory,
+  formatDictationFormulaString,
   getDictationModeLabel,
+  parseScrambledPoolEntries,
   splitDictationTokens,
   submitDictationAnswerOnServer,
 } from '../utils/dictationClient';
@@ -35,6 +37,7 @@ interface DictationArenaProps {
 interface TokenTile {
   id: string;
   label: string;
+  positionHint?: string;
 }
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -54,13 +57,24 @@ export default function DictationArena({
   adminToken,
 }: DictationArenaProps) {
   const initialTokens = useMemo<TokenTile[]>(() => {
+    if (exercise.scrambledPool && exercise.scrambledPool.trim()) {
+      const parsed = parseScrambledPoolEntries(exercise.scrambledPool);
+      if (parsed.length > 0) {
+        const poolTiles = parsed.map((entry, idx) => ({
+          id: `${idx}-${entry.text}`,
+          label: entry.text,
+          positionHint: entry.label,
+        }));
+        return poolTiles.length <= 1 ? poolTiles : shuffleArray(poolTiles);
+      }
+    }
     const parts = splitDictationTokens(exercise.targetText, exercise.mode);
     const tiles = parts.map((label, idx) => ({ id: `${idx}-${label}`, label }));
     if (tiles.length <= 1) return tiles;
     const shuffled = shuffleArray(tiles);
     const isSame = shuffled.every((t, i) => t.label === tiles[i].label);
     return isSame ? [...shuffled.slice(1), shuffled[0]] : shuffled;
-  }, [exercise.targetText, exercise.mode, exercise.id]);
+  }, [exercise.scrambledPool, exercise.targetText, exercise.mode, exercise.id]);
 
   const [pool, setPool] = useState<TokenTile[]>(initialTokens);
   const [selected, setSelected] = useState<TokenTile[]>([]);
@@ -200,6 +214,7 @@ export default function DictationArena({
         );
         const completedCount = otherExercises.size + 1;
 
+        const formulaString = formatDictationFormulaString(score.percentage, attemptsUsed);
         const res = await submitDictationAnswerOnServer(subscriberToken, {
           subjectName: subject.subjectName,
           exerciseNumber: exercise.exerciseNumber,
@@ -211,6 +226,7 @@ export default function DictationArena({
           completedCountInSubject: completedCount,
           totalExercisesInSubject: totalInSubject,
           overallPercentage,
+          formulaString,
         });
 
         if (res.success) {
@@ -223,7 +239,8 @@ export default function DictationArena({
               subjectName: subject.subjectName,
               exerciseNumber: exercise.exerciseNumber,
               percentage: score.percentage,
-              studentAnswer: currentAnswerText,
+              formulaString: res.formulaString || formulaString,
+              studentAnswer: res.formulaString || formulaString,
               targetText: exercise.targetText,
               mode: getDictationModeLabel(exercise.mode),
               completionStatus: res.completionStatus || `${completedCount} من ${totalInSubject}`,
@@ -378,9 +395,14 @@ export default function DictationArena({
                         setSelected((prev) => [...prev, tile]);
                         if (result) setResult(null);
                       }}
-                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-900 text-sm sm:text-base font-bold hover:border-indigo-500 hover:bg-indigo-50 transition-colors cursor-pointer shadow-2xs"
+                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-900 text-sm sm:text-base font-bold hover:border-indigo-500 hover:bg-indigo-50 transition-colors cursor-pointer shadow-2xs inline-flex items-center gap-1.5"
                     >
-                      {tile.label}
+                      <span>{tile.label}</span>
+                      {tile.positionHint && (
+                        <span className="text-[10px] font-semibold text-slate-500">
+                          ({tile.positionHint})
+                        </span>
+                      )}
                     </button>
                   ))
                 )}
@@ -469,7 +491,9 @@ export default function DictationArena({
                 key={`${item.updatedAt}-${idx}`}
                 className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-100 rounded-xl px-3 py-2"
               >
-                <span className="text-slate-700 truncate">{item.studentAnswer || '—'}</span>
+                <span className="text-slate-700 truncate">
+                  {item.formulaString || item.studentAnswer || '—'}
+                </span>
                 <span className="font-bold tabular-nums text-indigo-700">{item.percentage}%</span>
               </div>
             ))}

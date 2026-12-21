@@ -29,7 +29,7 @@ export async function handlePronunciationRequest(req: ApiRequest, res: ApiRespon
           res.status(200).json({
             success: false,
             subjects: [],
-            error: String(result.error || 'تعذر قراءة بطاقات النطق من ورقة المفردات.'),
+            error: String(result.error || 'تعذر قراءة بطاقات النطق من ورقة الدروس.'),
           });
           return;
         }
@@ -104,7 +104,7 @@ export async function handlePronunciationRequest(req: ApiRequest, res: ApiRespon
     } catch (err) {
       res.status(502).json({
         success: false,
-        error: err instanceof Error ? err.message : 'تعذر الحفظ في ورقة المفردات',
+        error: err instanceof Error ? err.message : 'تعذر الحفظ في ورقة الدروس',
       });
     }
     return;
@@ -164,9 +164,11 @@ export async function handlePronunciationRequest(req: ApiRequest, res: ApiRespon
         subjectName,
         cardNumber,
         word,
+        spokenText: String(body.spokenText || '').trim(),
         audioLink,
         selfScore,
-        status: 'تم الإرسال',
+        grade: String(body.grade || 'تم الإرسال').trim(),
+        status: String(body.status || 'تم الإرسال').trim(),
         notes,
       });
 

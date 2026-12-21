@@ -466,14 +466,17 @@ export interface TelegramStudentLink {
   updatedAt?: string;
 }
 
-/** Dictation & Reordering Module (standalone: كلمات / answers 3) */
+/** Dictation & Reordering Module (standalone: exact spoke-2 horizontal sheets كلمات / answers 3) */
 export type DictationExerciseMode = 'arrange_words' | 'arrange_letters' | 'type_dictation';
 
 export interface DictationExercise {
   id: string;
   exerciseNumber: number;
   questionText: string;
-  targetText: string;
+  scrambledPool?: string; // Col "الحروف والكلمات المشتتة N"
+  targetText: string; // Col "الإجابة الصحيحة N"
+  settingsString?: string; // Col "الإعدادات N"
+  durationSeconds?: number;
   audioUrl?: string;
   hint?: string;
   mode: DictationExerciseMode;
@@ -494,6 +497,7 @@ export interface DictationHistoryItem {
   subjectName: string;
   exerciseNumber: number;
   percentage: number;
+  formulaString?: string; // Exact spoke-2 cell value in "answers 3" Col "تمرين N"
   studentAnswer: string;
   targetText: string;
   mode: string;
@@ -501,15 +505,19 @@ export interface DictationHistoryItem {
   updatedAt: string;
 }
 
-/** Pronunciation & Vocabulary Module (standalone: المفردات / answers 1) */
+/** Pronunciation & Vocabulary Module (standalone: exact spoke-2 horizontal sheets الدروس / answers 1) */
 export interface PronunciationCard {
   id: string;
   cardNumber: number;
-  word: string;
-  meaning?: string;
+  category?: string; // Col "الفئة K" (e.g. الكلمة / الحرف / الجملة)
+  word: string; // Col "نص الدرس K"
+  meaning?: string; // Col "المعنى والتوضيح K"
+  makhrajTip?: string; // Col "إرشادات المخرج K"
+  autoReadText?: string; // Col "نص للقراءة الآلية K"
+  repeatCount?: number; // Col "عدد التكرار K"
   exampleSentence?: string;
-  imageUrl?: string;
-  audioUrl?: string;
+  imageUrl?: string; // Col "رابط الصورة K"
+  audioUrl?: string; // Col "رابط الصوت K"
   notes?: string;
   maxRecordingSeconds: number;
 }
@@ -525,9 +533,11 @@ export interface PronunciationHistoryItem {
   studentName: string;
   subjectName: string;
   cardNumber: number;
-  word: string;
-  audioLink: string;
-  selfScore: number;
+  word: string; // Col "الكلمة المستهدفة K"
+  spokenText?: string; // Col "النص المنطوق K"
+  audioLink: string; // Col "رابط ملف الصوت K"
+  selfScore: number; // Col "الدرجة K (%)"
+  grade?: string; // Col "التقدير K"
   status: string;
   notes?: string;
   updatedAt: string;
