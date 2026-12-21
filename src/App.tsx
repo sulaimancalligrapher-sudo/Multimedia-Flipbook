@@ -30,7 +30,7 @@ import type {
 } from './types/flipbook';
 import {
   CUSTOM_ONLY_CLASSROOM_SHEET_LABEL,
-  bookMatchesProgram,
+  evaluateBookAccessForSubscriber,
   isCustomOnlyClassroomValue,
   resolveCourseClassroom,
   resolveCourseProgram,
@@ -574,8 +574,9 @@ export default function App() {
 
   const visibleLibraryBooks = useMemo(() => {
     if (adminToken || !subscriber) return libraryBooks;
-    return libraryBooks.filter((book) =>
-      bookMatchesProgram(book.programId, subscriber.programId, courseSchedule)
+    return libraryBooks.filter(
+      (book) =>
+        evaluateBookAccessForSubscriber(book.programId, subscriber, courseSchedule) !== null
     );
   }, [libraryBooks, subscriber, adminToken, courseSchedule]);
 
@@ -656,6 +657,8 @@ export default function App() {
         books={visibleLibraryBooks}
         loading={libraryLoading}
         siteSettings={siteSettings}
+        subscriber={subscriber}
+        courseSchedule={courseSchedule}
         subscriberName={subscriber?.name}
         programLabel={subscriberProgramLabel}
         onLogout={subscriber ? handleSubscriberLogout : undefined}
@@ -672,7 +675,7 @@ export default function App() {
       subscriber &&
       config &&
       config.id !== 'sample-arabic-calligraphy-book' &&
-      !bookMatchesProgram(config.programId, subscriber.programId, courseSchedule)
+      evaluateBookAccessForSubscriber(config.programId, subscriber, courseSchedule) === null
   );
 
   if (isBookRestrictedForSubscriber) {

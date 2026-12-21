@@ -1,4 +1,5 @@
 import type {
+  BookSummary,
   CourseClassroom,
   CourseCustomSchedulePlan,
   CourseProgram,
@@ -571,26 +572,170 @@ export function resolveCustomSchedulePlan(
 }
 
 /**
- * Parse comma-separated program IDs/names from a book's `programId` cell.
- * Empty string means "available to all programs".
+ * 3-mode book access rule stored inside Books.programId (zero sheet column shift).
+ * - general:  "" (open to all subscribers)
+ * - program:  JSON { mode: "program", programId: "<stableId>" } (strict 1-to-1 per program)
+ * - students: JSON { mode: "students", studentIds: ["101", "202"] } (private by subscriber ID)
+ * Legacy plain strings or comma-separated program names/IDs are still read cleanly.
  */
-export function parseBookProgramIds(raw?: string): string[] {
-  return String(raw || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s && s.toLowerCase() !== 'all');
+export type BookAccessMode = 'general' | 'program' | 'students';
+
+export interface BookAccessConfig {
+  mode: BookAccessMode;
+  programId?: string;
+  studentIds?: string[];
+  legacyProgramTokens?: string[];
 }
 
-export function bookMatchesProgram(
-  bookProgramIdRaw: string | undefined,
-  subscriberProgramRef: string | undefined,
-  schedule?: CourseScheduleData | null
-): boolean {
-  const assigned = parseBookProgramIds(bookProgramIdRaw);
-  // If no program restriction is set on the book, it is open to all subscribers
-  if (assigned.length === 0) return true;
+export function normalizeSubscriberIdKey(raw?: string): string {
+  return normalizeScheduleDigits(String(raw || '').trim()).toLowerCase();
+}
 
-  const subRaw = String(subscriberProgramRef || '').trim();
+export function resolveProgramTokenToId(
+  token: string,
+  schedule?: CourseScheduleData | null
+): string {
+  const clean = String(token || '').trim();
+  if (!clean) return '';
+  if (!schedule || schedule.programs.length === 0) return clean;
+  const norm = normalizeScheduleLabel(clean);
+  const found = schedule.programs.find(
+    (p) => p.id === clean || normalizeScheduleLabel(p.name) === norm
+  );
+  return found ? found.id : clean;
+}
+
+export function parseBookAccess(
+  raw?: string,
+  schedule?: CourseScheduleData | null
+): BookAccessConfig {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.toLowerCase() === 'all') {
+    return { mode: 'general' };
+  }
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        mode?: string;
+        programId?: string;
+        studentIds?: unknown;
+      };
+      if (parsed && parsed.mode === 'students') {
+        const rawIds = Array.isArray(parsed.studentIds) ? parsed.studentIds : [];
+        const seen = new Set<string>();
+        const studentIds: string[] = [];
+        for (const item of rawIds) {
+          const id = String(item || '').trim();
+          const key = normalizeSubscriberIdKey(id);
+          if (id && key && !seen.has(key)) {
+            seen.add(key);
+            studentIds.push(id);
+          }
+        }
+        return { mode: 'students', studentIds };
+      }
+      if (parsed && parsed.mode === 'program') {
+        const pid = resolveProgramTokenToId(String(parsed.programId || ''), schedule);
+        if (!pid) return { mode: 'general' };
+        return { mode: 'program', programId: pid };
+      }
+    } catch {
+      // Fall through to legacy parser
+    }
+  }
+
+  // Legacy plain / comma-separated program IDs or names
+  const legacyTokens = parseBookProgramIds(trimmed);
+  if (legacyTokens.length === 0) return { mode: 'general' };
+  const primaryId = resolveProgramTokenToId(legacyTokens[0], schedule);
+  return {
+    mode: 'program',
+    programId: primaryId,
+    legacyProgramTokens: legacyTokens,
+  };
+}
+
+export function serializeBookAccess(config: BookAccessConfig): string {
+  if (config.mode === 'general') return '';
+  if (config.mode === 'program') {
+    const pid = String(config.programId || '').trim();
+    if (!pid) return '';
+    return JSON.stringify({ mode: 'program', programId: pid });
+  }
+  const seen = new Set<string>();
+  const studentIds: string[] = [];
+  for (const rawId of config.studentIds || []) {
+    const id = String(rawId || '').trim();
+    const key = normalizeSubscriberIdKey(id);
+    if (id && key && !seen.has(key)) {
+      seen.add(key);
+      studentIds.push(id);
+    }
+  }
+  return JSON.stringify({ mode: 'students', studentIds });
+}
+
+/**
+ * Returns a map of stable programId -> linked BookSummary (strict 1-to-1 lookup).
+ */
+export function buildProgramBookMap(
+  books: BookSummary[],
+  schedule?: CourseScheduleData | null,
+  excludeBookId?: string
+): Record<string, BookSummary> {
+  const map: Record<string, BookSummary> = {};
+  for (const book of books) {
+    if (excludeBookId && book.id === excludeBookId) continue;
+    const access = parseBookAccess(book.programId, schedule);
+    if (access.mode === 'program' && access.programId) {
+      if (!map[access.programId]) {
+        map[access.programId] = book;
+      }
+    }
+  }
+  return map;
+}
+
+export function findBookForProgram(
+  books: BookSummary[],
+  programId: string,
+  schedule?: CourseScheduleData | null,
+  excludeBookId?: string
+): BookSummary | null {
+  const targetId = resolveProgramTokenToId(programId, schedule);
+  if (!targetId) return null;
+  const map = buildProgramBookMap(books, schedule, excludeBookId);
+  return map[targetId] || null;
+}
+
+/**
+ * Evaluates which home section a book belongs to for a given subscriber:
+ * - 'program'  -> «برنامجي وكتبي»
+ * - 'students' -> «كتب خاصة بك»
+ * - 'general'  -> «المكتبة العامة»
+ * - null       -> hidden / restricted
+ */
+export function evaluateBookAccessForSubscriber(
+  bookProgramIdRaw: string | undefined,
+  subscriber: Pick<SubscriberProfile, 'id' | 'programId'> | null | undefined,
+  schedule?: CourseScheduleData | null
+): BookAccessMode | null {
+  const access = parseBookAccess(bookProgramIdRaw, schedule);
+  if (access.mode === 'general') return 'general';
+  if (!subscriber) return null;
+
+  if (access.mode === 'students') {
+    const subKey = normalizeSubscriberIdKey(subscriber.id);
+    if (!subKey) return null;
+    const allowed = (access.studentIds || []).some(
+      (id) => normalizeSubscriberIdKey(id) === subKey
+    );
+    return allowed ? 'students' : null;
+  }
+
+  // program mode (supports legacy multi-token reading if present)
+  const subRaw = String(subscriber.programId || '').trim();
   const subProg =
     schedule && schedule.programs.length > 0
       ? resolveCourseProgram(schedule, subRaw)
@@ -605,13 +750,19 @@ export function bookMatchesProgram(
     subCandidates.add(subProg.id.toLowerCase());
     subCandidates.add(normalizeScheduleLabel(subProg.name));
   }
-  if (subCandidates.size === 0) return false;
+  if (subCandidates.size === 0) return null;
 
-  return assigned.some((token) => {
+  const tokensToMatch =
+    access.legacyProgramTokens && access.legacyProgramTokens.length > 0
+      ? access.legacyProgramTokens
+      : access.programId
+        ? [access.programId]
+        : [];
+
+  const matched = tokensToMatch.some((token) => {
     const lower = token.toLowerCase();
     const norm = normalizeScheduleLabel(token);
     if (subCandidates.has(lower) || subCandidates.has(norm)) return true;
-    // Also resolve the book token against schedule programs in case sheet saved name vs id
     if (schedule && schedule.programs.length > 0) {
       const bookProg = schedule.programs.find(
         (p) => p.id === token || normalizeScheduleLabel(p.name) === norm
@@ -620,7 +771,105 @@ export function bookMatchesProgram(
     }
     return false;
   });
+
+  return matched ? 'program' : null;
 }
+
+/**
+ * Parse comma-separated program IDs/names from a legacy book's `programId` cell.
+ * Empty string means "available to all programs".
+ */
+export function parseBookProgramIds(raw?: string): string[] {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.startsWith('{')) return [];
+  return trimmed
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s && s.toLowerCase() !== 'all');
+}
+
+export function bookMatchesProgram(
+  bookProgramIdRaw: string | undefined,
+  subscriberProgramRef: string | undefined,
+  schedule?: CourseScheduleData | null,
+  subscriberId?: string
+): boolean {
+  const section = evaluateBookAccessForSubscriber(
+    bookProgramIdRaw,
+    { id: subscriberId || '', programId: subscriberProgramRef || '' },
+    schedule
+  );
+  return section !== null;
+}
+
+// ==========================================
+// Calendar Grid & Time Overlap Helpers
+// ==========================================
+export const ARABIC_WEEKDAY_SHORT = [
+  'السبت',
+  'الأحد',
+  'الاثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+];
+
+const ARABIC_MONTHS = [
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر',
+];
+
+export function formatMonthTitleAr(year: number, monthIndex: number): string {
+  const m = ARABIC_MONTHS[((monthIndex % 12) + 12) % 12] || '';
+  return `${m} ${year}`;
+}
+
+/**
+ * Generates Saturday-first monthly calendar cells (null = leading empty padding).
+ */
+export function buildMonthGridCells(year: number, monthIndex: number): (string | null)[] {
+  const firstDay = new Date(Date.UTC(year, monthIndex, 1, 12, 0, 0));
+  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0, 12, 0, 0)).getUTCDate();
+  // JS getUTCDay(): 0=Sun, 1=Mon, ..., 6=Sat -> map Sat to index 0
+  const startOffset = (firstDay.getUTCDay() + 1) % 7;
+  const cells: (string | null)[] = [];
+  for (let i = 0; i < startOffset; i++) cells.push(null);
+  const mm = String(monthIndex + 1).padStart(2, '0');
+  for (let d = 1; d <= daysInMonth; d++) {
+    cells.push(`${year}-${mm}-${String(d).padStart(2, '0')}`);
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
+export function parseStartTimeMinutes(hhmm?: string): number | null {
+  const raw = normalizeScheduleDigits(String(hhmm || '').trim());
+  const match = raw.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+export function formatMinutesToHHMM(totalMinutes: number): string {
+  const clamped = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 
 export function generateCalendarDays(params: {
   startDate: string;

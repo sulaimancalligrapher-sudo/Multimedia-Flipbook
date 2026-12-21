@@ -1,13 +1,33 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, LogOut, Search, X } from 'lucide-react';
-import type { BookSummary, ReadingDirection, SiteSettings } from '../types/flipbook';
+import {
+  ArrowLeft,
+  BookOpen,
+  Calendar,
+  Globe,
+  Layers,
+  LogOut,
+  Search,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import type {
+  BookSummary,
+  CourseScheduleData,
+  ReadingDirection,
+  SiteSettings,
+  SubscriberProfile,
+} from '../types/flipbook';
+import { evaluateBookAccessForSubscriber } from '../utils/courseSchedule';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
+import SubscriberCalendarModal from './SubscriberCalendarModal';
 
 interface LibraryViewProps {
   books: BookSummary[];
   loading: boolean;
   siteSettings: SiteSettings;
+  subscriber?: SubscriberProfile | null;
+  courseSchedule?: CourseScheduleData | null;
   subscriberName?: string;
   programLabel?: string;
   onLogout?: () => void;
@@ -103,6 +123,8 @@ export default function LibraryView({
   books,
   loading,
   siteSettings,
+  subscriber,
+  courseSchedule,
   subscriberName,
   programLabel,
   onLogout,
@@ -111,6 +133,7 @@ export default function LibraryView({
 }: LibraryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [directionFilter, setDirectionFilter] = useState<'all' | ReadingDirection>('all');
+  const [calendarOpen, setCalendarOpen] = useState(false);
 
   const title = siteSettings.siteTitle?.trim() || 'مكتبة الكتب التفاعلية';
 
@@ -131,8 +154,23 @@ export default function LibraryView({
     });
   }, [books, searchQuery, directionFilter]);
 
+  const groupedSections = useMemo(() => {
+    if (!subscriber) return null;
+    const programBooks: BookSummary[] = [];
+    const studentBooks: BookSummary[] = [];
+    const generalBooks: BookSummary[] = [];
+    for (const book of filteredBooks) {
+      const mode = evaluateBookAccessForSubscriber(book.programId, subscriber, courseSchedule);
+      if (mode === 'program') programBooks.push(book);
+      else if (mode === 'students') studentBooks.push(book);
+      else if (mode === 'general') generalBooks.push(book);
+    }
+    return { programBooks, studentBooks, generalBooks };
+  }, [filteredBooks, subscriber, courseSchedule]);
+
   const isFiltering = searchQuery.trim().length > 0 || directionFilter !== 'all';
-  const featuredBook = !loading && !isFiltering && books.length >= 2 ? books[0] : null;
+  const featuredBook =
+    !groupedSections && !loading && !isFiltering && books.length >= 2 ? books[0] : null;
   const shelfBooks = featuredBook ? filteredBooks.slice(1) : filteredBooks;
 
   return (
@@ -167,8 +205,18 @@ export default function LibraryView({
             <span className="hidden sm:inline text-xs font-medium text-slate-500 whitespace-nowrap tabular-nums">
               {loading ? 'جارٍ التحديث...' : `${books.length} ${books.length === 1 ? 'كتاب' : 'كتب'}`}
             </span>
+            {subscriber && courseSchedule && (
+              <button
+                type="button"
+                onClick={() => setCalendarOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 text-white hover:bg-sky-700 text-xs font-bold transition-colors cursor-pointer shrink-0 shadow-xs"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>تقويم دروسي</span>
+              </button>
+            )}
             {subscriberName && (
-              <div className="flex flex-col items-end leading-tight max-w-[140px] sm:max-w-[200px]">
+              <div className="hidden md:flex flex-col items-end leading-tight max-w-[180px]">
                 <span className="text-xs font-semibold text-slate-800 truncate w-full text-left">
                   {subscriberName}
                 </span>
@@ -366,6 +414,101 @@ export default function LibraryView({
                   عرض جميع الكتب
                 </button>
               </div>
+            ) : groupedSections ? (
+              <div className="space-y-10">
+                {(
+                  [
+                    {
+                      id: 'program',
+                      title: 'برنامجي وكتبي',
+                      subtitle: programLabel || 'الكتب المخصصة لبرنامجك التدريبي',
+                      icon: Layers,
+                      accentCls: 'bg-sky-50 text-sky-700 border-sky-200',
+                      items: groupedSections.programBooks,
+                    },
+                    {
+                      id: 'students',
+                      title: 'كتب خاصة بك',
+                      subtitle: 'كتب مخصصة لحسابك بشكل مباشر',
+                      icon: UserCheck,
+                      accentCls: 'bg-amber-50 text-amber-800 border-amber-200',
+                      items: groupedSections.studentBooks,
+                    },
+                    {
+                      id: 'general',
+                      title: 'المكتبة العامة',
+                      subtitle: 'كتب متاحة لجميع المشتركين',
+                      icon: Globe,
+                      accentCls: 'bg-slate-100 text-slate-700 border-slate-200',
+                      items: groupedSections.generalBooks,
+                    },
+                  ] as const
+                )
+                  .filter((sec) => sec.items.length > 0)
+                  .map((sec, secIdx) => {
+                    const SecIcon = sec.icon;
+                    return (
+                      <section key={sec.id} className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${sec.accentCls}`}
+                            >
+                              <SecIcon className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <h3
+                                className="text-lg font-bold text-slate-900 leading-tight"
+                                style={{ fontFamily: 'var(--font-display)' }}
+                              >
+                                {sec.title}
+                              </h3>
+                              <p className="text-xs text-slate-500">{sec.subtitle}</p>
+                            </div>
+                          </div>
+                          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                            {sec.items.length} {sec.items.length === 1 ? 'كتاب' : 'كتب'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-7 sm:gap-x-6 sm:gap-y-9">
+                          {sec.items.map((book, idx) => (
+                            <article
+                              key={book.id}
+                              onClick={() => onOpenBook(book.id)}
+                              className="group flex flex-col cursor-pointer"
+                            >
+                              <BookCoverArt book={book} index={secIdx * 3 + idx} />
+
+                              <div className="pt-3.5 flex-1 flex flex-col justify-between gap-2">
+                                <div className="space-y-1">
+                                  <h4
+                                    className="text-base sm:text-lg font-bold text-slate-900 group-hover:text-sky-700 transition-colors line-clamp-2 leading-snug"
+                                    style={{ fontFamily: 'var(--font-display)' }}
+                                  >
+                                    {book.title}
+                                  </h4>
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-500">
+                                    {book.author && <span className="truncate">{book.author}</span>}
+                                    {book.author && <span aria-hidden="true">·</span>}
+                                    <span>{book.direction === 'rtl' ? 'عربي' : 'إنجليزي'}</span>
+                                  </div>
+                                </div>
+
+                                <div className="pt-1">
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 group-hover:text-sky-700 transition-colors">
+                                    <span>فتح الكتاب</span>
+                                    <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-1" />
+                                  </span>
+                                </div>
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  })}
+              </div>
             ) : shelfBooks.length > 0 ? (
               <section className="space-y-4">
                 {featuredBook && (
@@ -413,6 +556,17 @@ export default function LibraryView({
           </>
         )}
       </main>
+
+      {subscriber && courseSchedule && (
+        <SubscriberCalendarModal
+          open={calendarOpen}
+          onClose={() => setCalendarOpen(false)}
+          schedule={courseSchedule}
+          subscriber={subscriber}
+          books={books}
+          onOpenBook={onOpenBook}
+        />
+      )}
 
       <SocialFooter socialLinks={siteSettings.socialLinks} />
     </div>

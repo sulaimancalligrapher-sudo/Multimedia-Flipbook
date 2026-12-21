@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Calendar,
+  CalendarDays,
   CalendarPlus,
   Check,
   Copy,
@@ -16,12 +18,14 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  BookSummary,
   CourseClassroom,
   CourseCustomSchedulePlan,
   CourseGroup,
   CourseProgram,
   CourseScheduleData,
   CourseScheduleDay,
+  HotspotItem,
   MatchingLessonSubject,
   ProgramColorKey,
   ScheduleDayType,
@@ -39,16 +43,23 @@ import {
   createDefaultCourseProgram,
   createDefaultScheduleSettings,
   createEmptyCourseSchedule,
+  findBookForProgram,
   formatScheduleDateLabel,
   generateCalendarDays,
   getTodayLocalISO,
   isCustomOnlyClassroomValue,
   normalizeScheduleDigits,
+  normalizeScheduleLabel,
   resolveCourseClassroom,
   resolveCourseProgram,
 } from '../utils/courseSchedule';
 import { fetchCourseSchedule, saveCourseScheduleAdmin } from '../utils/scheduleClient';
-import { fetchRegistrantsAdmin, saveRegistrantAdmin } from '../utils/sheetsClient';
+import {
+  fetchBookByIdFromSheets,
+  fetchRegistrantsAdmin,
+  saveRegistrantAdmin,
+} from '../utils/sheetsClient';
+import MasterCalendarPanel from './MasterCalendarPanel';
 
 interface ProgramsScheduleAdminTabProps {
   adminToken: string;
@@ -56,11 +67,12 @@ interface ProgramsScheduleAdminTabProps {
   onScheduleChange: (next: CourseScheduleData) => void;
   videoLessons: VideoLesson[];
   matchingSubjects: MatchingLessonSubject[];
+  books?: BookSummary[];
   onSessionExpired: (message?: string) => void;
   onNotice: (type: 'success' | 'error', text: string) => void;
 }
 
-type SectionTab = 'programs' | 'groups' | 'calendar' | 'custom';
+type SectionTab = 'programs' | 'groups' | 'calendar' | 'custom' | 'master_calendar';
 
 const WEEKDAYS_AR = [
   { id: 6, label: 'السبت' },
@@ -78,10 +90,14 @@ export default function ProgramsScheduleAdminTab({
   onScheduleChange,
   videoLessons,
   matchingSubjects,
+  books = [],
   onSessionExpired,
   onNotice,
 }: ProgramsScheduleAdminTabProps) {
   const [section, setSection] = useState<SectionTab>('programs');
+  const [showOtherBookLessons, setShowOtherBookLessons] = useState(false);
+  const [bookHotspotsCache, setBookHotspotsCache] = useState<Record<string, HotspotItem[]>>({});
+  const [loadingBookHotspotsId, setLoadingBookHotspotsId] = useState<string | null>(null);
   const [draft, setDraft] = useState<CourseScheduleData>(() =>
     schedule ? schedule : createEmptyCourseSchedule()
   );
@@ -267,6 +283,34 @@ export default function ProgramsScheduleAdminTab({
     }
   }, [activeProgram, programClassrooms, activeClassroomId]);
 
+  // Linked book for active program (strict 1-to-1)
+  const linkedBookForActiveProgram = useMemo(() => {
+    if (!activeProgram) return null;
+    return findBookForProgram(books, activeProgram.id, draft);
+  }, [books, activeProgram, draft]);
+
+  // Fetch hotspots of the linked book once when Groups tab is viewed
+  useEffect(() => {
+    if (section !== 'groups' || !linkedBookForActiveProgram) return;
+    const bid = linkedBookForActiveProgram.id;
+    if (bookHotspotsCache[bid] || loadingBookHotspotsId === bid) return;
+    setLoadingBookHotspotsId(bid);
+    void fetchBookByIdFromSheets(bid)
+      .then((res) => {
+        if (res.success && res.book) {
+          setBookHotspotsCache((prev) => ({ ...prev, [bid]: res.book!.hotspots || [] }));
+        } else {
+          setBookHotspotsCache((prev) => ({ ...prev, [bid]: [] }));
+        }
+      })
+      .catch(() => {
+        setBookHotspotsCache((prev) => ({ ...prev, [bid]: [] }));
+      })
+      .finally(() => {
+        setLoadingBookHotspotsId((prev) => (prev === bid ? null : prev));
+      });
+  }, [section, linkedBookForActiveProgram, bookHotspotsCache, loadingBookHotspotsId]);
+
   // Build available lessons catalog from Flipbook's real Video Lessons + Word Matching subjects
   const availableLessonRefs = useMemo<ScheduleLessonRef[]>(() => {
     const out: ScheduleLessonRef[] = [];
@@ -305,6 +349,61 @@ export default function ProgramsScheduleAdminTab({
     }
     return out;
   }, [videoLessons, matchingSubjects]);
+
+  // Automatically filter lessons to the program's 1-to-1 linked book unless admin toggles "show others"
+  const { displayedLessonRefs, linkedBookMatchedCount } = useMemo(() => {
+    if (!linkedBookForActiveProgram) {
+      return {
+        displayedLessonRefs: availableLessonRefs,
+        linkedBookMatchedCount: 0,
+      };
+    }
+    const hotspots = bookHotspotsCache[linkedBookForActiveProgram.id];
+    if (!hotspots) {
+      return {
+        displayedLessonRefs: availableLessonRefs,
+        linkedBookMatchedCount: 0,
+      };
+    }
+    const vidIds = new Set<string>();
+    const matchNorms = new Set<string>();
+    for (const h of hotspots) {
+      if (h.videoLessonId) vidIds.add(String(h.videoLessonId).trim());
+      if (h.matchingSubjectId) {
+        const raw = String(h.matchingSubjectId).trim();
+        matchNorms.add(normalizeScheduleLabel(raw));
+        const subj = matchingSubjects.find((s) => s.id === raw || s.subjectName === raw);
+        if (subj) {
+          matchNorms.add(normalizeScheduleLabel(subj.subjectName));
+          matchNorms.add(normalizeScheduleLabel(subj.id));
+        }
+      }
+    }
+    const filtered = availableLessonRefs.filter((ref) => {
+      if (ref.lessonId && vidIds.has(ref.lessonId)) return true;
+      if (ref.exerciseType === 'matching') {
+        if (matchNorms.has(normalizeScheduleLabel(ref.subjectName))) return true;
+        if (matchNorms.has(normalizeScheduleLabel(ref.topicName))) return true;
+      }
+      return false;
+    });
+    if (filtered.length === 0 || showOtherBookLessons) {
+      return {
+        displayedLessonRefs: availableLessonRefs,
+        linkedBookMatchedCount: filtered.length,
+      };
+    }
+    return {
+      displayedLessonRefs: filtered,
+      linkedBookMatchedCount: filtered.length,
+    };
+  }, [
+    linkedBookForActiveProgram,
+    bookHotspotsCache,
+    availableLessonRefs,
+    matchingSubjects,
+    showOtherBookLessons,
+  ]);
 
   // Map subscriber count per program & classroom
   const subscriberCounts = useMemo(() => {
@@ -1093,6 +1192,7 @@ export default function ProgramsScheduleAdminTab({
             { id: 'groups', label: `المجموعات (${programGroups.length})`, icon: FolderKanban },
             { id: 'calendar', label: `الجدول اليومي (${classroomDays.length})`, icon: Calendar },
             { id: 'custom', label: `الجداول الخاصة (${programCustomPlans.length})`, icon: UserCheck },
+            { id: 'master_calendar', label: 'التقويم الشامل', icon: CalendarDays },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -1534,13 +1634,51 @@ export default function ProgramsScheduleAdminTab({
                   </span>
                 </div>
 
-                {availableLessonRefs.length === 0 ? (
+                {/* Automatic Linked-Book Filter Bar (1-to-1) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  {linkedBookForActiveProgram ? (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 text-slate-700 font-semibold">
+                        <BookOpen className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                        <span>
+                          الكتاب المرتبط تلقائياً:{' '}
+                          <strong className="text-slate-900">{linkedBookForActiveProgram.title}</strong>
+                          {loadingBookHotspotsId === linkedBookForActiveProgram.id
+                            ? ' (جارٍ قراءة دروس الكتاب...)'
+                            : linkedBookMatchedCount > 0
+                              ? ` (${linkedBookMatchedCount} درس/تمرين)`
+                              : ' — لا توجد نقاط دروس مربوطة بهذا الكتاب بعد، تُعرض كل الدروس'}
+                        </span>
+                      </span>
+                      {linkedBookMatchedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowOtherBookLessons((v) => !v)}
+                          className="text-[11px] font-bold text-sky-700 hover:underline cursor-pointer shrink-0"
+                        >
+                          {showOtherBookLessons
+                            ? 'عرض دروس هذا الكتاب فقط'
+                            : 'عرض دروس الكتب الأخرى أيضاً'}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-slate-500">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        لم يُربَط كتاب بهذا البرنامج بعد (من تبويب «إدارة الكتب») — تُعرض حالياً جميع الدروس.
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                {displayedLessonRefs.length === 0 ? (
                   <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
                     لا توجد دروس فيديو أو تمارين مطابقة مضافة بعد. أضفها من تبويب «الفيديو التفاعلي» أو «مطابقة الكلمات».
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {availableLessonRefs.map((ref) => {
+                    {displayedLessonRefs.map((ref) => {
                       const inCurrent = activeGroup.lessons.some((l) => l.key === ref.key);
                       const otherGroup = programGroups.find(
                         (g) => g.id !== activeGroup.id && g.lessons.some((l) => l.key === ref.key)
@@ -1846,6 +1984,11 @@ export default function ProgramsScheduleAdminTab({
             )}
           </div>
         </div>
+      )}
+
+      {/* SECTION 5: MASTER ADMINISTRATIVE CALENDAR (ALL PROGRAMS + CLASSROOMS + CUSTOM) */}
+      {section === 'master_calendar' && (
+        <MasterCalendarPanel schedule={draft} books={books} />
       )}
     </div>
   );

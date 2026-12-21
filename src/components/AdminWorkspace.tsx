@@ -10,6 +10,7 @@ import {
   Edit3,
   ExternalLink,
   Film,
+  Globe,
   KeyRound,
   Layers,
   Lock,
@@ -18,11 +19,14 @@ import {
   Puzzle,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
+  UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   BookSummary,
@@ -33,6 +37,7 @@ import type {
   ReadingDirection,
   SiteSettings,
   SocialIconKey,
+  SubscriberRegistrant,
   VideoLesson,
 } from '../types/flipbook';
 import {
@@ -49,6 +54,7 @@ import {
   fetchAvailablePrograms,
   fetchBookByIdFromSheets,
   fetchBooksFromSheets,
+  fetchRegistrantsAdmin,
   initSheetsStructure,
   loginAdminPasscode,
   pingSheetsConnection,
@@ -59,7 +65,16 @@ import {
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
 import { fetchMatchingSubjects } from '../utils/matchingClient';
-import { parseBookProgramIds, resolveCourseProgram } from '../utils/courseSchedule';
+import {
+  PROGRAM_COLOR_META,
+  buildProgramBookMap,
+  findBookForProgram,
+  normalizeSubscriberIdKey,
+  parseBookAccess,
+  resolveCourseProgram,
+  serializeBookAccess,
+  type BookAccessMode,
+} from '../utils/courseSchedule';
 import { fetchCourseSchedule } from '../utils/scheduleClient';
 import { fetchVideoLessons } from '../utils/videoClient';
 import AiUsageMonitorPanel from './AiUsageMonitorPanel';
@@ -188,7 +203,14 @@ export default function AdminWorkspace({
   const [coverUploading, setCoverUploading] = useState(false);
   const [bookPdfUrlInput, setBookPdfUrlInput] = useState('');
   const [bookDirectionInput, setBookDirectionInput] = useState<ReadingDirection>('rtl');
-  const [bookProgramIdInput, setBookProgramIdInput] = useState('');
+  const [bookAccessMode, setBookAccessMode] = useState<BookAccessMode>('general');
+  const [bookAccessProgramId, setBookAccessProgramId] = useState('');
+  const [bookAccessStudentIds, setBookAccessStudentIds] = useState<string[]>([]);
+  const [bookStudentSearch, setBookStudentSearch] = useState('');
+  const [bookManualStudentId, setBookManualStudentId] = useState('');
+  const [bookRegistrants, setBookRegistrants] = useState<SubscriberRegistrant[]>([]);
+  const [bookRegistrantsLoading, setBookRegistrantsLoading] = useState(false);
+  const [bookRegistrantsLoaded, setBookRegistrantsLoaded] = useState(false);
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
   const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
   const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
@@ -347,6 +369,35 @@ export default function AdminWorkspace({
     }
   };
 
+  const loadRegistrantsForBookPicker = useCallback(async () => {
+    if (!adminToken || bookRegistrantsLoading) return;
+    setBookRegistrantsLoading(true);
+    try {
+      const res = await fetchRegistrantsAdmin(adminToken);
+      if (res.reauthRequired) {
+        handleSessionExpired(res.error);
+        return;
+      }
+      if (res.success) {
+        setBookRegistrants(res.registrants);
+        setBookRegistrantsLoaded(true);
+      }
+    } finally {
+      setBookRegistrantsLoading(false);
+    }
+  }, [adminToken, bookRegistrantsLoading, handleSessionExpired]);
+
+  useEffect(() => {
+    if (tab === 'books' && adminToken && !bookRegistrantsLoaded && bookAccessMode === 'students') {
+      void loadRegistrantsForBookPicker();
+    }
+  }, [tab, adminToken, bookRegistrantsLoaded, bookAccessMode, loadRegistrantsForBookPicker]);
+
+  const programBookMapForForm = useMemo(
+    () => buildProgramBookMap(sheetsBooks, courseSchedule, editingBookId || undefined),
+    [sheetsBooks, courseSchedule, editingBookId]
+  );
+
   const resetBookForm = () => {
     setEditingBookId(null);
     setBookIdInput('');
@@ -356,12 +407,17 @@ export default function AdminWorkspace({
     setBookCoverUrlInput('');
     setBookPdfUrlInput('');
     setBookDirectionInput('rtl');
-    setBookProgramIdInput('');
+    setBookAccessMode('general');
+    setBookAccessProgramId('');
+    setBookAccessStudentIds([]);
+    setBookStudentSearch('');
+    setBookManualStudentId('');
     setBookPublishedInput(true);
     setPdfCheckResult(null);
   };
 
   const handleStartEditBook = (book: BookSummary) => {
+    const parsed = parseBookAccess(book.programId, courseSchedule);
     setEditingBookId(book.id);
     setBookIdInput(book.id);
     setBookTitleInput(book.title);
@@ -370,7 +426,11 @@ export default function AdminWorkspace({
     setBookCoverUrlInput(book.coverUrl || '');
     setBookPdfUrlInput(book.pdfUrl || '');
     setBookDirectionInput(book.direction || 'rtl');
-    setBookProgramIdInput(book.programId || '');
+    setBookAccessMode(parsed.mode);
+    setBookAccessProgramId(parsed.mode === 'program' ? parsed.programId || '' : '');
+    setBookAccessStudentIds(parsed.mode === 'students' ? parsed.studentIds || [] : []);
+    setBookStudentSearch('');
+    setBookManualStudentId('');
     setBookPublishedInput(book.published);
     setPdfCheckResult(null);
     setStatusBanner({
@@ -411,6 +471,46 @@ export default function AdminWorkspace({
       return;
     }
 
+    if (bookAccessMode === 'program') {
+      if (!bookAccessProgramId.trim()) {
+        setStatusBanner({
+          type: 'error',
+          text: 'يرجى اختيار برنامج واحد من القائمة المنسدلة أو تحويل الكتاب إلى «عام للجميع».',
+        });
+        return;
+      }
+      const conflict = findBookForProgram(
+        sheetsBooks,
+        bookAccessProgramId,
+        courseSchedule,
+        editingBookId || undefined
+      );
+      if (conflict) {
+        const progName = courseSchedule
+          ? resolveCourseProgram(courseSchedule, bookAccessProgramId).name
+          : bookAccessProgramId;
+        setStatusBanner({
+          type: 'error',
+          text: `البرنامج «${progName}» مرتبط مسبقاً بكتاب «${conflict.title}». فك الارتباط من الكتاب الآخر أولاً للحفاظ على علاقة 1 لـ 1.`,
+        });
+        return;
+      }
+    }
+
+    if (bookAccessMode === 'students' && bookAccessStudentIds.length === 0) {
+      setStatusBanner({
+        type: 'error',
+        text: 'يرجى اختيار مشترك واحد على الأقل بالـ ID أو تغيير صلاحية الكتاب.',
+      });
+      return;
+    }
+
+    const serializedAccess = serializeBookAccess({
+      mode: bookAccessMode,
+      programId: bookAccessMode === 'program' ? bookAccessProgramId.trim() : undefined,
+      studentIds: bookAccessMode === 'students' ? bookAccessStudentIds : undefined,
+    });
+
     const generatedId =
       editingBookId ||
       bookIdInput.trim() ||
@@ -424,7 +524,7 @@ export default function AdminWorkspace({
       coverUrl: bookCoverUrlInput.trim(),
       pdfUrl: bookPdfUrlInput.trim(),
       direction: bookDirectionInput,
-      programId: bookProgramIdInput.trim(),
+      programId: serializedAccess,
       published: bookPublishedInput,
       updatedAt: new Date().toISOString(),
     };
@@ -1245,66 +1345,309 @@ export default function AdminWorkspace({
               </div>
 
 
-              {/* Assigned Programs (empty = open to all programs) */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              {/* 3-Mode Book Access Control (General / Strict 1-to-1 Program / Specific Student IDs) */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-slate-800 inline-flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-sky-600" />
-                    <span>البرامج المسموح لها بهذا الكتاب</span>
+                    <span>صلاحية عرض الكتاب للمشتركين</span>
                   </span>
-                  {bookProgramIdInput.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setBookProgramIdInput('')}
-                      className="text-[11px] font-semibold text-sky-700 hover:underline cursor-pointer"
-                    >
-                      إتاحة للجميع
-                    </button>
-                  )}
                 </div>
-                {courseSchedule && courseSchedule.programs.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {courseSchedule.programs.map((prog) => {
-                      const selectedTokens = parseBookProgramIds(bookProgramIdInput);
-                      const isChecked = selectedTokens.some(
-                        (tok) => tok === prog.id || tok === prog.name
-                      );
-                      return (
+
+                {/* Mode Selector */}
+                <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200">
+                  {(
+                    [
+                      { id: 'general', label: 'عام للجميع', icon: Globe },
+                      { id: 'program', label: 'برنامج (1 لـ 1)', icon: Layers },
+                      { id: 'students', label: 'مشتركين بالـ ID', icon: UserCheck },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = bookAccessMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setBookAccessMode(opt.id);
+                          if (opt.id === 'students' && !bookRegistrantsLoaded) {
+                            void loadRegistrantsForBookPicker();
+                          }
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? opt.id === 'general'
+                              ? 'bg-slate-900 text-white'
+                              : opt.id === 'program'
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-amber-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {bookAccessMode === 'general' && (
+                  <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2">
+                    يظهر هذا الكتاب لجميع المشتركين داخل قسم <strong>«المكتبة العامة»</strong>.
+                  </p>
+                )}
+
+                {bookAccessMode === 'program' && (() => {
+                  const programs = courseSchedule?.programs || [];
+                  const linkedCount = programs.filter((p) => {
+                    const owner = programBookMapForForm[p.id];
+                    return Boolean(owner) || p.id === bookAccessProgramId;
+                  }).length;
+                  const unlinkedPrograms = programs.filter(
+                    (p) => !programBookMapForForm[p.id] && p.id !== bookAccessProgramId
+                  );
+                  const selectedProg = programs.find((p) => p.id === bookAccessProgramId) || null;
+                  const selectedColor = selectedProg
+                    ? PROGRAM_COLOR_META[selectedProg.color || 'emerald'] || PROGRAM_COLOR_META.emerald
+                    : null;
+
+                  return (
+                    <div className="space-y-2.5">
+                      {programs.length > 0 ? (
+                        <>
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-semibold text-slate-700">
+                              اختر برنامجاً واحداً فقط (علاقة 1 لـ 1 مع الكتاب):
+                            </label>
+                            <select
+                              value={bookAccessProgramId}
+                              onChange={(e) => setBookAccessProgramId(e.target.value)}
+                              className={`w-full px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                                bookAccessProgramId
+                                  ? 'border-sky-500 bg-sky-50 text-sky-950'
+                                  : 'border-slate-300 bg-white text-slate-800'
+                              }`}
+                            >
+                              <option value="">— اختر البرنامج —</option>
+                              {programs.map((prog) => {
+                                const otherBook = programBookMapForForm[prog.id];
+                                const isCurrent = prog.id === bookAccessProgramId;
+                                const isTaken = Boolean(otherBook);
+                                return (
+                                  <option
+                                    key={prog.id}
+                                    value={prog.id}
+                                    disabled={isTaken}
+                                    style={
+                                      isCurrent
+                                        ? { backgroundColor: '#e0f2fe', color: '#0c4a6e', fontWeight: 700 }
+                                        : isTaken
+                                          ? { backgroundColor: '#fef3c7', color: '#92400e' }
+                                          : { backgroundColor: '#ffffff', color: '#0f172a' }
+                                    }
+                                  >
+                                    {isCurrent
+                                      ? `★ ${prog.name} — (مرتبط بهذا الكتاب)`
+                                      : isTaken
+                                        ? `✓ ${prog.name} — (مرتبط بكتاب: ${otherBook.title})`
+                                        : `○ ${prog.name} — (متاح)`}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+
+                          {selectedProg && selectedColor ? (
+                            <div
+                              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-bold ${selectedColor.badgeCls}`}
+                            >
+                              <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${selectedColor.dotCls}`} />
+                                <span className="truncate">مربوط بهذا الكتاب: {selectedProg.name}</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setBookAccessProgramId('')}
+                                className="text-[11px] font-semibold underline shrink-0 cursor-pointer"
+                              >
+                                فك الربط
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                              لم يتم تحديد برنامج بعد — اختر برنامجاً متاحاً (○) من القائمة أعلاه.
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-0.5">
+                            <span>
+                              البرامج المحدَّد لها كتب:{' '}
+                              <strong className="text-slate-900 tabular-nums">
+                                {linkedCount} من {programs.length}
+                              </strong>
+                            </span>
+                            <span className="inline-flex items-center gap-2 text-[10px]">
+                              <span>○ متاح</span>
+                              <span className="text-amber-700">✓ مرتبط بكتاب آخر</span>
+                              <span className="text-sky-700">★ هذا الكتاب</span>
+                            </span>
+                          </div>
+
+                          {unlinkedPrograms.length > 0 && (
+                            <div className="text-[10px] text-slate-500 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                              <strong className="text-slate-700">برامج بدون كتاب بعد:</strong>{' '}
+                              {unlinkedPrograms.map((p) => p.name).join('، ')}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <input
+                          type="text"
+                          value={bookAccessProgramId}
+                          onChange={(e) => setBookAccessProgramId(e.target.value)}
+                          placeholder="أضف البرامج أولاً من تبويب «البرامج والجدول» أو اكتب معرّف البرنامج"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {bookAccessMode === 'students' && (() => {
+                  const q = bookStudentSearch.trim().toLowerCase();
+                  const filteredRegs = bookRegistrants.filter(
+                    (r) =>
+                      !q ||
+                      r.name.toLowerCase().includes(q) ||
+                      r.id.toLowerCase().includes(q)
+                  );
+                  const regByKey = new Map(
+                    bookRegistrants.map((r) => [normalizeSubscriberIdKey(r.id), r])
+                  );
+
+                  const toggleStudent = (rawId: string) => {
+                    const key = normalizeSubscriberIdKey(rawId);
+                    if (!key) return;
+                    setBookAccessStudentIds((prev) => {
+                      const exists = prev.some((x) => normalizeSubscriberIdKey(x) === key);
+                      return exists
+                        ? prev.filter((x) => normalizeSubscriberIdKey(x) !== key)
+                        : [...prev, rawId.trim()];
+                    });
+                  };
+
+                  return (
+                    <div className="space-y-2.5">
+                      <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                        يظهر هذا الكتاب للمشتركين المحددين فقط في قسم <strong>«كتب خاصة بك»</strong> (سواء كانوا في برنامج أو بدون برنامج).
+                      </p>
+
+                      {bookAccessStudentIds.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {bookAccessStudentIds.map((sid) => {
+                            const reg = regByKey.get(normalizeSubscriberIdKey(sid));
+                            return (
+                              <span
+                                key={sid}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-semibold"
+                              >
+                                <span className="font-mono">{sid}</span>
+                                {reg?.name && <span className="max-w-[100px] truncate">— {reg.name}</span>}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleStudent(sid)}
+                                  className="text-amber-700 hover:text-red-700 cursor-pointer"
+                                  aria-label="إزالة المشترك"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex gap-1.5">
+                        <div className="relative flex-1">
+                          <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute top-1/2 -translate-y-1/2 right-2.5" />
+                          <input
+                            type="text"
+                            value={bookStudentSearch}
+                            onChange={(e) => setBookStudentSearch(e.target.value)}
+                            placeholder="بحث بالاسم أو ID..."
+                            className="w-full pr-8 pl-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                          />
+                        </div>
                         <button
-                          key={prog.id}
+                          type="button"
+                          onClick={() => void loadRegistrantsForBookPicker()}
+                          disabled={bookRegistrantsLoading}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                        >
+                          {bookRegistrantsLoading ? 'جارٍ...' : 'تحديث'}
+                        </button>
+                      </div>
+
+                      {bookRegistrants.length > 0 && (
+                        <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
+                          {filteredRegs.slice(0, 60).map((reg) => {
+                            const checked = bookAccessStudentIds.some(
+                              (x) => normalizeSubscriberIdKey(x) === normalizeSubscriberIdKey(reg.id)
+                            );
+                            return (
+                              <button
+                                key={reg.id}
+                                type="button"
+                                onClick={() => toggleStudent(reg.id)}
+                                className={`w-full px-3 py-2 text-right flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                                  checked ? 'bg-amber-50 text-amber-950 font-bold' : 'hover:bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                <span className="truncate">
+                                  <span className="font-mono text-[11px] text-slate-500 ml-1.5">{reg.id}</span>
+                                  {reg.name}
+                                </span>
+                                {checked && <Check className="w-3.5 h-3.5 text-amber-700 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                          {filteredRegs.length === 0 && (
+                            <div className="py-4 text-center text-[11px] text-slate-400">
+                              لا توجد نتائج مطابقة
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex gap-1.5 pt-0.5">
+                        <input
+                          type="text"
+                          value={bookManualStudentId}
+                          onChange={(e) => setBookManualStudentId(e.target.value)}
+                          placeholder="أو أضف ID يدوياً..."
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                        />
+                        <button
                           type="button"
                           onClick={() => {
-                            const next = isChecked
-                              ? selectedTokens.filter((t) => t !== prog.id && t !== prog.name)
-                              : [...selectedTokens, prog.name];
-                            setBookProgramIdInput(next.join(', '));
+                            const clean = bookManualStudentId.trim();
+                            if (!clean) return;
+                            const exists = bookAccessStudentIds.some(
+                              (x) => normalizeSubscriberIdKey(x) === normalizeSubscriberIdKey(clean)
+                            );
+                            if (!exists) setBookAccessStudentIds((prev) => [...prev, clean]);
+                            setBookManualStudentId('');
                           }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
-                            isChecked
-                              ? 'bg-sky-600 text-white border-sky-600'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                          }`}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800 cursor-pointer shrink-0"
                         >
-                          {isChecked && <Check className="w-3 h-3" />}
-                          <span>{prog.name}</span>
+                          إضافة
                         </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <input
-                    type="text"
-                    value={bookProgramIdInput}
-                    onChange={(e) => setBookProgramIdInput(e.target.value)}
-                    placeholder="اتركه فارغاً ليكون متاحاً لجميع البرامج"
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                  />
-                )}
-                <p className="text-[11px] text-slate-500">
-                  {parseBookProgramIds(bookProgramIdInput).length === 0
-                    ? 'متاح حالياً لجميع المشتركين (لم يُخصَّص لبرنامج معين).'
-                    : `مخصص لـ: ${parseBookProgramIds(bookProgramIdInput).join('، ')}`}
-                </p>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
@@ -1395,15 +1738,36 @@ export default function AdminWorkspace({
                           <span aria-hidden="true">·</span>
                           <span>{book.published ? 'منشور للمشتركين' : 'مسودة'}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="text-sky-700 font-semibold">
-                            {parseBookProgramIds(book.programId).length === 0
-                              ? 'كل البرامج'
-                              : parseBookProgramIds(book.programId)
-                                  .map((tok) =>
-                                    courseSchedule ? resolveCourseProgram(courseSchedule, tok).name : tok
-                                  )
-                                  .join('، ')}
-                          </span>
+                          {(() => {
+                            const access = parseBookAccess(book.programId, courseSchedule);
+                            if (access.mode === 'general') {
+                              return (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold">
+                                  عام للجميع
+                                </span>
+                              );
+                            }
+                            if (access.mode === 'students') {
+                              return (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                                  خاص لـ {(access.studentIds || []).length} مشترك
+                                </span>
+                              );
+                            }
+                            const prog = courseSchedule
+                              ? resolveCourseProgram(courseSchedule, access.programId)
+                              : null;
+                            const color =
+                              PROGRAM_COLOR_META[prog?.color || 'emerald'] || PROGRAM_COLOR_META.emerald;
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${color.badgeCls}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${color.dotCls}`} />
+                                <span>{prog ? prog.name : access.programId}</span>
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -1659,6 +2023,7 @@ export default function AdminWorkspace({
             onScheduleChange={setCourseSchedule}
             videoLessons={videoLessons}
             matchingSubjects={matchingSubjects}
+            books={sheetsBooks}
             onSessionExpired={handleSessionExpired}
             onNotice={(type, text) => setStatusBanner({ type, text })}
           />
