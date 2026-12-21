@@ -11,6 +11,7 @@ import {
   EyeOff,
   Headphones,
   Image as ImageIcon,
+  Keyboard,
   Layers,
   Mic,
   MonitorPlay,
@@ -22,11 +23,13 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  DictationLessonSubject,
   HotspotBadgePosition,
   HotspotIndicatorStyle,
   HotspotItem,
   HotspotKind,
   MatchingLessonSubject,
+  PronunciationLessonSubject,
   SpokeExerciseLink,
   VideoLesson,
 } from '../types/flipbook';
@@ -50,6 +53,10 @@ function renderPreviewKindIcon(kind: HotspotKind) {
       return <Mic className="w-3 h-3 shrink-0" />;
     case 'matching':
       return <Puzzle className="w-3 h-3 shrink-0" />;
+    case 'dictation':
+      return <Keyboard className="w-3 h-3 shrink-0" />;
+    case 'pronunciation':
+      return <Mic className="w-3 h-3 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3 h-3 shrink-0" />;
     case 'image':
@@ -70,6 +77,8 @@ interface HotspotEditorProps {
   hotspots: HotspotItem[];
   videoLessons?: VideoLesson[];
   matchingSubjects?: MatchingLessonSubject[];
+  dictationSubjects?: DictationLessonSubject[];
+  pronunciationSubjects?: PronunciationLessonSubject[];
   onPageChange: (page: number) => void;
   onAddHotspot: (hotspot: HotspotItem) => void;
   onUpdateHotspot: (hotspot: HotspotItem) => void;
@@ -129,6 +138,8 @@ export default function HotspotEditor({
   hotspots,
   videoLessons = [],
   matchingSubjects = [],
+  dictationSubjects = [],
+  pronunciationSubjects = [],
   onPageChange,
   onAddHotspot,
   onUpdateHotspot,
@@ -645,6 +656,8 @@ export default function HotspotEditor({
                   <option value="image_homework">تصوير صورة (واجب مرتبط بدرس)</option>
                   <option value="audio_homework">تسجيل صوت (واجب مرتبط بدرس)</option>
                   <option value="matching">مطابقة كلمات (وصل)</option>
+                  <option value="dictation">إملاء وترتيب (كلمات)</option>
+                  <option value="pronunciation">نطق ومفردات (بطاقة صوتية)</option>
                   <option value="audio">تشغيل صوت</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
                   <option value="exercise">رابط خارجي لتمرين</option>
@@ -757,6 +770,101 @@ export default function HotspotEditor({
                   <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 leading-relaxed">
                     لا توجد تمارين مطابقة محفوظة بعد. أضف تمريناً من تبويب{' '}
                     <strong>«مطابقة الكلمات»</strong> في أعلى لوحة التحكم ليظهر هنا.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {selectedHotspot.kind === 'dictation' && (
+              <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2.5">
+                <label className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+                  <Keyboard className="w-4 h-4 text-indigo-700 shrink-0" />
+                  <span>اختر تمرين الإملاء والترتيب</span>
+                </label>
+                {dictationSubjects.length > 0 ? (
+                  <div className="max-h-56 overflow-y-auto space-y-1.5">
+                    {dictationSubjects.flatMap((subj) =>
+                      subj.exercises.map((ex) => {
+                        const active =
+                          (selectedHotspot.dictationSubjectId === subj.id ||
+                            selectedHotspot.dictationSubjectId === subj.subjectName) &&
+                          Number(selectedHotspot.dictationExerciseNumber) === Number(ex.exerciseNumber);
+                        return (
+                          <button
+                            key={`${subj.id}-${ex.exerciseNumber}`}
+                            type="button"
+                            onClick={() =>
+                              updateSelected({
+                                dictationSubjectId: subj.subjectName,
+                                dictationExerciseNumber: ex.exerciseNumber,
+                              })
+                            }
+                            className={`w-full text-right px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-indigo-600 border-indigo-700 text-white font-bold'
+                                : 'bg-white border-slate-200 text-slate-800 hover:bg-indigo-50'
+                            }`}
+                          >
+                            <div className="truncate font-bold">
+                              {subj.subjectName} — #{ex.exerciseNumber}
+                            </div>
+                            <div className={`text-[10px] truncate ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
+                              {ex.targetText}
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                    أضف تمارين من تبويب <strong>«الإملاء والترتيب»</strong> أولاً لتظهر هنا.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {selectedHotspot.kind === 'pronunciation' && (
+              <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 space-y-2.5">
+                <label className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
+                  <Mic className="w-4 h-4 text-teal-700 shrink-0" />
+                  <span>اختر بطاقة النطق والمفردات</span>
+                </label>
+                {pronunciationSubjects.length > 0 ? (
+                  <div className="max-h-56 overflow-y-auto space-y-1.5">
+                    {pronunciationSubjects.flatMap((subj) =>
+                      subj.cards.map((card) => {
+                        const active =
+                          (selectedHotspot.pronunciationSubjectId === subj.id ||
+                            selectedHotspot.pronunciationSubjectId === subj.subjectName) &&
+                          Number(selectedHotspot.pronunciationCardNumber) === Number(card.cardNumber);
+                        return (
+                          <button
+                            key={`${subj.id}-${card.cardNumber}`}
+                            type="button"
+                            onClick={() =>
+                              updateSelected({
+                                pronunciationSubjectId: subj.subjectName,
+                                pronunciationCardNumber: card.cardNumber,
+                              })
+                            }
+                            className={`w-full text-right px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-teal-600 border-teal-700 text-white font-bold'
+                                : 'bg-white border-slate-200 text-slate-800 hover:bg-teal-50'
+                            }`}
+                          >
+                            <div className="truncate font-bold">
+                              {subj.subjectName} — #{card.cardNumber}: {card.word}
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                    أضف بطاقات من تبويب <strong>«النطق والمفردات»</strong> أولاً لتظهر هنا.
                   </p>
                 )}
               </div>

@@ -56,6 +56,14 @@ const DEFAULT_FALLBACKS: Record<string, string> = {
     '<b>واجب صوتي جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالرابط: {fileUrl}',
   admin_matching_completed:
     '<b>إجابة تمرين «وصل»</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code> ({details})\nالتقدم: {progress}',
+  student_dictation_completed:
+    '<b>تم استلام إجابة تمرين الإملاء والترتيب</b>\nالمشترك: {studentName}\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber} — {modeLabel})\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  admin_dictation_completed:
+    '<b>إجابة تمرين إملاء وترتيب</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber} — {modeLabel})\nالإجابة: {studentAnswer}\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  student_pronunciation_submitted:
+    '<b>تم استلام تسجيل النطق بنجاح</b>\nشكراً لك يا {studentName}!\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nوصل التسجيل للمعلم بنجاح.',
+  admin_pronunciation_submitted:
+    '<b>تسجيل نطق جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nالرابط: {fileUrl}',
   admin_homework_submitted:
     '<b>واجب جديد مُسلَّم</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالنوع: {homeworkType}',
 };
@@ -377,6 +385,115 @@ export async function notifyMatchingExerciseCompleted(params: {
     await Promise.allSettled(tasks);
   } catch (err) {
     console.error('[telegram] notifyMatchingExerciseCompleted failed:', err);
+  }
+}
+
+/**
+ * Notify subscriber AND admin when a Dictation / Reordering exercise is submitted.
+ */
+export async function notifyDictationExerciseCompleted(params: {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  exerciseNumber: number;
+  percentage: number;
+  studentAnswer: string;
+  targetText: string;
+  modeLabel: string;
+  completedCountInSubject: number;
+  totalExercisesInSubject: number;
+  completionStatus: string;
+}): Promise<void> {
+  try {
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken) return;
+
+    const vars = {
+      studentName: escapeHtml(params.studentName || linked?.studentName || params.studentId),
+      studentId: escapeHtml(params.studentId),
+      subjectName: escapeHtml(params.subjectName || 'تمرين إملاء وترتيب'),
+      exerciseNumber: escapeHtml(String(params.exerciseNumber || 1)),
+      modeLabel: escapeHtml(params.modeLabel || 'إملاء وترتيب'),
+      score: escapeHtml(`${params.percentage}%`),
+      studentAnswer: escapeHtml(params.studentAnswer || '—'),
+      progress: escapeHtml(
+        params.completionStatus ||
+          `${params.completedCountInSubject} من ${params.totalExercisesInSubject} تمارين`
+      ),
+    };
+
+    const tasks: Promise<unknown>[] = [];
+    if (linked?.chatId) {
+      const sText = renderTemplate(cfg, 'student_dictation_completed', vars);
+      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    }
+    if (cfg.adminChatId) {
+      const aText = renderTemplate(cfg, 'admin_dictation_completed', vars);
+      if (aText) tasks.push(sendTelegramMessageDirect(cfg.botToken, cfg.adminChatId, aText));
+    }
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.error('[telegram] notifyDictationExerciseCompleted failed:', err);
+  }
+}
+
+/**
+ * Notify subscriber (receipt) AND admin (direct audio file) when a Pronunciation recording is sent.
+ */
+export async function notifyPronunciationSubmitted(params: {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  word: string;
+  cardNumber: number;
+  base64Data: string;
+  mimeType: string;
+  fileName: string;
+  fileUrl: string;
+}): Promise<void> {
+  try {
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken) return;
+
+    const vars = {
+      studentName: escapeHtml(params.studentName || linked?.studentName || params.studentId),
+      studentId: escapeHtml(params.studentId),
+      subjectName: escapeHtml(params.subjectName || 'النطق والمفردات'),
+      word: escapeHtml(params.word || ''),
+      fileUrl: escapeHtml(params.fileUrl || '—'),
+    };
+
+    const tasks: Promise<unknown>[] = [];
+    if (linked?.chatId) {
+      const sText = renderTemplate(cfg, 'student_pronunciation_submitted', vars);
+      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    }
+    if (cfg.adminChatId) {
+      const aCaption = renderTemplate(cfg, 'admin_pronunciation_submitted', vars);
+      if (aCaption) {
+        tasks.push(
+          sendTelegramMediaFileDirect({
+            botToken: cfg.botToken,
+            chatId: cfg.adminChatId,
+            kind: 'audio',
+            base64Data: params.base64Data,
+            mimeType: params.mimeType,
+            fileName: params.fileName,
+            captionHtml: aCaption,
+            title: params.word || 'تسجيل نطق',
+          })
+        );
+      }
+    }
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.error('[telegram] notifyPronunciationSubmitted failed:', err);
   }
 }
 

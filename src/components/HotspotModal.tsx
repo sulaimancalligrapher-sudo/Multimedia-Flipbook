@@ -7,6 +7,7 @@ import {
   Eye,
   Headphones,
   Image as ImageIcon,
+  Keyboard,
   Layers,
   Maximize2,
   Mic,
@@ -20,18 +21,22 @@ import {
 } from 'lucide-react';
 import type {
   CourseScheduleData,
+  DictationLessonSubject,
   HotspotItem,
   MatchingLessonSubject,
+  PronunciationLessonSubject,
   SubscriberProfile,
   VideoLesson,
 } from '../types/flipbook';
 import { evaluateHotspotScheduleAccess } from '../utils/courseSchedule';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
+import DictationArena from './DictationArena';
 import InteractiveVideoPlayer from './InteractiveVideoPlayer';
 import Model3DViewer, {
   type Model3DLoadingState,
   type Model3DViewerHandle,
 } from './Model3DViewer';
+import PronunciationArena from './PronunciationArena';
 import ResilientImage from './ResilientImage';
 import WordMatchingArena from './WordMatchingArena';
 
@@ -40,6 +45,8 @@ interface HotspotModalProps {
   onClose: () => void;
   videoLessons?: VideoLesson[];
   matchingSubjects?: MatchingLessonSubject[];
+  dictationSubjects?: DictationLessonSubject[];
+  pronunciationSubjects?: PronunciationLessonSubject[];
   courseSchedule?: CourseScheduleData | null;
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
@@ -65,6 +72,8 @@ export default function HotspotModal({
   onClose,
   videoLessons = [],
   matchingSubjects = [],
+  dictationSubjects = [],
+  pronunciationSubjects = [],
   courseSchedule = null,
   subscriber,
   subscriberToken,
@@ -97,6 +106,8 @@ export default function HotspotModal({
   const isInteractiveVideoHotspot =
     hotspot?.kind === 'interactive_video' || hotspot?.kind === 'spoke_video';
   const isMatchingHotspot = hotspot?.kind === 'matching';
+  const isDictationHotspot = hotspot?.kind === 'dictation';
+  const isPronunciationHotspot = hotspot?.kind === 'pronunciation';
   const isLessonLinkedHotspot =
     isInteractiveVideoHotspot || isImageHomeworkHotspot || isAudioHomeworkHotspot;
   const matchedVideoLesson = useMemo(() => {
@@ -126,10 +137,40 @@ export default function HotspotModal({
     [hotspot?.exercise?.url]
   );
 
+  const matchedDictationEntry = useMemo(() => {
+    if (!isDictationHotspot) return null;
+    const subjId = (hotspot?.dictationSubjectId || '').trim();
+    const exNum = Number(hotspot?.dictationExerciseNumber || 0);
+    const subj =
+      dictationSubjects.find((s) => s.id === subjId || s.subjectName === subjId) ||
+      dictationSubjects[0];
+    if (!subj) return null;
+    const ex =
+      subj.exercises.find((e) => Number(e.exerciseNumber) === exNum) ||
+      subj.exercises[0];
+    return ex ? { subject: subj, exercise: ex } : null;
+  }, [isDictationHotspot, hotspot?.dictationSubjectId, hotspot?.dictationExerciseNumber, dictationSubjects]);
+
+  const matchedPronunciationEntry = useMemo(() => {
+    if (!isPronunciationHotspot) return null;
+    const subjId = (hotspot?.pronunciationSubjectId || '').trim();
+    const cardNum = Number(hotspot?.pronunciationCardNumber || 0);
+    const subj =
+      pronunciationSubjects.find((s) => s.id === subjId || s.subjectName === subjId) ||
+      pronunciationSubjects[0];
+    if (!subj) return null;
+    const card =
+      subj.cards.find((c) => Number(c.cardNumber) === cardNum) ||
+      subj.cards[0];
+    return card ? { subject: subj, card } : null;
+  }, [isPronunciationHotspot, hotspot?.pronunciationSubjectId, hotspot?.pronunciationCardNumber, pronunciationSubjects]);
+
   const hasNonGlbMedia = Boolean(
     hotspot &&
       !isLessonLinkedHotspot &&
       !isMatchingHotspot &&
+      !isDictationHotspot &&
+      !isPronunciationHotspot &&
       (images.length > 0 ||
         resolvedVideo ||
         resolvedAudio ||
@@ -450,6 +491,118 @@ export default function HotspotModal({
                 </p>
                 <p className="text-xs text-slate-500 max-w-sm">
                   يمكن للمشرف إضافة التمارين من تبويب «مطابقة الكلمات» ثم اختيار التمرين في محرر التفاعلات.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // DICTATION & REORDERING EXERCISE MODAL
+  if (isDictationHotspot) {
+    return (
+      <div
+        dir="rtl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hotspot-modal-title"
+        className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 sm:p-4 overscroll-contain"
+      >
+        <div className="flex flex-col flex-1 min-h-0 max-w-4xl w-full mx-auto bg-slate-50 sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
+          <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <Keyboard className="w-4 h-4 text-indigo-600 shrink-0" />
+              <h2
+                id="hotspot-modal-title"
+                className="text-sm sm:text-base font-bold text-slate-900 truncate"
+              >
+                {hotspot.title}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
+            {matchedDictationEntry ? (
+              <DictationArena
+                subject={matchedDictationEntry.subject}
+                exercise={matchedDictationEntry.exercise}
+                subscriber={subscriber}
+                subscriberToken={subscriberToken}
+                adminToken={adminToken}
+              />
+            ) : (
+              <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
+                <Keyboard className="w-10 h-10 text-slate-300" />
+                <p className="text-sm font-bold text-slate-800">
+                  لم يُربَط تمرين إملاء وترتيب بهذه النقطة بعد
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  يمكن للمشرف إضافة التمارين من تبويب «الإملاء والترتيب» ثم اختيار التمرين في محرر التفاعلات.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // PRONUNCIATION & VOCABULARY CARD MODAL
+  if (isPronunciationHotspot) {
+    return (
+      <div
+        dir="rtl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hotspot-modal-title"
+        className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 sm:p-4 overscroll-contain"
+      >
+        <div className="flex flex-col flex-1 min-h-0 max-w-3xl w-full mx-auto bg-slate-50 sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
+          <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <Mic className="w-4 h-4 text-teal-600 shrink-0" />
+              <h2
+                id="hotspot-modal-title"
+                className="text-sm sm:text-base font-bold text-slate-900 truncate"
+              >
+                {hotspot.title}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
+            {matchedPronunciationEntry ? (
+              <PronunciationArena
+                subject={matchedPronunciationEntry.subject}
+                card={matchedPronunciationEntry.card}
+                subscriber={subscriber}
+                subscriberToken={subscriberToken}
+                adminToken={adminToken}
+              />
+            ) : (
+              <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
+                <Mic className="w-10 h-10 text-slate-300" />
+                <p className="text-sm font-bold text-slate-800">
+                  لم تُربَط بطاقة نطق ومفردات بهذه النقطة بعد
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  يمكن للمشرف إضافة البطاقات من تبويب «النطق والمفردات» ثم اختيار البطاقة في محرر التفاعلات.
                 </p>
               </div>
             )}

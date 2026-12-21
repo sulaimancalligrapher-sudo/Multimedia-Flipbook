@@ -12,8 +12,10 @@ import {
   Film,
   Globe,
   KeyRound,
+  Keyboard,
   Layers,
   Lock,
+  Mic,
   Pencil,
   Plus,
   Puzzle,
@@ -32,9 +34,11 @@ import {
 import type {
   BookSummary,
   CourseScheduleData,
+  DictationLessonSubject,
   FlipbookConfig,
   HotspotItem,
   MatchingLessonSubject,
+  PronunciationLessonSubject,
   ReadingDirection,
   SiteSettings,
   SocialIconKey,
@@ -65,7 +69,9 @@ import {
   uploadMediaToDrive,
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
+import { fetchDictationSubjects } from '../utils/dictationClient';
 import { fetchMatchingSubjects } from '../utils/matchingClient';
+import { fetchPronunciationSubjects } from '../utils/pronunciationClient';
 import {
   PROGRAM_COLOR_META,
   buildProgramBookMap,
@@ -79,10 +85,12 @@ import {
 import { fetchCourseSchedule } from '../utils/scheduleClient';
 import { fetchVideoLessons } from '../utils/videoClient';
 import AiUsageMonitorPanel from './AiUsageMonitorPanel';
+import DictationAdminTab from './DictationAdminTab';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
 import MatchingAdminTab from './MatchingAdminTab';
 import ProgramsScheduleAdminTab from './ProgramsScheduleAdminTab';
+import PronunciationAdminTab from './PronunciationAdminTab';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
 import SubscribersAdminTab from './SubscribersAdminTab';
@@ -151,7 +159,7 @@ interface AdminWorkspaceProps {
   onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'telegram' | 'ai' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'telegram' | 'ai' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -218,6 +226,8 @@ export default function AdminWorkspace({
   const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
   const [matchingSubjects, setMatchingSubjects] = useState<MatchingLessonSubject[]>([]);
+  const [dictationSubjects, setDictationSubjects] = useState<DictationLessonSubject[]>([]);
+  const [pronunciationSubjects, setPronunciationSubjects] = useState<PronunciationLessonSubject[]>([]);
   const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
   const [pdfCheckResult, setPdfCheckResult] = useState<{
     ok: boolean;
@@ -342,6 +352,20 @@ export default function AdminWorkspace({
       void fetchMatchingSubjects()
         .then((res) => {
           if (res.success) setMatchingSubjects(res.subjects);
+        })
+        .catch(() => {
+          // ignore
+        });
+      void fetchDictationSubjects()
+        .then((res) => {
+          if (res.success) setDictationSubjects(res.subjects);
+        })
+        .catch(() => {
+          // ignore
+        });
+      void fetchPronunciationSubjects()
+        .then((res) => {
+          if (res.success) setPronunciationSubjects(res.subjects);
         })
         .catch(() => {
           // ignore
@@ -1084,6 +1108,30 @@ export default function AdminWorkspace({
             >
               <Puzzle className="w-3.5 h-3.5" />
               <span>مطابقة الكلمات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('dictation'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'dictation'
+                  ? 'border-indigo-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+              <span>الإملاء والترتيب</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('pronunciation'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'pronunciation'
+                  ? 'border-teal-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span>النطق والمفردات</span>
             </button>
             <button
               type="button"
@@ -2007,6 +2055,8 @@ export default function AdminWorkspace({
                 hotspots={activeConfig.hotspots}
                 videoLessons={videoLessons}
                 matchingSubjects={matchingSubjects}
+                dictationSubjects={dictationSubjects}
+                pronunciationSubjects={pronunciationSubjects}
                 onPageChange={setEditorPage}
                 onAddHotspot={(spot) => handleEditorHotspotsChange([...activeConfig.hotspots, spot])}
                 onUpdateHotspot={(updated) =>
@@ -2072,6 +2122,26 @@ export default function AdminWorkspace({
             onSessionExpired={handleSessionExpired}
             onSubjectsUpdated={setMatchingSubjects}
             onUploadMedia={handleUploadMediaFromEditor}
+          />
+        )}
+
+        {/* TAB: DICTATION & REORDERING (كلمات / answers 3) */}
+        {tab === 'dictation' && adminToken && (
+          <DictationAdminTab
+            adminToken={adminToken}
+            onSessionExpired={handleSessionExpired}
+            onSubjectsUpdated={setDictationSubjects}
+            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+          />
+        )}
+
+        {/* TAB: PRONUNCIATION & VOCABULARY (المفردات / answers 1) */}
+        {tab === 'pronunciation' && adminToken && (
+          <PronunciationAdminTab
+            adminToken={adminToken}
+            onSessionExpired={handleSessionExpired}
+            onSubjectsUpdated={setPronunciationSubjects}
+            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
           />
         )}
 
@@ -2562,6 +2632,8 @@ export default function AdminWorkspace({
         hotspot={previewHotspot}
         videoLessons={videoLessons}
         matchingSubjects={matchingSubjects}
+        dictationSubjects={dictationSubjects}
+        pronunciationSubjects={pronunciationSubjects}
         adminToken={adminToken}
         onClose={() => setPreviewHotspot(null)}
       />

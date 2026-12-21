@@ -107,6 +107,37 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
       '<b>تم استلام إجابة تمرين «وصل»</b>\nالمشترك: {studentName}\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code> ({details})\nالتقدم: {progress}',
   },
   {
+    key: 'student_dictation_completed',
+    audience: 'student',
+    labelAr: 'إتمام تمرين الإملاء والترتيب (للمشترك)',
+    descriptionAr: 'تُرسل للمشترك تلقائياً بعد حل تمرين في قسم «الإملاء والترتيب».',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{exerciseNumber}', label: 'رقم التمرين' },
+      { token: '{modeLabel}', label: 'نوع التمرين' },
+      { token: '{score}', label: 'النتيجة' },
+      { token: '{progress}', label: 'التقدم التراكمي' },
+    ],
+    defaultText:
+      '<b>تم استلام إجابة تمرين الإملاء والترتيب</b>\nالمشترك: {studentName}\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber} — {modeLabel})\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  },
+  {
+    key: 'student_pronunciation_submitted',
+    audience: 'student',
+    labelAr: 'تأكيد استلام تسجيل النطق (للمشترك)',
+    descriptionAr: 'تُرسل للمشترك فور إرسال تسجيله في قسم «النطق والمفردات».',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{word}', label: 'الكلمة' },
+    ],
+    defaultText:
+      '<b>تم استلام تسجيل النطق بنجاح</b>\nشكراً لك يا {studentName}!\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nوصل التسجيل للمعلم بنجاح.',
+  },
+  {
     key: 'student_homework_graded',
     audience: 'student',
     labelAr: 'إشعار تصحيح الواجب للمشترك',
@@ -184,6 +215,41 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     ],
     defaultText:
       '<b>إجابة تمرين «وصل»</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code> ({details})\nالتقدم: {progress}',
+  },
+  {
+    key: 'admin_dictation_completed',
+    audience: 'admin',
+    labelAr: 'إتمام تمرين الإملاء والترتيب (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة فور حل المشترك لأي تمرين إملاء أو ترتيب.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{exerciseNumber}', label: 'رقم التمرين' },
+      { token: '{modeLabel}', label: 'نوع التمرين' },
+      { token: '{score}', label: 'النتيجة' },
+      { token: '{studentAnswer}', label: 'إجابة المشترك' },
+      { token: '{progress}', label: 'التقدم التراكمي' },
+    ],
+    defaultText:
+      '<b>إجابة تمرين إملاء وترتيب</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber} — {modeLabel})\nالإجابة: {studentAnswer}\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  },
+  {
+    key: 'admin_pronunciation_submitted',
+    audience: 'admin',
+    labelAr: 'وصول تسجيل نطق مع الملف الصوتي (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة مع إرفاق ملف النطق الصوتي مباشرة داخل تيليغرام.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{word}', label: 'الكلمة' },
+      { token: '{fileUrl}', label: 'رابط Drive الاحتياطي' },
+    ],
+    defaultText:
+      '<b>تسجيل نطق جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nالرابط: {fileUrl}',
   },
   {
     key: 'admin_homework_submitted',

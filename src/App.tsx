@@ -52,7 +52,9 @@ import {
   fetchSubscriberSession,
   loginSubscriber,
 } from './utils/sheetsClient';
+import { fetchDictationSubjects } from './utils/dictationClient';
 import { fetchMatchingSubjects } from './utils/matchingClient';
+import { fetchPronunciationSubjects } from './utils/pronunciationClient';
 import { fetchTelegramPublicInfo } from './utils/telegramClient';
 import { fetchVideoLessons } from './utils/videoClient';
 
@@ -147,6 +149,8 @@ export default function App() {
   const [subscriberError, setSubscriberError] = useState<string | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
   const [matchingSubjects, setMatchingSubjects] = useState<import('./types/flipbook').MatchingLessonSubject[]>([]);
+  const [dictationSubjects, setDictationSubjects] = useState<import('./types/flipbook').DictationLessonSubject[]>([]);
+  const [pronunciationSubjects, setPronunciationSubjects] = useState<import('./types/flipbook').PronunciationLessonSubject[]>([]);
   const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
   const [telegramPublicInfo, setTelegramPublicInfo] = useState<TelegramPublicInfo | null>(null);
 
@@ -398,6 +402,12 @@ export default function App() {
           fetchMatchingSubjects().then((matchRes) => {
             if (matchRes.success) setMatchingSubjects(matchRes.subjects);
           }),
+          fetchDictationSubjects().then((dictRes) => {
+            if (dictRes.success) setDictationSubjects(dictRes.subjects);
+          }),
+          fetchPronunciationSubjects().then((pronRes) => {
+            if (pronRes.success) setPronunciationSubjects(pronRes.subjects);
+          }),
           fetchCourseSchedule().then((schedRes) => {
             if (schedRes.success && schedRes.schedule) setCourseSchedule(schedRes.schedule);
           }),
@@ -458,6 +468,16 @@ export default function App() {
           fetchMatchingSubjects().then((matchRes) => {
             if (active && matchRes.success) {
               setMatchingSubjects(matchRes.subjects);
+            }
+          }),
+          fetchDictationSubjects().then((dictRes) => {
+            if (active && dictRes.success) {
+              setDictationSubjects(dictRes.subjects);
+            }
+          }),
+          fetchPronunciationSubjects().then((pronRes) => {
+            if (active && pronRes.success) {
+              setPronunciationSubjects(pronRes.subjects);
             }
           }),
           fetchCourseSchedule().then((schedRes) => {
@@ -1163,6 +1183,8 @@ export default function App() {
         hotspot={activeHotspot}
         videoLessons={videoLessons}
         matchingSubjects={matchingSubjects}
+        dictationSubjects={dictationSubjects}
+        pronunciationSubjects={pronunciationSubjects}
         courseSchedule={courseSchedule}
         subscriber={subscriber}
         subscriberToken={subscriberToken}

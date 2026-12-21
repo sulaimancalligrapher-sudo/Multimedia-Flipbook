@@ -1,0 +1,481 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  HelpCircle,
+  Keyboard,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Volume2,
+  XCircle,
+} from 'lucide-react';
+import type {
+  DictationExercise,
+  DictationHistoryItem,
+  DictationLessonSubject,
+  SubscriberProfile,
+} from '../types/flipbook';
+import {
+  computeDictationScore,
+  fetchDictationHistory,
+  getDictationModeLabel,
+  splitDictationTokens,
+  submitDictationAnswerOnServer,
+} from '../utils/dictationClient';
+import { resolveAudioUrl } from '../utils/mediaLinks';
+
+interface DictationArenaProps {
+  subject: DictationLessonSubject;
+  exercise: DictationExercise;
+  subscriber?: SubscriberProfile | null;
+  subscriberToken?: string | null;
+  adminToken?: string | null;
+}
+
+interface TokenTile {
+  id: string;
+  label: string;
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export default function DictationArena({
+  subject,
+  exercise,
+  subscriber,
+  subscriberToken,
+  adminToken,
+}: DictationArenaProps) {
+  const initialTokens = useMemo<TokenTile[]>(() => {
+    const parts = splitDictationTokens(exercise.targetText, exercise.mode);
+    const tiles = parts.map((label, idx) => ({ id: `${idx}-${label}`, label }));
+    if (tiles.length <= 1) return tiles;
+    const shuffled = shuffleArray(tiles);
+    const isSame = shuffled.every((t, i) => t.label === tiles[i].label);
+    return isSame ? [...shuffled.slice(1), shuffled[0]] : shuffled;
+  }, [exercise.targetText, exercise.mode, exercise.id]);
+
+  const [pool, setPool] = useState<TokenTile[]>(initialTokens);
+  const [selected, setSelected] = useState<TokenTile[]>([]);
+  const [typedAnswer, setTypedAnswer] = useState('');
+  const [showHint, setShowHint] = useState(false);
+  const [playingAudio, setPlayingAudio] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [attemptsUsed, setAttemptsUsed] = useState(0);
+  const [history, setHistory] = useState<DictationHistoryItem[]>([]);
+  const [result, setResult] = useState<{
+    percentage: number;
+    isExact: boolean;
+    studentAnswer: string;
+    savedMessage?: string;
+    error?: string;
+  } | null>(null);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    setPool(initialTokens);
+    setSelected([]);
+    setTypedAnswer('');
+    setShowHint(false);
+    setResult(null);
+    setAttemptsUsed(0);
+  }, [initialTokens, exercise.exerciseNumber]);
+
+  useEffect(() => {
+    const token = subscriberToken || adminToken;
+    if (!token) return;
+    let active = true;
+    void fetchDictationHistory(token, subscriber?.id).then((res) => {
+      if (!active || !res.success) return;
+      setHistory(res.history);
+    });
+    return () => {
+      active = false;
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, [subscriberToken, adminToken, subscriber?.id]);
+
+  const previousForThis = useMemo(
+    () =>
+      history.filter(
+        (h) =>
+          h.subjectName.trim() === subject.subjectName.trim() &&
+          Number(h.exerciseNumber) === Number(exercise.exerciseNumber)
+      ),
+    [history, subject.subjectName, exercise.exerciseNumber]
+  );
+
+  const maxAllowed =
+    exercise.allowRetry === false
+      ? 1
+      : exercise.maxRetries < 0
+        ? Infinity
+        : Math.max(1, Number(exercise.maxRetries || 3));
+  const canSubmit = attemptsUsed < maxAllowed;
+
+  const currentAnswerText = useMemo(() => {
+    if (exercise.mode === 'type_dictation') return typedAnswer.trim();
+    if (exercise.mode === 'arrange_letters') return selected.map((t) => t.label).join('');
+    return selected.map((t) => t.label).join(' ');
+  }, [exercise.mode, typedAnswer, selected]);
+
+  const handlePlayAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+      setPlayingAudio(false);
+    }
+    const resolved = exercise.audioUrl ? resolveAudioUrl(exercise.audioUrl) : '';
+    if (resolved) {
+      const a = new Audio(resolved);
+      audioRef.current = a;
+      a.onended = () => setPlayingAudio(false);
+      a.onerror = () => setPlayingAudio(false);
+      a.play()
+        .then(() => setPlayingAudio(true))
+        .catch(() => setPlayingAudio(false));
+      return;
+    }
+    // Browser SpeechSynthesis fallback for Arabic word/sentence dictation
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(exercise.targetText);
+      utter.lang = 'ar-SA';
+      utter.rate = 0.85;
+      utter.onstart = () => setPlayingAudio(true);
+      utter.onend = () => setPlayingAudio(false);
+      utter.onerror = () => setPlayingAudio(false);
+      window.speechSynthesis.speak(utter);
+    }
+  }, [exercise.audioUrl, exercise.targetText]);
+
+  const handleReset = () => {
+    setPool(shuffleArray(initialTokens));
+    setSelected([]);
+    setTypedAnswer('');
+    setResult(null);
+  };
+
+  const handleCheckAndSubmit = async () => {
+    if (!currentAnswerText || submitting || !canSubmit) return;
+    const score = computeDictationScore(
+      currentAnswerText,
+      exercise.targetText,
+      exercise.mode,
+      exercise.ignoreDiacritics
+    );
+    setSubmitting(true);
+    try {
+      let savedMessage: string | undefined;
+      let error: string | undefined;
+
+      if (subscriberToken) {
+        const totalInSubject = Math.max(1, subject.exercises.length);
+        const otherExercises = new Map<number, number>();
+        history
+          .filter(
+            (h) =>
+              h.subjectName.trim() === subject.subjectName.trim() &&
+              Number(h.exerciseNumber) !== Number(exercise.exerciseNumber)
+          )
+          .forEach((h) => {
+            const exN = Number(h.exerciseNumber);
+            const prev = otherExercises.get(exN) ?? -1;
+            if (h.percentage > prev) otherExercises.set(exN, h.percentage);
+          });
+        const allScores = [...Array.from(otherExercises.values()), score.percentage];
+        const overallPercentage = Math.round(
+          allScores.reduce((acc, v) => acc + v, 0) / Math.max(1, allScores.length)
+        );
+        const completedCount = otherExercises.size + 1;
+
+        const res = await submitDictationAnswerOnServer(subscriberToken, {
+          subjectName: subject.subjectName,
+          exerciseNumber: exercise.exerciseNumber,
+          targetText: exercise.targetText,
+          studentAnswer: currentAnswerText,
+          percentage: score.percentage,
+          mode: exercise.mode,
+          modeLabel: getDictationModeLabel(exercise.mode),
+          completedCountInSubject: completedCount,
+          totalExercisesInSubject: totalInSubject,
+          overallPercentage,
+        });
+
+        if (res.success) {
+          savedMessage = 'تم حفظ إجابتك في ورقة answers 3 بنجاح!';
+          setAttemptsUsed((prev) => prev + 1);
+          setHistory((prev) => [
+            {
+              studentId: subscriber?.id || '',
+              studentName: subscriber?.name || '',
+              subjectName: subject.subjectName,
+              exerciseNumber: exercise.exerciseNumber,
+              percentage: score.percentage,
+              studentAnswer: currentAnswerText,
+              targetText: exercise.targetText,
+              mode: getDictationModeLabel(exercise.mode),
+              completionStatus: res.completionStatus || `${completedCount} من ${totalInSubject}`,
+              updatedAt: new Date().toISOString(),
+            },
+            ...prev,
+          ]);
+        } else {
+          error = res.error || 'تعذر حفظ النتيجة في الشيت.';
+        }
+      } else {
+        setAttemptsUsed((prev) => prev + 1);
+        savedMessage = 'وضع المعاينة: سجّل دخولك كمشترك لحفظ نتيجتك في الشيت.';
+      }
+
+      setResult({
+        percentage: score.percentage,
+        isExact: score.isExact,
+        studentAnswer: currentAnswerText,
+        savedMessage,
+        error,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div dir="rtl" className="max-w-3xl mx-auto p-4 sm:p-6 space-y-5">
+      {/* Header Card */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
+              <Keyboard className="w-3.5 h-3.5" />
+              <span>{getDictationModeLabel(exercise.mode)}</span>
+            </span>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-2">
+              {exercise.questionText ||
+                (exercise.mode === 'type_dictation'
+                  ? 'استمع ثم اكتب ما سمعته بدقة'
+                  : 'رتّب البطاقات لتكوين الإجابة الصحيحة')}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              الموضوع: {subject.subjectName} — تمرين #{exercise.exerciseNumber}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePlayAudio}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0"
+          >
+            <Volume2 className={`w-4 h-4 ${playingAudio ? 'animate-pulse' : ''}`} />
+            <span>{playingAudio ? 'جارٍ النطق...' : 'استمع للكلمة / الجملة'}</span>
+          </button>
+        </div>
+
+        {exercise.hint && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowHint((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-indigo-700 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>{showHint ? 'إخفاء التلميح' : 'عرض تلميح'}</span>
+            </button>
+            {showHint && (
+              <p className="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                {exercise.hint}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Interactive Area */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        {exercise.mode === 'type_dictation' ? (
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-slate-700">
+              اكتب الإجابة هنا:
+            </label>
+            <textarea
+              rows={3}
+              value={typedAnswer}
+              onChange={(e) => {
+                setTypedAnswer(e.target.value);
+                if (result) setResult(null);
+              }}
+              placeholder="استمع أولاً ثم اكتب الجملة أو الكلمة..."
+              className="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-indigo-600 focus:outline-none text-base font-semibold leading-relaxed bg-slate-50"
+            />
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Answer Slots */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700">إجابتك بالترتيب:</span>
+                {selected.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>إعادة الترتيب</span>
+                  </button>
+                )}
+              </div>
+              <div className="min-h-[76px] p-3 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 flex flex-wrap gap-2 items-center">
+                {selected.length === 0 ? (
+                  <span className="text-xs text-slate-400">
+                    اضغط على البطاقات بالأسفل لوضعها هنا بالترتيب الصحيح...
+                  </span>
+                ) : (
+                  selected.map((tile) => (
+                    <button
+                      key={tile.id}
+                      type="button"
+                      onClick={() => {
+                        setSelected((prev) => prev.filter((t) => t.id !== tile.id));
+                        setPool((prev) => [...prev, tile]);
+                        if (result) setResult(null);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-sm sm:text-base font-bold shadow-xs hover:bg-indigo-700 transition-colors cursor-pointer"
+                    >
+                      {tile.label}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Shuffled Pool */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-bold text-slate-700">البطاقات المتاحة:</span>
+              <div className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap gap-2 items-center">
+                {pool.length === 0 ? (
+                  <span className="text-xs text-emerald-700 font-semibold">
+                    تم استخدام كل البطاقات — اضغط «تحقق وإرسال».
+                  </span>
+                ) : (
+                  pool.map((tile) => (
+                    <button
+                      key={tile.id}
+                      type="button"
+                      onClick={() => {
+                        setPool((prev) => prev.filter((t) => t.id !== tile.id));
+                        setSelected((prev) => [...prev, tile]);
+                        if (result) setResult(null);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-900 text-sm sm:text-base font-bold hover:border-indigo-500 hover:bg-indigo-50 transition-colors cursor-pointer shadow-2xs"
+                    >
+                      {tile.label}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <div className="text-[11px] text-slate-500 tabular-nums">
+            {Number.isFinite(maxAllowed)
+              ? `المحاولات المستخدمة: ${attemptsUsed} من ${maxAllowed}`
+              : `محاولات غير محدودة (تم إرسال ${attemptsUsed})`}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>مسح</span>
+            </button>
+            <button
+              type="button"
+              disabled={!currentAnswerText || submitting || !canSubmit}
+              onClick={() => void handleCheckAndSubmit()}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{submitting ? 'جارٍ الحفظ...' : 'تحقق وإرسال'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Result Banner */}
+      {result && (
+        <div
+          className={`rounded-2xl border p-4 space-y-2 ${
+            result.percentage >= 90
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+              : result.percentage >= 50
+                ? 'bg-amber-50 border-amber-200 text-amber-950'
+                : 'bg-rose-50 border-rose-200 text-rose-950'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-sm">
+              {result.percentage >= 90 ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+              ) : (
+                <XCircle className="w-5 h-5 text-rose-600" />
+              )}
+              <span>
+                {result.isExact
+                  ? 'إجابة صحيحة تماماً!'
+                  : result.percentage >= 70
+                    ? 'إجابة قريبة جداً!'
+                    : 'حاول مرة أخرى لمطابقة الإجابة الصحيحة'}
+              </span>
+            </div>
+            <span className="text-lg font-extrabold tabular-nums">{result.percentage}%</span>
+          </div>
+          {!result.isExact && (
+            <div className="text-xs opacity-90">
+              <span className="font-semibold">الإجابة الصحيحة: </span>
+              <span className="font-bold">{exercise.targetText}</span>
+            </div>
+          )}
+          {result.savedMessage && (
+            <p className="text-[11px] font-semibold opacity-85">{result.savedMessage}</p>
+          )}
+          {result.error && <p className="text-[11px] font-bold text-rose-700">{result.error}</p>}
+        </div>
+      )}
+
+      {/* Previous Attempts */}
+      {previousForThis.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+          <h4 className="text-xs font-bold text-slate-700">محاولاتك السابقة لهذا التمرين</h4>
+          <div className="space-y-1.5">
+            {previousForThis.slice(0, 5).map((item, idx) => (
+              <div
+                key={`${item.updatedAt}-${idx}`}
+                className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-100 rounded-xl px-3 py-2"
+              >
+                <span className="text-slate-700 truncate">{item.studentAnswer || '—'}</span>
+                <span className="font-bold tabular-nums text-indigo-700">{item.percentage}%</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

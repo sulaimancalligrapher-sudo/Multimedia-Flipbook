@@ -11,6 +11,8 @@ export type HotspotKind =
   | 'image_homework'
   | 'audio_homework'
   | 'matching'
+  | 'dictation'
+  | 'pronunciation'
   | 'spoke_video';
 
 export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';
@@ -62,6 +64,10 @@ export interface HotspotItem {
   videoLessonId?: string;
   matchingSubjectId?: string;
   matchingExerciseNumber?: number;
+  dictationSubjectId?: string;
+  dictationExerciseNumber?: number;
+  pronunciationSubjectId?: string;
+  pronunciationCardNumber?: number;
   audioUrl?: string;
   model3dUrl?: string;
   exercise?: SpokeExerciseLink;
@@ -420,11 +426,15 @@ export type TelegramTemplateKey =
   | 'student_image_received'
   | 'student_audio_received'
   | 'student_matching_completed'
+  | 'student_dictation_completed'
+  | 'student_pronunciation_submitted'
   | 'student_homework_graded'
   | 'admin_video_completed'
   | 'admin_image_submitted'
   | 'admin_audio_submitted'
   | 'admin_matching_completed'
+  | 'admin_dictation_completed'
+  | 'admin_pronunciation_submitted'
   | 'admin_homework_submitted';
 
 export interface TelegramTemplateEntry {
@@ -454,4 +464,71 @@ export interface TelegramStudentLink {
   enabled: boolean;
   linkedAt?: string;
   updatedAt?: string;
+}
+
+/** Dictation & Reordering Module (standalone: كلمات / answers 3) */
+export type DictationExerciseMode = 'arrange_words' | 'arrange_letters' | 'type_dictation';
+
+export interface DictationExercise {
+  id: string;
+  exerciseNumber: number;
+  questionText: string;
+  targetText: string;
+  audioUrl?: string;
+  hint?: string;
+  mode: DictationExerciseMode;
+  ignoreDiacritics: boolean;
+  allowRetry: boolean;
+  maxRetries: number; // -1 = unlimited, 0 = locked, >0 = max attempts
+}
+
+export interface DictationLessonSubject {
+  id: string;
+  subjectName: string;
+  exercises: DictationExercise[];
+}
+
+export interface DictationHistoryItem {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  exerciseNumber: number;
+  percentage: number;
+  studentAnswer: string;
+  targetText: string;
+  mode: string;
+  completionStatus: string;
+  updatedAt: string;
+}
+
+/** Pronunciation & Vocabulary Module (standalone: المفردات / answers 1) */
+export interface PronunciationCard {
+  id: string;
+  cardNumber: number;
+  word: string;
+  meaning?: string;
+  exampleSentence?: string;
+  imageUrl?: string;
+  audioUrl?: string;
+  notes?: string;
+  maxRecordingSeconds: number;
+}
+
+export interface PronunciationLessonSubject {
+  id: string;
+  subjectName: string;
+  cards: PronunciationCard[];
+}
+
+export interface PronunciationHistoryItem {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  cardNumber: number;
+  word: string;
+  audioLink: string;
+  selfScore: number;
+  status: string;
+  notes?: string;
+  updatedAt: string;
 }
