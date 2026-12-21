@@ -7,6 +7,7 @@ import {
   Layers,
   LogOut,
   Search,
+  Send,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import type {
   ScheduleLessonRef,
   SiteSettings,
   SubscriberProfile,
+  TelegramPublicInfo,
   VideoLesson,
 } from '../types/flipbook';
 import { evaluateBookAccessForSubscriber } from '../utils/courseSchedule';
@@ -32,6 +34,7 @@ interface LibraryViewProps {
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   courseSchedule?: CourseScheduleData | null;
+  telegramPublicInfo?: TelegramPublicInfo | null;
   videoLessons?: VideoLesson[];
   matchingSubjects?: MatchingLessonSubject[];
   subscriberName?: string;
@@ -132,6 +135,7 @@ export default function LibraryView({
   subscriber,
   subscriberToken,
   courseSchedule,
+  telegramPublicInfo,
   videoLessons = [],
   matchingSubjects = [],
   subscriberName,
@@ -224,6 +228,18 @@ export default function LibraryView({
                 <Calendar className="w-3.5 h-3.5" />
                 <span>تقويم دروسي</span>
               </button>
+            )}
+            {subscriber && telegramPublicInfo?.enabled && telegramPublicInfo.botUsername && (
+              <a
+                href={`https://t.me/${encodeURIComponent(telegramPublicInfo.botUsername.replace(/^@/, ''))}?start=${encodeURIComponent(subscriber.id)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="ربط حسابك في تيليغرام لاستلام التنبيهات والدرجات"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 text-xs font-bold transition-colors shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">ربط تيليغرام</span>
+              </a>
             )}
             {subscriberName && (
               <div className="hidden md:flex flex-col items-end leading-tight max-w-[180px]">

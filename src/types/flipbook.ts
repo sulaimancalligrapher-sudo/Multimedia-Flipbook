@@ -412,3 +412,38 @@ export interface CourseScheduleData {
   settings: CourseScheduleSettings;
 }
 
+export type TelegramTemplateKey =
+  | 'student_welcome'
+  | 'student_id_not_found'
+  | 'student_disabled'
+  | 'student_homework_graded'
+  | 'admin_homework_submitted';
+
+export interface TelegramTemplateEntry {
+  enabled: boolean;
+  text: string;
+}
+
+export interface TelegramConfig {
+  enabled: boolean;
+  botToken: string;
+  botUsername: string;
+  adminChatId: string;
+  webhookUrl: string;
+  templates: Record<TelegramTemplateKey, TelegramTemplateEntry>;
+}
+
+export interface TelegramPublicInfo {
+  enabled: boolean;
+  botUsername: string;
+}
+
+export interface TelegramStudentLink {
+  studentId: string;
+  studentName: string;
+  chatId: string;
+  telegramUsername?: string;
+  enabled: boolean;
+  linkedAt?: string;
+  updatedAt?: string;
+}

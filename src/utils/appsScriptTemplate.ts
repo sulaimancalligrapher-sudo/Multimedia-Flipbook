@@ -41,6 +41,11 @@ const MATCHING_SHEET = 'وصل';
 const MATCHING_ANSWERS_SHEET = 'answers 2';
 const SCHEDULE_GROUPS_SHEET = 'مجموعات_الجدول';
 const SCHEDULE_DAYS_SHEET = 'الجدول_اليومي';
+const TELEGRAM_CONFIG_SHEET = 'تيليغرام_الإعدادات';
+const TELEGRAM_USERS_SHEET = 'تيليغرام_الطلاب';
+
+const TELEGRAM_CONFIG_HEADERS = ['key', 'value', 'updatedAt'];
+const TELEGRAM_USERS_HEADERS = ['studentId', 'studentName', 'chatId', 'telegramUsername', 'enabled', 'linkedAt', 'updatedAt'];
 
 const SETTINGS_HEADERS = ['key', 'value', 'updatedAt'];
 const SETTINGS_AI_HEADERS = ['aiDateKey', 'aiConfigJson', 'aiDailyJson', 'aiSyncedAt']; // Columns D:G
@@ -120,7 +125,7 @@ function parseRetryLimitSettingGS(rawStr) {
   if (s.indexOf('غير محدود') !== -1 || s.indexOf('مفتوح') !== -1 || s.indexOf('unlimited') !== -1) {
     return { allowRetry: true, maxRetries: -1 };
   }
-  const m = s.match(/(?:إعادة|اعادة|محاولات|retry)\s*[:=]?\s*(\d+)/);
+  const m = s.match(/(?:إعادة|اعادة|محاولات|retry)\\s*[:=]?\\s*(\\d+)/);
   if (m) {
     const n = parseInt(m[1], 10);
     if (!isNaN(n)) return { allowRetry: n > 0, maxRetries: Math.max(0, n) };
@@ -189,7 +194,7 @@ function readAllMatchingSubjectsGS(ss) {
           sStr.indexOf('فك ذكي') !== -1 ||
           sStr.indexOf('تبديل الإجابة') !== -1;
         const parsedR = parseRetryLimitSettingGS(sStr);
-        const durMatch = sStr.match(/(\d+)\s*ثوان/);
+        const durMatch = sStr.match(/(\\d+)\\s*ثوان/);
         const durationSeconds = durMatch ? parseInt(durMatch[1], 10) : 4;
         exercises.push({
           id: 'ex-' + exNum,
@@ -237,7 +242,7 @@ function readAllMatchingAnswersGS(ss, filterStudent) {
       const formula = String(row[c] || '').trim();
       if (!formula) continue;
       const exNum = c - 4; // col 6 (idx 5) => تمرين 1
-      const pctMatch = formula.match(/=\s*(\d+(?:\.\d+)?)\s*%/);
+      const pctMatch = formula.match(/=\\s*(\\d+(?:\\.\\d+)?)\\s*%/);
       const percentage = pctMatch ? Math.round(Number(pctMatch[1])) : 0;
       out.push({
         studentId: sId,
@@ -296,7 +301,7 @@ function formatScheduleDateISO(raw, tz) {
     return Utilities.formatDate(raw, tz || 'Asia/Riyadh', 'yyyy-MM-dd');
   }
   const s = String(raw).trim();
-  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  const m = s.match(/^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})/);
   if (m) {
     return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
   }
@@ -462,6 +467,196 @@ function writeCourseScheduleGS(ss, payload) {
     dValues.push(['__SETTINGS__', '', '', '', '', '', settingsJson, '', '', '', '', '', '', '']);
   }
   dSheet.getRange(2, 1, dValues.length, 14).setValues(dValues);
+}
+
+// =========================================================================
+// Telegram Notifications & Bot Linking (تيليغرام_الإعدادات & تيليغرام_الطلاب)
+// =========================================================================
+function readTelegramConfigGS(ss) {
+  const sheet = ensureSheet(ss, TELEGRAM_CONFIG_SHEET, TELEGRAM_CONFIG_HEADERS);
+  const rows = readSheetObjects(sheet);
+  const map = {};
+  rows.forEach(function (r) {
+    if (r.key) map[String(r.key).trim()] = r.value;
+  });
+  return {
+    enabled: map.enabled === true || String(map.enabled || '').toLowerCase() === 'true',
+    botToken: String(map.botToken || '').trim(),
+    botUsername: String(map.botUsername || '').trim().replace(/^@/, ''),
+    adminChatId: String(map.adminChatId || '').trim(),
+    webhookUrl: String(map.webhookUrl || '').trim(),
+    templates: parseJsonSafe(map.templatesJson, {})
+  };
+}
+
+function writeTelegramConfigGS(ss, cfg) {
+  const sheet = ensureSheet(ss, TELEGRAM_CONFIG_SHEET, TELEGRAM_CONFIG_HEADERS);
+  const now = new Date().toISOString();
+  const entries = [
+    ['enabled', cfg.enabled ? 'true' : 'false', now],
+    ['botToken', String(cfg.botToken || '').trim(), now],
+    ['botUsername', String(cfg.botUsername || '').trim().replace(/^@/, ''), now],
+    ['adminChatId', String(cfg.adminChatId || '').trim(), now],
+    ['webhookUrl', String(cfg.webhookUrl || '').trim(), now],
+    ['templatesJson', JSON.stringify(cfg.templates || {}), now]
+  ];
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).clearContent();
+  }
+  sheet.getRange(2, 1, entries.length, 3).setValues(entries);
+  return readTelegramConfigGS(ss);
+}
+
+function readTelegramUsersGS(ss) {
+  const sheet = ensureSheet(ss, TELEGRAM_USERS_SHEET, TELEGRAM_USERS_HEADERS);
+  return readSheetObjects(sheet).map(function (r) {
+    const enabledRaw = r.enabled;
+    const isEnabled = enabledRaw === undefined || enabledRaw === '' ? true : (enabledRaw === true || String(enabledRaw).toLowerCase() !== 'false');
+    return {
+      studentId: String(r.studentId || '').trim(),
+      studentName: String(r.studentName || '').trim(),
+      chatId: String(r.chatId || '').trim(),
+      telegramUsername: String(r.telegramUsername || '').trim(),
+      enabled: isEnabled,
+      linkedAt: String(r.linkedAt || '').trim(),
+      updatedAt: String(r.updatedAt || '').trim()
+    };
+  }).filter(function (u) { return u.studentId && u.chatId; });
+}
+
+function sendTelegramApiMessageGS(botToken, chatId, htmlText) {
+  if (!botToken || !chatId || !htmlText) return { ok: false };
+  try {
+    const resp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendMessage', {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({
+        chat_id: String(chatId),
+        text: String(htmlText),
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }),
+      muteHttpExceptions: true
+    });
+    const parsed = parseJsonSafe(resp.getContentText(), {});
+    return { ok: Boolean(parsed && parsed.ok), description: parsed && parsed.description };
+  } catch (err) {
+    return { ok: false, description: String(err) };
+  }
+}
+
+function renderTelegramTemplateGS(cfg, key, fallbackText, vars) {
+  const entry = cfg && cfg.templates && cfg.templates[key];
+  if (entry && entry.enabled === false) return null;
+  let txt = (entry && entry.text) ? String(entry.text) : fallbackText;
+  Object.keys(vars || {}).forEach(function (k) {
+    txt = txt.replace(new RegExp('\\\\{' + k + '\\\\}', 'g'), String(vars[k] || ''));
+  });
+  return txt;
+}
+
+function handleTelegramWebhookUpdateGS(ss, update) {
+  const cfg = readTelegramConfigGS(ss);
+  if (!cfg.enabled || !cfg.botToken) return jsonResponse({ ok: true });
+  const msg = update.message || update.edited_message;
+  if (!msg || !msg.chat || !msg.chat.id) return jsonResponse({ ok: true });
+  const chatId = String(msg.chat.id);
+  const rawText = String(msg.text || '').trim();
+  const tgUsername = msg.from && msg.from.username ? ('@' + String(msg.from.username)) : '';
+
+  let candidateId = '';
+  if (rawText.toLowerCase().indexOf('/start') === 0) {
+    candidateId = rawText.replace(/^\\/start\\s*/i, '').trim();
+    if (!candidateId) {
+      sendTelegramApiMessageGS(cfg.botToken, chatId, 'مرحباً بك! أرسل رقم المشترك (<b>ID</b>) الخاص بك لربط حسابك وتلقي إشعارات الدروس وتصحيح الواجبات.');
+      return jsonResponse({ ok: true });
+    }
+  } else {
+    candidateId = rawText;
+  }
+
+  // Normalize Arabic-Indic digits if user typed them
+  const normId = candidateId
+    .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+    .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+    .trim();
+
+  const regs = readAllRegistrants(ss);
+  const found = regs.find(function (r) {
+    const rid = String(r.id || '').trim()
+      .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+      .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); });
+    return rid && normId && rid.toLowerCase() === normId.toLowerCase();
+  });
+
+  if (!found) {
+    const notFoundText = renderTelegramTemplateGS(
+      cfg,
+      'student_id_not_found',
+      'لم يتم العثور على رقم المشترك (<code>{studentId}</code>). يرجى إرسال رقم الـ ID الصحيح للربط.',
+      { studentId: normId || candidateId }
+    );
+    if (notFoundText) sendTelegramApiMessageGS(cfg.botToken, chatId, notFoundText);
+    return jsonResponse({ ok: true });
+  }
+
+  if (found.status === 'موقوف' || found.status === 'معطّل' || found.status.toLowerCase() === 'disabled') {
+    const disText = renderTelegramTemplateGS(
+      cfg,
+      'student_disabled',
+      'عذراً {studentName}، هذا الحساب معطّل حالياً. يرجى التواصل مع الإدارة.',
+      { studentName: found.name }
+    );
+    if (disText) sendTelegramApiMessageGS(cfg.botToken, chatId, disText);
+    return jsonResponse({ ok: true });
+  }
+
+  const uSheet = ensureSheet(ss, TELEGRAM_USERS_SHEET, TELEGRAM_USERS_HEADERS);
+  const now = new Date().toISOString();
+  upsertRowByKeys(
+    uSheet,
+    TELEGRAM_USERS_HEADERS,
+    [{ header: 'studentId', value: found.id }],
+    {
+      studentId: found.id,
+      studentName: found.name,
+      chatId: chatId,
+      telegramUsername: tgUsername,
+      enabled: 'true',
+      linkedAt: now,
+      updatedAt: now
+    }
+  );
+
+  // Fill TelegramDirectUrl in ID registrants if botUsername is known and column is empty
+  if (cfg.botUsername && !found.telegramDirectUrl) {
+    try {
+      const regSheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+      const regHeaders = regSheet.getRange(1, 1, 1, Math.max(1, regSheet.getLastColumn())).getValues()[0].map(String);
+      const idCol = regHeaders.indexOf('ID');
+      const tgCol = regHeaders.indexOf('TelegramDirectUrl');
+      if (idCol >= 0 && tgCol >= 0) {
+        const vals = regSheet.getDataRange().getValues();
+        for (let i = 1; i < vals.length; i++) {
+          if (String(vals[i][idCol]).trim() === found.id) {
+            regSheet.getRange(i + 1, tgCol + 1).setValue('https://t.me/' + cfg.botUsername + '?start=' + encodeURIComponent(found.id));
+            break;
+          }
+        }
+      }
+    } catch (_err) {
+      // non-fatal
+    }
+  }
+
+  const welcomeText = renderTelegramTemplateGS(
+    cfg,
+    'student_welcome',
+    'مرحباً بك يا <b>{studentName}</b>!\\nتم ربط حسابك بنجاح لتلقي إشعارات الدروس وتصحيحات المعلم.\\nرقم المشترك: <code>{studentId}</code>',
+    { studentName: found.name, studentId: found.id }
+  );
+  if (welcomeText) sendTelegramApiMessageGS(cfg.botToken, chatId, welcomeText);
+  return jsonResponse({ ok: true });
 }
 
 const BOOKS_HEADERS = [
@@ -1013,6 +1208,14 @@ function doGet(e) {
       return jsonResponse(Object.assign({ success: true }, sched));
     }
 
+    // ---- Telegram Config & Linked Users ----
+    if (action === 'getTelegramConfig') {
+      return jsonResponse({ success: true, config: readTelegramConfigGS(ss) });
+    }
+    if (action === 'getTelegramUsers') {
+      return jsonResponse({ success: true, users: readTelegramUsersGS(ss) });
+    }
+
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -1022,11 +1225,17 @@ function doGet(e) {
 function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    // Direct Telegram Bot Webhook updates do not carry ADMIN_SECRET
+    if (body && body.update_id && (body.message || body.edited_message)) {
+      return handleTelegramWebhookUpdateGS(ss, body);
+    }
+
     if (ADMIN_SECRET && String(body.secret || '') !== ADMIN_SECRET) {
       return jsonResponse({ success: false, error: 'كلمة سر المزامنة غير مطابقة (SHEETS_ADMIN_SECRET)' });
     }
 
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
     const action = String(body.action || '');
 
     if (action === 'initSheets') {
@@ -1046,9 +1255,11 @@ function doPost(e) {
       getAnswers2SheetExact(ss);
       getScheduleGroupsSheetExact(ss);
       getScheduleDaysSheetExact(ss);
+      ensureSheet(ss, TELEGRAM_CONFIG_SHEET, TELEGRAM_CONFIG_HEADERS);
+      ensureSheet(ss, TELEGRAM_USERS_SHEET, TELEGRAM_USERS_HEADERS);
       return jsonResponse({
         success: true,
-        message: 'تم تجهيز كل الأوراق بنجاح (Books, Hotspots, Settings مع أعمدة D:G لمراقب الذكاء، ID registrants، فيديو_*، وصل، answers 2، مجموعات_الجدول، الجدول_اليومي بنفس هيكل spoke-2)'
+        message: 'تم تجهيز كل الأوراق بنجاح (بما فيها تيليغرام_الإعدادات وتيليغرام_الطلاب)'
       });
     }
 
@@ -1575,6 +1786,69 @@ function doPost(e) {
         success: true,
         message: 'تم حفظ البرامج والفصول والمجموعات والجدول اليومي في Google Sheets بنجاح!'
       });
+    }
+
+    // ---- Telegram Config & Linked Users CRUD ----
+    if (action === 'saveTelegramConfig') {
+      const saved = writeTelegramConfigGS(ss, body.config || {});
+      return jsonResponse({ success: true, config: saved, message: 'تم حفظ إعدادات تيليغرام بنجاح!' });
+    }
+
+    if (action === 'linkTelegramUser') {
+      const entry = body.entry || {};
+      const sid = String(entry.studentId || '').trim();
+      const sname = String(entry.studentName || '').trim();
+      const cid = String(entry.chatId || '').trim();
+      if (!sid || !cid) {
+        return jsonResponse({ success: false, error: 'رقم المشترك و Chat ID مطلوبان' });
+      }
+      const uSheet = ensureSheet(ss, TELEGRAM_USERS_SHEET, TELEGRAM_USERS_HEADERS);
+      const now = new Date().toISOString();
+      upsertRowByKeys(
+        uSheet,
+        TELEGRAM_USERS_HEADERS,
+        [{ header: 'studentId', value: sid }],
+        {
+          studentId: sid,
+          studentName: sname || sid,
+          chatId: cid,
+          telegramUsername: String(entry.telegramUsername || '').trim(),
+          enabled: 'true',
+          linkedAt: now,
+          updatedAt: now
+        }
+      );
+      return jsonResponse({ success: true, users: readTelegramUsersGS(ss) });
+    }
+
+    if (action === 'toggleTelegramUser') {
+      const sid = String(body.studentId || '').trim();
+      const enabled = body.enabled !== false;
+      const uSheet = ensureSheet(ss, TELEGRAM_USERS_SHEET, TELEGRAM_USERS_HEADERS);
+      const data = uSheet.getDataRange().getValues();
+      const headers = data[0].map(String);
+      const idCol = headers.indexOf('studentId');
+      const enCol = headers.indexOf('enabled');
+      const upCol = headers.indexOf('updatedAt');
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][idCol]).trim() === sid) {
+          if (enCol >= 0) uSheet.getRange(i + 1, enCol + 1).setValue(enabled ? 'true' : 'false');
+          if (upCol >= 0) uSheet.getRange(i + 1, upCol + 1).setValue(new Date().toISOString());
+          break;
+        }
+      }
+      return jsonResponse({ success: true, users: readTelegramUsersGS(ss) });
+    }
+
+    if (action === 'deleteTelegramUser') {
+      const sid = String(body.studentId || '').trim();
+      const uSheet = ensureSheet(ss, TELEGRAM_USERS_SHEET, TELEGRAM_USERS_HEADERS);
+      const data = uSheet.getDataRange().getValues();
+      const idCol = Math.max(0, data[0].map(String).indexOf('studentId'));
+      for (let i = data.length - 1; i >= 1; i--) {
+        if (String(data[i][idCol]).trim() === sid) uSheet.deleteRow(i + 1);
+      }
+      return jsonResponse({ success: true, users: readTelegramUsersGS(ss) });
     }
 
     return jsonResponse({ success: false, error: 'Unknown POST action: ' + action });

@@ -5,6 +5,7 @@ import {
 } from './_aiUsage.js';
 import { handleMatchingRequest } from './_matching.js';
 import { handleScheduleRequest } from './_schedule.js';
+import { handleTelegramRequest } from './_telegram.js';
 import {
   handleAdminRequest,
   handleCheckMedia,
@@ -87,6 +88,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'schedule') {
     await handleScheduleRequest(req, res);
+    return;
+  }
+  if (route === 'telegram') {
+    await handleTelegramRequest(req, res);
     return;
   }
 

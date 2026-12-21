@@ -26,6 +26,7 @@ import type {
   HotspotItem,
   SiteSettings,
   SubscriberProfile,
+  TelegramPublicInfo,
   VideoLesson,
 } from './types/flipbook';
 import {
@@ -52,6 +53,7 @@ import {
   loginSubscriber,
 } from './utils/sheetsClient';
 import { fetchMatchingSubjects } from './utils/matchingClient';
+import { fetchTelegramPublicInfo } from './utils/telegramClient';
 import { fetchVideoLessons } from './utils/videoClient';
 
 const SUBSCRIBER_STORAGE_KEY = 'flipbook_subscriber_session_v1';
@@ -146,6 +148,7 @@ export default function App() {
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
   const [matchingSubjects, setMatchingSubjects] = useState<import('./types/flipbook').MatchingLessonSubject[]>([]);
   const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
+  const [telegramPublicInfo, setTelegramPublicInfo] = useState<TelegramPublicInfo | null>(null);
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [config, setConfig] = useState<FlipbookConfig | null>(null);
@@ -460,6 +463,11 @@ export default function App() {
           fetchCourseSchedule().then((schedRes) => {
             if (active && schedRes.success && schedRes.schedule) {
               setCourseSchedule(schedRes.schedule);
+            }
+          }),
+          fetchTelegramPublicInfo().then((tgRes) => {
+            if (active && tgRes) {
+              setTelegramPublicInfo({ enabled: Boolean(tgRes.enabled), botUsername: tgRes.botUsername || '' });
             }
           }),
         ]);
@@ -791,6 +799,7 @@ export default function App() {
           subscriber={subscriber}
           subscriberToken={subscriberToken}
           courseSchedule={courseSchedule}
+          telegramPublicInfo={telegramPublicInfo}
           videoLessons={videoLessons}
           matchingSubjects={matchingSubjects}
           subscriberName={subscriber?.name}

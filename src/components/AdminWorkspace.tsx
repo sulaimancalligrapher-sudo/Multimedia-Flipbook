@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Send,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -85,6 +86,7 @@ import ProgramsScheduleAdminTab from './ProgramsScheduleAdminTab';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
 import SubscribersAdminTab from './SubscribersAdminTab';
+import TelegramAdminTab from './TelegramAdminTab';
 import VideoLessonsAdminTab from './VideoLessonsAdminTab';
 
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
@@ -149,7 +151,7 @@ interface AdminWorkspaceProps {
   onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'ai' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'telegram' | 'ai' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -1082,6 +1084,18 @@ export default function AdminWorkspace({
             >
               <Puzzle className="w-3.5 h-3.5" />
               <span>مطابقة الكلمات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('telegram'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'telegram'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>تيليغرام</span>
             </button>
             <button
               type="button"
@@ -2058,6 +2072,17 @@ export default function AdminWorkspace({
             onSessionExpired={handleSessionExpired}
             onSubjectsUpdated={setMatchingSubjects}
             onUploadMedia={handleUploadMediaFromEditor}
+          />
+        )}
+
+        {/* TAB: TELEGRAM BOT & NOTIFICATIONS */}
+        {tab === 'telegram' && adminToken && (
+          <TelegramAdminTab
+            adminToken={adminToken}
+            courseSchedule={courseSchedule}
+            defaultWebhookUrl={scriptUrlOverride}
+            onSessionExpired={handleSessionExpired}
+            onNotice={(type, text) => setStatusBanner({ type, text })}
           />
         )}
 

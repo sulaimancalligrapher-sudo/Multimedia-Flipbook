@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbzcDyqaQIM52fm9fGWpbHhHagtzxj9rHyaZ7-117Ff4MGdC31U6K4Q6Jg5JXSzpBxiC/exec';
+  'https://script.google.com/macros/s/AKfycbxNMi7FtBxq96t2TOVETGZNVbWxuLAYTxyzUCvFsU-OfRRke8ZWMVaT1JaGVSOqPYLU/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -1503,6 +1503,25 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
             ? 'deleteVideoLesson'
             : 'saveVideoCorrection';
       const result = await callOwnAppsScriptPost({ ...body, action: mappedAction });
+      if (action === 'saveCorrection' && result.success) {
+        const corr = (body.correction && typeof body.correction === 'object'
+          ? body.correction
+          : body) as Record<string, unknown>;
+        const sid = String(corr.studentId || body.studentId || '').trim();
+        if (sid) {
+          void import('./_telegram.js')
+            .then(({ notifyStudentHomeworkGraded }) =>
+              notifyStudentHomeworkGraded({
+                studentId: sid,
+                studentName: String(corr.studentName || body.studentName || ''),
+                lessonTitle: String(corr.lessonTitle || corr.topic || corr.lessonId || 'الواجب'),
+                score: String(corr.grade ?? corr.score ?? '—'),
+                feedback: String(corr.feedback || corr.comment || corr.note || 'تمت المراجعة بنجاح'),
+              })
+            )
+            .catch(() => undefined);
+        }
+      }
       res.status(result.success ? 200 : 400).json(result);
     } catch (err) {
       res.status(502).json({
@@ -1532,6 +1551,32 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
         studentId: subscriber.id,
         studentName: subscriber.name,
       });
+      if (result.success) {
+        const answerObj = (body.answer && typeof body.answer === 'object'
+          ? body.answer
+          : body) as Record<string, unknown>;
+        const hwTypeRaw = String(answerObj.type || answerObj.homeworkType || body.homeworkType || '').toLowerCase();
+        const hasMediaUrl = Boolean(answerObj.fileUrl || answerObj.audioUrl || answerObj.imageUrl || answerObj.uploadUrl);
+        if (action === 'completeLesson' || hasMediaUrl || hwTypeRaw.includes('image') || hwTypeRaw.includes('audio')) {
+          const hwLabel = hwTypeRaw.includes('audio') || Boolean(answerObj.audioUrl)
+            ? 'واجب صوتي'
+            : hwTypeRaw.includes('image') || Boolean(answerObj.imageUrl)
+              ? 'واجب صورة'
+              : action === 'completeLesson'
+                ? 'إتمام درس فيديو تفاعلي'
+                : 'واجب فيديو تفاعلي';
+          void import('./_telegram.js')
+            .then(({ notifyAdminHomeworkSubmitted }) =>
+              notifyAdminHomeworkSubmitted({
+                studentId: subscriber.id,
+                studentName: subscriber.name,
+                lessonTitle: String(answerObj.lessonTitle || answerObj.topic || body.lessonTitle || body.lessonId || 'الدرس'),
+                homeworkType: hwLabel,
+              })
+            )
+            .catch(() => undefined);
+        }
+      }
       res.status(result.success ? 200 : 400).json(result);
     } catch (err) {
       res.status(502).json({
