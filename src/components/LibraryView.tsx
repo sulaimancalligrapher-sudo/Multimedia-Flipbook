@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -13,9 +13,11 @@ import {
 import type {
   BookSummary,
   CourseScheduleData,
+  MatchingLessonSubject,
   ReadingDirection,
   SiteSettings,
   SubscriberProfile,
+  VideoLesson,
 } from '../types/flipbook';
 import { evaluateBookAccessForSubscriber } from '../utils/courseSchedule';
 import ResilientImage from './ResilientImage';
@@ -27,11 +29,14 @@ interface LibraryViewProps {
   loading: boolean;
   siteSettings: SiteSettings;
   subscriber?: SubscriberProfile | null;
+  subscriberToken?: string | null;
   courseSchedule?: CourseScheduleData | null;
+  videoLessons?: VideoLesson[];
+  matchingSubjects?: MatchingLessonSubject[];
   subscriberName?: string;
   programLabel?: string;
   onLogout?: () => void;
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: (bookId: string, page?: number) => void;
   onOpenSample: () => void;
 }
 
@@ -124,7 +129,10 @@ export default function LibraryView({
   loading,
   siteSettings,
   subscriber,
+  subscriberToken,
   courseSchedule,
+  videoLessons = [],
+  matchingSubjects = [],
   subscriberName,
   programLabel,
   onLogout,
@@ -134,6 +142,7 @@ export default function LibraryView({
   const [searchQuery, setSearchQuery] = useState('');
   const [directionFilter, setDirectionFilter] = useState<'all' | ReadingDirection>('all');
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const handleCloseCalendar = useCallback(() => setCalendarOpen(false), []);
 
   const title = siteSettings.siteTitle?.trim() || 'مكتبة الكتب التفاعلية';
 
@@ -560,10 +569,13 @@ export default function LibraryView({
       {subscriber && courseSchedule && (
         <SubscriberCalendarModal
           open={calendarOpen}
-          onClose={() => setCalendarOpen(false)}
+          onClose={handleCloseCalendar}
           schedule={courseSchedule}
           subscriber={subscriber}
+          subscriberToken={subscriberToken}
           books={books}
+          videoLessons={videoLessons}
+          matchingSubjects={matchingSubjects}
           onOpenBook={onOpenBook}
         />
       )}

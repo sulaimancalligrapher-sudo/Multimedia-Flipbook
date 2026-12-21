@@ -96,18 +96,21 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
 function parseRouteFromLocation(): {
   view: 'library' | 'reader' | 'admin';
   bookId: string | null;
+  page: number | null;
 } {
   const path = window.location.pathname.toLowerCase();
   const params = new URLSearchParams(window.location.search);
   const bookParam = params.get('book');
+  const rawPage = Number(params.get('page'));
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : null;
 
   if (path.startsWith('/admin') || params.get('admin') === '1') {
-    return { view: 'admin', bookId: bookParam };
+    return { view: 'admin', bookId: bookParam, page };
   }
   if (path.startsWith('/read') || bookParam) {
-    return { view: 'reader', bookId: bookParam };
+    return { view: 'reader', bookId: bookParam, page };
   }
-  return { view: 'library', bookId: null };
+  return { view: 'library', bookId: null, page: null };
 }
 
 export default function App() {
@@ -122,6 +125,10 @@ export default function App() {
     () => initialStoredSession?.subscriber || null
   );
   const [libraryBooks, setLibraryBooks] = useState<BookSummary[]>([]);
+  const libraryBooksCountRef = useRef<number>(0);
+  useEffect(() => {
+    libraryBooksCountRef.current = libraryBooks.length;
+  }, [libraryBooks.length]);
   const [libraryLoading, setLibraryLoading] = useState<boolean>(false);
   const [checkingSavedSession, setCheckingSavedSession] = useState<boolean>(
     () => Boolean(initialStoredSession?.token)
@@ -287,7 +294,7 @@ export default function App() {
     }
   }, []);
 
-  const loadRemoteBookFromSheets = useCallback(async (bookId: string) => {
+  const loadRemoteBookFromSheets = useCallback(async (bookId: string, initialPage?: number | null) => {
     setLoadError(null);
     setLoadingStatus('جارٍ جلب بيانات الكتاب...');
     try {
@@ -314,7 +321,11 @@ export default function App() {
       setPdfDoc(loaded.doc);
       setNumPages(loaded.numPages);
       setAspectRatio(loaded.aspectRatio);
-      setCurrentPage(1);
+      const targetPage =
+        initialPage && initialPage >= 1
+          ? Math.min(Math.floor(initialPage), loaded.numPages)
+          : 1;
+      setCurrentPage(targetPage);
       setConfig({
         ...res.book,
         pdfSourceType: 'url',
@@ -328,7 +339,10 @@ export default function App() {
   }, []);
 
   const loadPublishedLibrary = useCallback(async () => {
-    setLibraryLoading(true);
+    // Instant return: only show full skeleton when library has never been loaded yet
+    if (libraryBooksCountRef.current === 0) {
+      setLibraryLoading(true);
+    }
     try {
       const res = await fetchBooksFromSheets(null);
       if (res.settings) setSiteSettings(res.settings);
@@ -348,47 +362,51 @@ export default function App() {
   const handleSubscriberLogin = useCallback(
     async (studentName: string, studentId: string) => {
       setSubscriberError(null);
-      const res = await loginSubscriber(studentName, studentId);
+      setLoadingStatus('جارٍ التحقق من حسابك...');
+      try {
+        const res = await loginSubscriber(studentName, studentId);
 
-      if (!res.success || !res.token || !res.subscriber) {
-        setSubscriberError(res.error || 'تعذر التحقق من بيانات المشترك.');
-        return;
-      }
-
-      setSubscriberToken(res.token);
-      setSubscriber(res.subscriber);
-      saveStoredSubscriberSession(res.token, res.subscriber);
-      setCheckingSavedSession(false);
-
-      void fetchVideoLessons()
-        .then((videoRes) => {
-          if (videoRes.success) setVideoLessons(videoRes.lessons);
-        })
-        .catch(() => {
-          // ignore
-        });
-      void fetchCourseSchedule()
-        .then((schedRes) => {
-          if (schedRes.success && schedRes.schedule) setCourseSchedule(schedRes.schedule);
-        })
-        .catch(() => {
-          // ignore
-        });
-
-      // If the user opened a direct book link (/read?book=...), open THAT exact book immediately!
-      if (route.view === 'reader' && route.bookId) {
-        if (route.bookId === 'sample-arabic-calligraphy-book') {
-          await loadSampleBook();
-        } else {
-          await loadRemoteBookFromSheets(route.bookId);
+        if (!res.success || !res.token || !res.subscriber) {
+          setSubscriberError(res.error || 'تعذر التحقق من بيانات المشترك.');
+          return;
         }
-        return;
-      }
 
-      // Otherwise show the Books Library so the subscriber chooses a book
-      await loadPublishedLibrary();
+        setSubscriberToken(res.token);
+        setSubscriber(res.subscriber);
+        saveStoredSubscriberSession(res.token, res.subscriber);
+        setCheckingSavedSession(false);
+
+        setLoadingStatus('جارٍ تجهيز مكتبتك وجدولك...');
+        // Fetch video lessons, matching exercises, and schedule in parallel right away
+        void Promise.allSettled([
+          fetchVideoLessons().then((videoRes) => {
+            if (videoRes.success) setVideoLessons(videoRes.lessons);
+          }),
+          fetchMatchingSubjects().then((matchRes) => {
+            if (matchRes.success) setMatchingSubjects(matchRes.subjects);
+          }),
+          fetchCourseSchedule().then((schedRes) => {
+            if (schedRes.success && schedRes.schedule) setCourseSchedule(schedRes.schedule);
+          }),
+        ]);
+
+        // If the user opened a direct book link (/read?book=...), open THAT exact book immediately!
+        if (route.view === 'reader' && route.bookId) {
+          if (route.bookId === 'sample-arabic-calligraphy-book') {
+            await loadSampleBook();
+          } else {
+            await loadRemoteBookFromSheets(route.bookId, route.page);
+          }
+          return;
+        }
+
+        // Otherwise show the Books Library so the subscriber chooses a book
+        await loadPublishedLibrary();
+      } finally {
+        setLoadingStatus('');
+      }
     },
-    [route.view, route.bookId, loadRemoteBookFromSheets, loadSampleBook, loadPublishedLibrary]
+    [route.view, route.bookId, route.page, loadRemoteBookFromSheets, loadSampleBook, loadPublishedLibrary]
   );
 
   const handleSubscriberLogout = useCallback(() => {
@@ -412,38 +430,29 @@ export default function App() {
     async function syncForRoute() {
       if (!settingsLoadedRef.current) {
         settingsLoadedRef.current = true;
-        try {
-          const settingsRes = await fetchSettingsFromSheets();
-          if (active && settingsRes.success && settingsRes.settings) {
-            setSiteSettings(settingsRes.settings);
-          }
-        } catch {
-          // ignore
-        }
-        try {
-          const videoRes = await fetchVideoLessons();
-          if (active && videoRes.success) {
-            setVideoLessons(videoRes.lessons);
-          }
-        } catch {
-          // ignore
-        }
-        try {
-          const matchRes = await fetchMatchingSubjects();
-          if (active && matchRes.success) {
-            setMatchingSubjects(matchRes.subjects);
-          }
-        } catch {
-          // ignore
-        }
-        try {
-          const schedRes = await fetchCourseSchedule();
-          if (active && schedRes.success && schedRes.schedule) {
-            setCourseSchedule(schedRes.schedule);
-          }
-        } catch {
-          // ignore
-        }
+        // Run all initial independent fetches in PARALLEL instead of sequentially
+        void Promise.allSettled([
+          fetchSettingsFromSheets().then((settingsRes) => {
+            if (active && settingsRes.success && settingsRes.settings) {
+              setSiteSettings(settingsRes.settings);
+            }
+          }),
+          fetchVideoLessons().then((videoRes) => {
+            if (active && videoRes.success) {
+              setVideoLessons(videoRes.lessons);
+            }
+          }),
+          fetchMatchingSubjects().then((matchRes) => {
+            if (active && matchRes.success) {
+              setMatchingSubjects(matchRes.subjects);
+            }
+          }),
+          fetchCourseSchedule().then((schedRes) => {
+            if (active && schedRes.success && schedRes.schedule) {
+              setCourseSchedule(schedRes.schedule);
+            }
+          }),
+        ]);
       }
 
       if (route.view === 'admin') {
@@ -494,7 +503,9 @@ export default function App() {
 
       if (route.view === 'reader' && route.bookId) {
         if (config?.id !== route.bookId) {
-          await loadRemoteBookFromSheets(route.bookId);
+          await loadRemoteBookFromSheets(route.bookId, route.page);
+        } else if (route.page && route.page >= 1 && numPages > 0) {
+          setCurrentPage(Math.min(route.page, numPages));
         }
         void fetchVideoLessons()
           .then((videoRes) => {
@@ -514,10 +525,12 @@ export default function App() {
   }, [
     route.view,
     route.bookId,
+    route.page,
     adminToken,
     subscriberToken,
     checkingSavedSession,
     config?.id,
+    numPages,
     loadPublishedLibrary,
     loadRemoteBookFromSheets,
     loadSampleBook,
@@ -641,30 +654,66 @@ export default function App() {
   // Gate ALL reader & library routes behind Subscriber Login first (admin preview remains allowed)
   if (!isAuthenticated) {
     return (
-      <SubscriberLoginView
-        siteSettings={siteSettings}
-        loading={checkingSavedSession}
-        initialError={subscriberError}
-        onLogin={handleSubscriberLogin}
-      />
+      <>
+        <SubscriberLoginView
+          siteSettings={siteSettings}
+          loading={checkingSavedSession}
+          initialError={subscriberError}
+          onLogin={handleSubscriberLogin}
+        />
+        {loadingStatus && (
+          <div
+            dir="rtl"
+            role="status"
+            aria-live="polite"
+            className="fixed inset-0 z-[70] bg-slate-950/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-xl px-6 py-5 flex items-center gap-3.5 max-w-xs w-full">
+              <div className="w-6 h-6 rounded-full border-2 border-slate-200 border-t-sky-600 animate-spin shrink-0" />
+              <span className="text-sm font-bold text-slate-800">{loadingStatus}</span>
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
   // Logged-in Books Library (home screen after login)
   if (!showingBookReader) {
     return (
-      <LibraryView
-        books={visibleLibraryBooks}
-        loading={libraryLoading}
-        siteSettings={siteSettings}
-        subscriber={subscriber}
-        courseSchedule={courseSchedule}
-        subscriberName={subscriber?.name}
-        programLabel={subscriberProgramLabel}
-        onLogout={subscriber ? handleSubscriberLogout : undefined}
-        onOpenBook={(bookId) => navigate(`/read?book=${encodeURIComponent(bookId)}`)}
-        onOpenSample={() => navigate('/read?book=sample-arabic-calligraphy-book')}
-      />
+      <>
+        <LibraryView
+          books={visibleLibraryBooks}
+          loading={libraryLoading}
+          siteSettings={siteSettings}
+          subscriber={subscriber}
+          subscriberToken={subscriberToken}
+          courseSchedule={courseSchedule}
+          videoLessons={videoLessons}
+          matchingSubjects={matchingSubjects}
+          subscriberName={subscriber?.name}
+          programLabel={subscriberProgramLabel}
+          onLogout={subscriber ? handleSubscriberLogout : undefined}
+          onOpenBook={(bookId, page) => {
+            const pageSuffix = page && page >= 1 ? `&page=${Math.floor(page)}` : '';
+            navigate(`/read?book=${encodeURIComponent(bookId)}${pageSuffix}`);
+          }}
+          onOpenSample={() => navigate('/read?book=sample-arabic-calligraphy-book')}
+        />
+        {loadingStatus && (
+          <div
+            dir="rtl"
+            role="status"
+            aria-live="polite"
+            className="fixed inset-0 z-[70] bg-slate-950/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-xl px-6 py-5 flex items-center gap-3.5 max-w-xs w-full">
+              <div className="w-6 h-6 rounded-full border-2 border-slate-200 border-t-sky-600 animate-spin shrink-0" />
+              <span className="text-sm font-bold text-slate-800">{loadingStatus}</span>
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
@@ -1001,6 +1050,20 @@ export default function App() {
         adminToken={adminToken}
         onClose={closeHotspotModal}
       />
+
+      {loadingStatus && (
+        <div
+          dir="rtl"
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[70] bg-slate-950/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xl px-6 py-5 flex items-center gap-3.5 max-w-xs w-full">
+            <div className="w-6 h-6 rounded-full border-2 border-slate-200 border-t-sky-600 animate-spin shrink-0" />
+            <span className="text-sm font-bold text-slate-800">{loadingStatus}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
