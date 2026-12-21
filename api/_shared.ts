@@ -1509,17 +1509,38 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
           : body) as Record<string, unknown>;
         const sid = String(corr.studentId || body.studentId || '').trim();
         if (sid) {
-          void import('./_telegram.js')
-            .then(({ notifyStudentHomeworkGraded }) =>
-              notifyStudentHomeworkGraded({
-                studentId: sid,
-                studentName: String(corr.studentName || body.studentName || ''),
-                lessonTitle: String(corr.lessonTitle || corr.topic || corr.lessonId || 'الواجب'),
-                score: String(corr.grade ?? corr.score ?? '—'),
-                feedback: String(corr.feedback || corr.comment || corr.note || 'تمت المراجعة بنجاح'),
-              })
-            )
-            .catch(() => undefined);
+          const scoreParts: string[] = [];
+          const imgScore = String(corr.imageScore ?? '').trim();
+          const audScore = String(corr.audioScore ?? '').trim();
+          if (imgScore) scoreParts.push(`الصورة: ${imgScore}`);
+          if (audScore) scoreParts.push(`الصوت: ${audScore}`);
+          const resolvedScore =
+            scoreParts.length > 0
+              ? scoreParts.join(' | ')
+              : String(corr.grade ?? corr.score ?? '—');
+
+          const noteParts: string[] = [];
+          const imgNotes = String(corr.imageNotes || '').trim();
+          const audNotes = String(corr.audioNotes || '').trim();
+          if (imgNotes) noteParts.push(`الصورة: ${imgNotes}`);
+          if (audNotes) noteParts.push(`الصوت: ${audNotes}`);
+          const resolvedFeedback =
+            noteParts.length > 0
+              ? noteParts.join(' — ')
+              : String(corr.feedback || corr.comment || corr.note || 'تمت المراجعة بنجاح');
+
+          try {
+            const { notifyStudentHomeworkGraded } = await import('./_telegram.js');
+            await notifyStudentHomeworkGraded({
+              studentId: sid,
+              studentName: String(corr.studentName || body.studentName || ''),
+              lessonTitle: String(corr.lessonTitle || corr.title || corr.topic || corr.lessonId || 'الواجب'),
+              score: resolvedScore,
+              feedback: resolvedFeedback,
+            });
+          } catch (err) {
+            console.error('[telegram] saveCorrection hook error:', err);
+          }
         }
       }
       res.status(result.success ? 200 : 400).json(result);
@@ -1551,30 +1572,29 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
         studentId: subscriber.id,
         studentName: subscriber.name,
       });
-      if (result.success) {
-        const answerObj = (body.answer && typeof body.answer === 'object'
-          ? body.answer
-          : body) as Record<string, unknown>;
-        const hwTypeRaw = String(answerObj.type || answerObj.homeworkType || body.homeworkType || '').toLowerCase();
-        const hasMediaUrl = Boolean(answerObj.fileUrl || answerObj.audioUrl || answerObj.imageUrl || answerObj.uploadUrl);
-        if (action === 'completeLesson' || hasMediaUrl || hwTypeRaw.includes('image') || hwTypeRaw.includes('audio')) {
-          const hwLabel = hwTypeRaw.includes('audio') || Boolean(answerObj.audioUrl)
-            ? 'واجب صوتي'
-            : hwTypeRaw.includes('image') || Boolean(answerObj.imageUrl)
-              ? 'واجب صورة'
-              : action === 'completeLesson'
-                ? 'إتمام درس فيديو تفاعلي'
-                : 'واجب فيديو تفاعلي';
-          void import('./_telegram.js')
-            .then(({ notifyAdminHomeworkSubmitted }) =>
-              notifyAdminHomeworkSubmitted({
-                studentId: subscriber.id,
-                studentName: subscriber.name,
-                lessonTitle: String(answerObj.lessonTitle || answerObj.topic || body.lessonTitle || body.lessonId || 'الدرس'),
-                homeworkType: hwLabel,
-              })
-            )
-            .catch(() => undefined);
+      if (result.success && action === 'completeLesson' && body.notifyEvent === 'video_completed') {
+        const vScore = Number(body.videoScore);
+        const aScore = Number(body.explainAudioScore);
+        const scoreParts: string[] = [];
+        if (Number.isFinite(vScore)) scoreParts.push(`الفيديو: ${vScore}`);
+        if (Number.isFinite(aScore) && aScore > 0) scoreParts.push(`الشرح الصوتي: ${aScore}`);
+        const statusLabel =
+          String(body.completed || '') === 'تم'
+            ? 'مكتمل بالكامل'
+            : String(body.completed || '') === 'فيديو_تم'
+              ? 'تمت أسئلة الفيديو (متبقٍ الواجبات)'
+              : String(body.completed || 'مكتمل');
+        try {
+          const { notifyVideoCompleted } = await import('./_telegram.js');
+          await notifyVideoCompleted({
+            studentId: subscriber.id,
+            studentName: subscriber.name,
+            lessonTitle: String(body.title || body.lessonTitle || body.topic || body.lessonId || 'درس فيديو تفاعلي'),
+            score: scoreParts.length > 0 ? scoreParts.join(' | ') : '—',
+            status: statusLabel,
+          });
+        } catch (err) {
+          console.error('[telegram] completeLesson hook error:', err);
         }
       }
       res.status(result.success ? 200 : 400).json(result);
@@ -1609,6 +1629,26 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
         base64Data,
         folderName: 'Flipbook_Video_Homework',
       });
+      if (result.success && (mimeType.startsWith('image/') || mimeType.startsWith('audio/'))) {
+        const kind: 'image' | 'audio' = mimeType.startsWith('image/') ? 'image' : 'audio';
+        const fileUrl = String(result.viewUrl || result.directUrl || '');
+        const lessonTitle = String(body.lessonTitle || body.title || body.topic || fileName).trim();
+        try {
+          const { notifyHomeworkMediaSubmitted } = await import('./_telegram.js');
+          await notifyHomeworkMediaSubmitted({
+            studentId: subscriber.id,
+            studentName: subscriber.name,
+            lessonTitle,
+            kind,
+            base64Data,
+            mimeType,
+            fileName,
+            fileUrl,
+          });
+        } catch (err) {
+          console.error('[telegram] uploadHomework hook error:', err);
+        }
+      }
       res.status(result.success ? 200 : 400).json(result);
     } catch (err) {
       res.status(502).json({

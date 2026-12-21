@@ -126,6 +126,27 @@ export async function handleMatchingRequest(req: ApiRequest, res: ApiResponse): 
         studentId: subscriber.id,
         studentName: subscriber.name,
       });
+      if (result.success) {
+        try {
+          const { notifyMatchingExerciseCompleted } = await import('./_telegram.js');
+          await notifyMatchingExerciseCompleted({
+            studentId: subscriber.id,
+            studentName: subscriber.name,
+            subjectName: String(body.subjectName || body.lessonSubject || body.subject || 'تمرين وصل'),
+            exerciseNumber: Number(body.exerciseNumber || body.exerciseIndex || 1),
+            correctCount: Number(body.correctCount) || 0,
+            wrongCount: Number(body.wrongCount) || 0,
+            totalPairs: Number(body.totalPairs) || 0,
+            percentage: Number(body.percentage) || 0,
+            overallPercentage: Number(body.overallPercentage ?? body.percentage) || 0,
+            completedCountInSubject: Number(body.completedCountInSubject) || 1,
+            totalExercisesInSubject: Number(body.totalExercisesInSubject) || 1,
+            completionStatus: String(result.completionStatus || body.completionStatus || ''),
+          });
+        } catch (err) {
+          console.error('[telegram] matching hook error:', err);
+        }
+      }
       res.status(result.success ? 200 : 400).json(result);
     } catch (err) {
       res.status(502).json({

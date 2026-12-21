@@ -85,6 +85,7 @@ export default function TelegramAdminTab({
   const [sendProgramId, setSendProgramId] = useState('');
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [msgText, setMsgText] = useState('');
+  const [templateFilter, setTemplateFilter] = useState<'all' | 'student' | 'admin'>('all');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -881,8 +882,39 @@ export default function TelegramAdminTab({
               </button>
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `الكل (${TELEGRAM_TEMPLATE_META.length})` },
+                  {
+                    id: 'student',
+                    label: `للمشترك (${TELEGRAM_TEMPLATE_META.filter((m) => m.audience === 'student').length})`,
+                  },
+                  {
+                    id: 'admin',
+                    label: `للإدارة (${TELEGRAM_TEMPLATE_META.filter((m) => m.audience === 'admin').length})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setTemplateFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                    templateFilter === tab.id
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {TELEGRAM_TEMPLATE_META.map((meta) => {
+              {TELEGRAM_TEMPLATE_META.filter(
+                (meta) => templateFilter === 'all' || meta.audience === templateFilter
+              ).map((meta) => {
                 const entry = config.templates[meta.key];
                 return (
                   <div

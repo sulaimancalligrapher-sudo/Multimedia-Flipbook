@@ -100,6 +100,7 @@ export async function completeVideoLesson(
     retryResetCount?: number;
     imageLink?: string;
     recordingLink?: string;
+    notifyEvent?: 'video_completed' | 'none';
   }
 ): Promise<{ success: boolean; error?: string }> {
   const res = await fetch('/api/video', {
@@ -117,7 +118,8 @@ export async function uploadVideoHomework(
   subscriberToken: string,
   file: Blob,
   fileName: string,
-  mimeType: string
+  mimeType: string,
+  meta?: { lessonTitle?: string; topic?: string }
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   const base64Data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -141,6 +143,8 @@ export async function uploadVideoHomework(
       fileName,
       mimeType,
       base64Data,
+      lessonTitle: meta?.lessonTitle || '',
+      topic: meta?.topic || '',
     }),
   });
   const data = await safeJson<{

@@ -416,7 +416,15 @@ export type TelegramTemplateKey =
   | 'student_welcome'
   | 'student_id_not_found'
   | 'student_disabled'
+  | 'student_video_completed'
+  | 'student_image_received'
+  | 'student_audio_received'
+  | 'student_matching_completed'
   | 'student_homework_graded'
+  | 'admin_video_completed'
+  | 'admin_image_submitted'
+  | 'admin_audio_submitted'
+  | 'admin_matching_completed'
   | 'admin_homework_submitted';
 
 export interface TelegramTemplateEntry {

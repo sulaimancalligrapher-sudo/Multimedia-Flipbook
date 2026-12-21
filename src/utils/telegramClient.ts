@@ -49,6 +49,64 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     defaultText: 'عذراً {studentName}، هذا الحساب معطّل حالياً. يرجى التواصل مع الإدارة.',
   },
   {
+    key: 'student_video_completed',
+    audience: 'student',
+    labelAr: 'إتمام أسئلة الفيديو التفاعلي (للمشترك)',
+    descriptionAr: 'تُرسل للمشترك مرة واحدة عند إنهاء أسئلة الفيديو التفاعلي مع مجموع الدرجات.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{lessonTitle}', label: 'عنوان الدرس' },
+      { token: '{score}', label: 'درجة أسئلة الفيديو' },
+      { token: '{status}', label: 'حالة الدرس' },
+    ],
+    defaultText:
+      '<b>أحسنت يا {studentName}!</b>\nتم إنهاء أسئلة الفيديو التفاعلي بنجاح.\nالدرس: <b>{lessonTitle}</b>\nالدرجة: <code>{score}</code>\nالحالة: {status}',
+  },
+  {
+    key: 'student_image_received',
+    audience: 'student',
+    labelAr: 'تأكيد استلام صورة الواجب (للمشترك)',
+    descriptionAr: 'تُرسل تلقائياً للمشترك فور رفع صورة الواجب بنجاح.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{lessonTitle}', label: 'عنوان الدرس' },
+    ],
+    defaultText:
+      '<b>تم استلام صورة واجبك بنجاح</b>\nشكراً لك يا {studentName}!\nالدرس: <b>{lessonTitle}</b>\nالصورة وصلت للمعلم وهي الآن بانتظار المراجعة والتصحيح.',
+  },
+  {
+    key: 'student_audio_received',
+    audience: 'student',
+    labelAr: 'تأكيد استلام التسجيل الصوتي (للمشترك)',
+    descriptionAr: 'تُرسل تلقائياً للمشترك فور إرسال التسجيل الصوتي بنجاح.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{lessonTitle}', label: 'عنوان الدرس' },
+    ],
+    defaultText:
+      '<b>تم استلام تسجيلك الصوتي بنجاح</b>\nشكراً لك يا {studentName}!\nالدرس: <b>{lessonTitle}</b>\nالتسجيل وصل للمعلم وهو الآن بانتظار المراجعة والتصحيح.',
+  },
+  {
+    key: 'student_matching_completed',
+    audience: 'student',
+    labelAr: 'إتمام تمرين المطابقة «وصل» (للمشترك)',
+    descriptionAr: 'تُرسل تلقائياً للمشترك بعد إنهاء وحفظ أي تمرين من تمارين «وصل».',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{exerciseNumber}', label: 'رقم التمرين' },
+      { token: '{score}', label: 'النتيجة' },
+      { token: '{details}', label: 'تفاصيل الصحيح والخطأ' },
+      { token: '{progress}', label: 'التقدم التراكمي' },
+    ],
+    defaultText:
+      '<b>تم استلام إجابة تمرين «وصل»</b>\nالمشترك: {studentName}\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code> ({details})\nالتقدم: {progress}',
+  },
+  {
     key: 'student_homework_graded',
     audience: 'student',
     labelAr: 'إشعار تصحيح الواجب للمشترك',
@@ -64,10 +122,74 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
       '<b>تم تصحيح واجبك يا {studentName}</b>\nالدرس: <b>{lessonTitle}</b>\nالدرجة: <code>{score}</code>\nملاحظة المعلم: {feedback}',
   },
   {
+    key: 'admin_video_completed',
+    audience: 'admin',
+    labelAr: 'إتمام مشترك لأسئلة الفيديو (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة عند إنهاء مشترك لأسئلة الفيديو التفاعلي مع مجموع الدرجات.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{lessonTitle}', label: 'عنوان الدرس' },
+      { token: '{score}', label: 'درجة أسئلة الفيديو' },
+      { token: '{status}', label: 'حالة الدرس' },
+    ],
+    defaultText:
+      '<b>إتمام أسئلة فيديو تفاعلي</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالدرجة: <code>{score}</code>\nالحالة: {status}',
+  },
+  {
+    key: 'admin_image_submitted',
+    audience: 'admin',
+    labelAr: 'وصول صورة واجب مع الصورة (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة مع إرفاق صورة واجب المشترك مباشرة داخل تيليغرام كتعليق على الصورة.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{lessonTitle}', label: 'عنوان الدرس' },
+      { token: '{fileUrl}', label: 'رابط Drive الاحتياطي' },
+    ],
+    defaultText:
+      '<b>واجب صورة جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالرابط: {fileUrl}',
+  },
+  {
+    key: 'admin_audio_submitted',
+    audience: 'admin',
+    labelAr: 'وصول تسجيل صوتي مع الملف (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة مع إرفاق ملف التسجيل الصوتي مباشرة داخل تيليغرام.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{lessonTitle}', label: 'عنوان الدرس' },
+      { token: '{fileUrl}', label: 'رابط Drive الاحتياطي' },
+    ],
+    defaultText:
+      '<b>واجب صوتي جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالرابط: {fileUrl}',
+  },
+  {
+    key: 'admin_matching_completed',
+    audience: 'admin',
+    labelAr: 'إتمام تمرين المطابقة «وصل» (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة فور إنهاء المشترك لأي تمرين في قسم «وصل» مع النتيجة.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{exerciseNumber}', label: 'رقم التمرين' },
+      { token: '{score}', label: 'النتيجة' },
+      { token: '{details}', label: 'تفاصيل الصحيح والخطأ' },
+      { token: '{progress}', label: 'التقدم التراكمي' },
+    ],
+    defaultText:
+      '<b>إجابة تمرين «وصل»</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code> ({details})\nالتقدم: {progress}',
+  },
+  {
     key: 'admin_homework_submitted',
     audience: 'admin',
-    labelAr: 'تنبيه الإدارة بتسليم واجب جديد',
-    descriptionAr: 'تُرسل فوراً إلى Admin Chat ID عند قيام مشترك بتسليم واجب فيديو أو صورة أو صوت.',
+    labelAr: 'تنبيه عام بتسليم واجب (احتياطي)',
+    descriptionAr: 'قالب عام احتياطي للتوافق مع التنبيهات السابقة.',
     defaultEnabled: true,
     variables: [
       { token: '{studentName}', label: 'اسم المشترك' },

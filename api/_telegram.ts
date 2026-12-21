@@ -38,8 +38,24 @@ interface RawTelegramUser {
 }
 
 const DEFAULT_FALLBACKS: Record<string, string> = {
+  student_video_completed:
+    '<b>أحسنت يا {studentName}!</b>\nتم إنهاء أسئلة الفيديو التفاعلي بنجاح.\nالدرس: <b>{lessonTitle}</b>\nالدرجة: <code>{score}</code>\nالحالة: {status}',
+  student_image_received:
+    '<b>تم استلام صورة واجبك بنجاح</b>\nشكراً لك يا {studentName}!\nالدرس: <b>{lessonTitle}</b>\nالصورة وصلت للمعلم وهي الآن بانتظار المراجعة والتصحيح.',
+  student_audio_received:
+    '<b>تم استلام تسجيلك الصوتي بنجاح</b>\nشكراً لك يا {studentName}!\nالدرس: <b>{lessonTitle}</b>\nالتسجيل وصل للمعلم وهو الآن بانتظار المراجعة والتصحيح.',
+  student_matching_completed:
+    '<b>تم استلام إجابة تمرين «وصل»</b>\nالمشترك: {studentName}\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code> ({details})\nالتقدم: {progress}',
   student_homework_graded:
     '<b>تم تصحيح واجبك يا {studentName}</b>\nالدرس: <b>{lessonTitle}</b>\nالدرجة: <code>{score}</code>\nملاحظة المعلم: {feedback}',
+  admin_video_completed:
+    '<b>إتمام أسئلة فيديو تفاعلي</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالدرجة: <code>{score}</code>\nالحالة: {status}',
+  admin_image_submitted:
+    '<b>واجب صورة جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالرابط: {fileUrl}',
+  admin_audio_submitted:
+    '<b>واجب صوتي جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالرابط: {fileUrl}',
+  admin_matching_completed:
+    '<b>إجابة تمرين «وصل»</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code> ({details})\nالتقدم: {progress}',
   admin_homework_submitted:
     '<b>واجب جديد مُسلَّم</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالنوع: {homeworkType}',
 };
@@ -59,6 +75,11 @@ function renderTemplate(
   return text;
 }
 
+function clipTelegramCaption(htmlText: string, maxLen = 1020): string {
+  const s = String(htmlText || '');
+  return s.length > maxLen ? `${s.slice(0, maxLen - 3)}...` : s;
+}
+
 async function readTelegramConfigFromSheets(): Promise<RawTelegramConfig> {
   const result = await callOwnAppsScriptGet('getTelegramConfig');
   const raw = (result.config && typeof result.config === 'object' ? result.config : {}) as Record<
@@ -75,6 +96,23 @@ async function readTelegramConfigFromSheets(): Promise<RawTelegramConfig> {
       ? raw.templates
       : {}) as Record<string, RawTelegramTemplate>,
   };
+}
+
+async function findLinkedStudentChatId(studentId: string): Promise<{
+  chatId: string;
+  studentName: string;
+} | null> {
+  const cleanId = normalizeDigits(studentId).toLowerCase();
+  if (!cleanId) return null;
+  const usersRes = await callOwnAppsScriptGet('getTelegramUsers');
+  const users = (Array.isArray(usersRes.users) ? usersRes.users : []) as RawTelegramUser[];
+  const match = users.find(
+    (u) =>
+      u.enabled !== false &&
+      normalizeDigits(String(u.studentId || '')).toLowerCase() === cleanId
+  );
+  if (!match || !match.chatId) return null;
+  return { chatId: match.chatId, studentName: match.studentName };
 }
 
 async function sendTelegramMessageDirect(
@@ -106,8 +144,244 @@ async function sendTelegramMessageDirect(
   }
 }
 
+async function sendTelegramMediaFileDirect(params: {
+  botToken: string;
+  chatId: string;
+  kind: 'image' | 'audio';
+  base64Data: string;
+  mimeType: string;
+  fileName: string;
+  captionHtml: string;
+  title?: string;
+}): Promise<{ ok: boolean; description?: string }> {
+  const { botToken, chatId, kind, base64Data, mimeType, fileName, captionHtml, title } = params;
+  if (!botToken || !chatId) return { ok: false, description: 'missing parameters' };
+
+  const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(cleanBase64, 'base64');
+  } catch {
+    return sendTelegramMessageDirect(botToken, chatId, captionHtml);
+  }
+  if (!bytes || bytes.length === 0) {
+    return sendTelegramMessageDirect(botToken, chatId, captionHtml);
+  }
+
+  const caption = clipTelegramCaption(captionHtml);
+  const uploadForm = async (method: 'sendPhoto' | 'sendAudio' | 'sendDocument', field: string) => {
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('caption', caption);
+    form.append('parse_mode', 'HTML');
+    if (method === 'sendAudio' && title) {
+      form.append('title', title.slice(0, 64));
+    }
+    const blob = new Blob([new Uint8Array(bytes)], {
+      type: mimeType || (kind === 'image' ? 'image/jpeg' : 'audio/webm'),
+    });
+    form.append(field, blob, fileName || (kind === 'image' ? 'homework.jpg' : 'homework.webm'));
+    const resp = await fetch(
+      `https://api.telegram.org/bot${encodeURIComponent(botToken)}/${method}`,
+      { method: 'POST', body: form }
+    );
+    return (await resp.json()) as { ok?: boolean; description?: string };
+  };
+
+  try {
+    if (kind === 'image') {
+      const photoRes = await uploadForm('sendPhoto', 'photo');
+      if (photoRes.ok) return { ok: true };
+      const docRes = await uploadForm('sendDocument', 'document');
+      if (docRes.ok) return { ok: true };
+      return sendTelegramMessageDirect(botToken, chatId, captionHtml);
+    }
+
+    const audioRes = await uploadForm('sendAudio', 'audio');
+    if (audioRes.ok) return { ok: true };
+    const docRes = await uploadForm('sendDocument', 'document');
+    if (docRes.ok) return { ok: true };
+    return sendTelegramMessageDirect(botToken, chatId, captionHtml);
+  } catch (err) {
+    console.error('[telegram] direct media send failed:', err);
+    return sendTelegramMessageDirect(botToken, chatId, captionHtml);
+  }
+}
+
 /**
- * Fire-and-forget alert to Admin when a subscriber submits homework.
+ * Notify subscriber (receipt) AND admin (direct photo/audio file) when homework media is uploaded.
+ * Never throws so Drive uploads always succeed even if Telegram fails.
+ */
+export async function notifyHomeworkMediaSubmitted(params: {
+  studentId: string;
+  studentName: string;
+  lessonTitle: string;
+  kind: 'image' | 'audio';
+  base64Data: string;
+  mimeType: string;
+  fileName: string;
+  fileUrl: string;
+}): Promise<void> {
+  try {
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken) return;
+
+    const studentNameEsc = escapeHtml(params.studentName || linked?.studentName || params.studentId);
+    const studentIdEsc = escapeHtml(params.studentId);
+    const lessonTitleEsc = escapeHtml(params.lessonTitle || 'الدرس');
+    const fileUrlEsc = escapeHtml(params.fileUrl || '—');
+
+    const tasks: Promise<unknown>[] = [];
+
+    if (linked?.chatId) {
+      const studentKey = params.kind === 'image' ? 'student_image_received' : 'student_audio_received';
+      const studentMsg = renderTemplate(cfg, studentKey, {
+        studentName: studentNameEsc,
+        studentId: studentIdEsc,
+        lessonTitle: lessonTitleEsc,
+      });
+      if (studentMsg) {
+        tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, studentMsg));
+      }
+    }
+
+    if (cfg.adminChatId) {
+      const adminKey = params.kind === 'image' ? 'admin_image_submitted' : 'admin_audio_submitted';
+      const adminCaption = renderTemplate(cfg, adminKey, {
+        studentName: studentNameEsc,
+        studentId: studentIdEsc,
+        lessonTitle: lessonTitleEsc,
+        fileUrl: fileUrlEsc,
+      });
+      if (adminCaption) {
+        tasks.push(
+          sendTelegramMediaFileDirect({
+            botToken: cfg.botToken,
+            chatId: cfg.adminChatId,
+            kind: params.kind,
+            base64Data: params.base64Data,
+            mimeType: params.mimeType,
+            fileName: params.fileName,
+            captionHtml: adminCaption,
+            title: params.lessonTitle || 'واجب صوتي',
+          })
+        );
+      }
+    }
+
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.error('[telegram] notifyHomeworkMediaSubmitted failed:', err);
+  }
+}
+
+/**
+ * Notify subscriber AND admin when interactive video questions/lesson are completed.
+ * Never throws so lesson completion always succeeds.
+ */
+export async function notifyVideoCompleted(params: {
+  studentId: string;
+  studentName: string;
+  lessonTitle: string;
+  score: string;
+  status: string;
+}): Promise<void> {
+  try {
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken) return;
+
+    const vars = {
+      studentName: escapeHtml(params.studentName || linked?.studentName || params.studentId),
+      studentId: escapeHtml(params.studentId),
+      lessonTitle: escapeHtml(params.lessonTitle || 'درس فيديو تفاعلي'),
+      score: escapeHtml(params.score || '—'),
+      status: escapeHtml(params.status || 'مكتمل'),
+    };
+
+    const tasks: Promise<unknown>[] = [];
+
+    if (linked?.chatId) {
+      const sText = renderTemplate(cfg, 'student_video_completed', vars);
+      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    }
+
+    if (cfg.adminChatId) {
+      const aText = renderTemplate(cfg, 'admin_video_completed', vars);
+      if (aText) tasks.push(sendTelegramMessageDirect(cfg.botToken, cfg.adminChatId, aText));
+    }
+
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.error('[telegram] notifyVideoCompleted failed:', err);
+  }
+}
+
+/**
+ * Notify subscriber AND admin when a Word Matching ("وصل") exercise is completed.
+ * Never throws so exercise saving always succeeds.
+ */
+export async function notifyMatchingExerciseCompleted(params: {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  exerciseNumber: number;
+  correctCount: number;
+  wrongCount: number;
+  totalPairs: number;
+  percentage: number;
+  overallPercentage: number;
+  completedCountInSubject: number;
+  totalExercisesInSubject: number;
+  completionStatus: string;
+}): Promise<void> {
+  try {
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken) return;
+
+    const details = `${params.correctCount} صحيح / ${params.wrongCount} خطأ من أصل ${params.totalPairs}`;
+    const progressText =
+      params.completionStatus ||
+      `${params.completedCountInSubject} من ${params.totalExercisesInSubject} تمارين (التراكمي: ${params.overallPercentage}%)`;
+
+    const vars = {
+      studentName: escapeHtml(params.studentName || linked?.studentName || params.studentId),
+      studentId: escapeHtml(params.studentId),
+      subjectName: escapeHtml(params.subjectName || 'تمرين وصل'),
+      exerciseNumber: escapeHtml(String(params.exerciseNumber || 1)),
+      score: escapeHtml(`${params.percentage}%`),
+      details: escapeHtml(details),
+      progress: escapeHtml(progressText),
+    };
+
+    const tasks: Promise<unknown>[] = [];
+
+    if (linked?.chatId) {
+      const sText = renderTemplate(cfg, 'student_matching_completed', vars);
+      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    }
+
+    if (cfg.adminChatId) {
+      const aText = renderTemplate(cfg, 'admin_matching_completed', vars);
+      if (aText) tasks.push(sendTelegramMessageDirect(cfg.botToken, cfg.adminChatId, aText));
+    }
+
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.error('[telegram] notifyMatchingExerciseCompleted failed:', err);
+  }
+}
+
+/**
+ * Legacy fallback alert to Admin when a subscriber submits generic homework.
  */
 export async function notifyAdminHomeworkSubmitted(params: {
   studentId: string;
@@ -126,13 +400,13 @@ export async function notifyAdminHomeworkSubmitted(params: {
     });
     if (!text) return;
     await sendTelegramMessageDirect(cfg.botToken, cfg.adminChatId, text);
-  } catch {
-    // Non-blocking: never break homework submission if Telegram fails
+  } catch (err) {
+    console.error('[telegram] notifyAdminHomeworkSubmitted failed:', err);
   }
 }
 
 /**
- * Fire-and-forget alert to Subscriber when the teacher saves a correction/grade.
+ * Alert Subscriber when the teacher saves a correction/grade.
  */
 export async function notifyStudentHomeworkGraded(params: {
   studentId: string;
@@ -142,27 +416,21 @@ export async function notifyStudentHomeworkGraded(params: {
   feedback: string;
 }): Promise<void> {
   try {
-    const cfg = await readTelegramConfigFromSheets();
-    if (!cfg.enabled || !cfg.botToken) return;
-    const usersRes = await callOwnAppsScriptGet('getTelegramUsers');
-    const users = (Array.isArray(usersRes.users) ? usersRes.users : []) as RawTelegramUser[];
-    const targetNorm = normalizeDigits(params.studentId).toLowerCase();
-    const match = users.find(
-      (u) =>
-        u.enabled !== false &&
-        normalizeDigits(String(u.studentId || '')).toLowerCase() === targetNorm
-    );
-    if (!match || !match.chatId) return;
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken || !linked?.chatId) return;
     const text = renderTemplate(cfg, 'student_homework_graded', {
-      studentName: escapeHtml(params.studentName || match.studentName),
+      studentName: escapeHtml(params.studentName || linked.studentName),
       lessonTitle: escapeHtml(params.lessonTitle),
       score: escapeHtml(params.score || '—'),
       feedback: escapeHtml(params.feedback || 'تمت المراجعة بنجاح'),
     });
     if (!text) return;
-    await sendTelegramMessageDirect(cfg.botToken, match.chatId, text);
-  } catch {
-    // Non-blocking: never break grading save if Telegram fails
+    await sendTelegramMessageDirect(cfg.botToken, linked.chatId, text);
+  } catch (err) {
+    console.error('[telegram] notifyStudentHomeworkGraded failed:', err);
   }
 }
 

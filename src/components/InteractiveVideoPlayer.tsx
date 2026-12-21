@@ -1075,6 +1075,7 @@ export default function InteractiveVideoPlayer({
       retryResetCount: merged.retryResetCount,
       imageLink: merged.imageLink,
       recordingLink: merged.recordingLink,
+      notifyEvent: 'none',
     });
     if (res.success) {
       setProgress((prev) => ({ ...prev, ...patch, completed: nextCompleted }));
@@ -1099,7 +1100,8 @@ export default function InteractiveVideoPlayer({
         subscriberToken,
         resBlob,
         buildHomeworkFileName('image', subscriber, lesson, ext),
-        capturedImageMime
+        capturedImageMime,
+        { lessonTitle: lesson.title, topic: lesson.topic }
       );
       if (res.success && res.url) {
         if (isRetryUnlocked) setRetryImageReplaced(true);
@@ -1337,7 +1339,8 @@ export default function InteractiveVideoPlayer({
         subscriberToken,
         recordedAudioBlob,
         buildHomeworkFileName('audio', subscriber, lesson, ext),
-        recordedAudioBlob.type || 'audio/webm'
+        recordedAudioBlob.type || 'audio/webm',
+        { lessonTitle: lesson.title, topic: lesson.topic }
       );
       if (res.success && res.url) {
         if (isRetryUnlocked) setRetryAudioReplaced(true);
@@ -1380,6 +1383,7 @@ export default function InteractiveVideoPlayer({
         retryResetCount: progress.retryResetCount,
         imageLink: progress.imageLink,
         recordingLink: progress.recordingLink,
+        notifyEvent: 'video_completed',
       });
       if (res.success) {
         setProgress((p) => ({ ...p, completed: nextCompleted }));
