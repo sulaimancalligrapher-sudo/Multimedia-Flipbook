@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   HelpCircle,
@@ -24,7 +24,7 @@ import {
   splitDictationTokens,
   submitDictationAnswerOnServer,
 } from '../utils/dictationClient';
-import { resolveAudioUrl } from '../utils/mediaLinks';
+import { playArabicLessonAudio, stopAllAudio } from '../utils/arabicAudio';
 
 interface DictationArenaProps {
   subject: DictationLessonSubject;
@@ -80,7 +80,9 @@ export default function DictationArena({
   const [selected, setSelected] = useState<TokenTile[]>([]);
   const [typedAnswer, setTypedAnswer] = useState('');
   const [showHint, setShowHint] = useState(false);
-  const [playingAudio, setPlayingAudio] = useState(false);
+  const [playingAudio, setPlayingAudio] = useState<'none' | 'normal' | 'slow'>('none');
+  const [loadingAudio, setLoadingAudio] = useState(false);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [attemptsUsed, setAttemptsUsed] = useState(0);
   const [history, setHistory] = useState<DictationHistoryItem[]>([]);
@@ -91,8 +93,6 @@ export default function DictationArena({
     savedMessage?: string;
     error?: string;
   } | null>(null);
-
-  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     setPool(initialTokens);
@@ -113,10 +113,7 @@ export default function DictationArena({
     });
     return () => {
       active = false;
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
+      stopAllAudio();
     };
   }, [subscriberToken, adminToken, subscriber?.id]);
 
@@ -144,35 +141,43 @@ export default function DictationArena({
     return selected.map((t) => t.label).join(' ');
   }, [exercise.mode, typedAnswer, selected]);
 
-  const handlePlayAudio = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-      setPlayingAudio(false);
-    }
-    const resolved = exercise.audioUrl ? resolveAudioUrl(exercise.audioUrl) : '';
-    if (resolved) {
-      const a = new Audio(resolved);
-      audioRef.current = a;
-      a.onended = () => setPlayingAudio(false);
-      a.onerror = () => setPlayingAudio(false);
-      a.play()
-        .then(() => setPlayingAudio(true))
-        .catch(() => setPlayingAudio(false));
-      return;
-    }
-    // Browser SpeechSynthesis fallback for Arabic word/sentence dictation
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(exercise.targetText);
-      utter.lang = 'ar-SA';
-      utter.rate = 0.85;
-      utter.onstart = () => setPlayingAudio(true);
-      utter.onend = () => setPlayingAudio(false);
-      utter.onerror = () => setPlayingAudio(false);
-      window.speechSynthesis.speak(utter);
-    }
-  }, [exercise.audioUrl, exercise.targetText]);
+  const handlePlayAudio = useCallback(
+    (slow = false) => {
+      const targetMode = slow ? 'slow' : 'normal';
+      if (playingAudio === targetMode || loadingAudio) {
+        stopAllAudio();
+        setPlayingAudio('none');
+        setLoadingAudio(false);
+        return;
+      }
+      setAudioNotice(null);
+      setLoadingAudio(true);
+      void playArabicLessonAudio({
+        audioUrl: exercise.audioUrl,
+        text: exercise.targetText,
+        slow,
+        callbacks: {
+          onStart: () => {
+            setLoadingAudio(false);
+            setPlayingAudio(targetMode);
+          },
+          onEnd: () => {
+            setLoadingAudio(false);
+            setPlayingAudio('none');
+          },
+          onNotice: (msg) => {
+            setAudioNotice(msg);
+          },
+          onError: (msg) => {
+            setLoadingAudio(false);
+            setPlayingAudio('none');
+            setAudioNotice(msg);
+          },
+        },
+      });
+    },
+    [exercise.audioUrl, exercise.targetText, playingAudio, loadingAudio]
+  );
 
   const handleReset = () => {
     setPool(shuffleArray(initialTokens));
@@ -289,15 +294,37 @@ export default function DictationArena({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handlePlayAudio}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0"
-          >
-            <Volume2 className={`w-4 h-4 ${playingAudio ? 'animate-pulse' : ''}`} />
-            <span>{playingAudio ? 'جارٍ النطق...' : 'استمع للكلمة / الجملة'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handlePlayAudio(false)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              <Volume2 className={`w-4 h-4 ${playingAudio === 'normal' || loadingAudio ? 'animate-pulse' : ''}`} />
+              <span>
+                {loadingAudio
+                  ? 'جارٍ التحضير...'
+                  : playingAudio === 'normal'
+                    ? 'إيقاف الصوت'
+                    : 'استمع للكلمة / الجملة'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePlayAudio(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Volume2 className={`w-3.5 h-3.5 ${playingAudio === 'slow' ? 'animate-pulse' : ''}`} />
+              <span>{playingAudio === 'slow' ? 'إيقاف' : 'بطيء'}</span>
+            </button>
+          </div>
         </div>
+
+        {audioNotice && (
+          <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            {audioNotice}
+          </p>
+        )}
 
         {exercise.hint && (
           <div className="pt-1">

@@ -63,6 +63,19 @@ export function resolveImageUrl(rawUrl: string | undefined): string {
   return candidates[0] || '';
 }
 
+function normalizeExternalAudioUrl(trimmed: string): string {
+  // Dropbox share link converter
+  if (trimmed.includes('dropbox.com')) {
+    const clean = trimmed.replace(/\?dl=0$/, '').replace(/\?dl=1$/, '');
+    return clean.includes('?') ? `${clean}&raw=1` : `${clean}?raw=1`;
+  }
+  // GitHub raw content link converter
+  if (trimmed.includes('github.com') && trimmed.includes('/blob/')) {
+    return trimmed.replace('github.com', 'raw.githubusercontent.com').replace('/blob/', '/');
+  }
+  return trimmed;
+}
+
 export function resolveAudioUrl(rawUrl: string | undefined): string {
   if (!rawUrl) return '';
   const trimmed = rawUrl.trim();
@@ -81,7 +94,37 @@ export function resolveAudioUrl(rawUrl: string | undefined): string {
     return `/api/proxy-media?id=${encodeURIComponent(driveId)}&type=audio`;
   }
 
-  return isSafeUrlScheme(trimmed) ? trimmed : '';
+  const normalized = normalizeExternalAudioUrl(trimmed);
+  return isSafeUrlScheme(normalized) ? normalized : '';
+}
+
+/**
+ * Alternative fallback URLs for Google Drive audio in case one CDN mirror fails (ported from spoke-2).
+ */
+export function getAlternativeAudioUrls(rawUrl: string | undefined): string[] {
+  if (!rawUrl) return [];
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return [];
+
+  if (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('data:audio/') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return [trimmed];
+  }
+
+  const driveId = extractDriveFileId(trimmed);
+  if (driveId) {
+    return [
+      `/api/proxy-media?id=${encodeURIComponent(driveId)}&type=audio`,
+      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&authuser=0`,
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId)}`,
+    ];
+  }
+
+  const normalized = normalizeExternalAudioUrl(trimmed);
+  return isSafeUrlScheme(normalized) ? [normalized] : [];
 }
 
 export function resolvePdfFetchUrl(rawUrl: string): string {

@@ -14,7 +14,11 @@ import type {
   PronunciationLessonSubject,
   SubscriberProfile,
 } from '../types/flipbook';
-import { resolveAudioUrl } from '../utils/mediaLinks';
+import { playArabicLessonAudio, stopAllAudio } from '../utils/arabicAudio';
+import {
+  evaluateAudioOnServer,
+  type ServerAudioEvaluationResponse,
+} from '../utils/matchingClient';
 import {
   fetchPronunciationHistory,
   submitPronunciationRecording,
@@ -36,11 +40,19 @@ export default function PronunciationArena({
   subscriberToken,
   adminToken,
 }: PronunciationArenaProps) {
-  const [playingModel, setPlayingModel] = useState(false);
+  const [playingModel, setPlayingModel] = useState<'none' | 'normal' | 'slow'>('none');
+  const [loadingModel, setLoadingModel] = useState(false);
+  const [modelNotice, setModelNotice] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
+  const [evaluating, setEvaluating] = useState(false);
+  const [aiEval, setAiEval] = useState<{
+    transcript: string;
+    evaluation?: ServerAudioEvaluationResponse['evaluation'];
+    error?: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [history, setHistory] = useState<PronunciationHistoryItem[]>([]);
@@ -49,7 +61,6 @@ export default function PronunciationArena({
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const modelAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const maxSec = Math.max(5, Math.min(180, Number(card.maxRecordingSeconds) || 30));
 
@@ -71,10 +82,7 @@ export default function PronunciationArena({
   useEffect(() => {
     return () => {
       cleanupRecordingStream();
-      if (modelAudioRef.current) {
-        modelAudioRef.current.pause();
-        modelAudioRef.current = null;
-      }
+      stopAllAudio();
       if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
     };
   }, [audioPreviewUrl]);
@@ -101,34 +109,43 @@ export default function PronunciationArena({
     [history, subject.subjectName, card.cardNumber]
   );
 
-  const handlePlayModel = useCallback(() => {
-    if (modelAudioRef.current) {
-      modelAudioRef.current.pause();
-      modelAudioRef.current = null;
-      setPlayingModel(false);
-    }
-    const resolved = card.audioUrl ? resolveAudioUrl(card.audioUrl) : '';
-    if (resolved) {
-      const a = new Audio(resolved);
-      modelAudioRef.current = a;
-      a.onended = () => setPlayingModel(false);
-      a.onerror = () => setPlayingModel(false);
-      a.play()
-        .then(() => setPlayingModel(true))
-        .catch(() => setPlayingModel(false));
-      return;
-    }
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(card.autoReadText || card.word);
-      utter.lang = 'ar-SA';
-      utter.rate = 0.85;
-      utter.onstart = () => setPlayingModel(true);
-      utter.onend = () => setPlayingModel(false);
-      utter.onerror = () => setPlayingModel(false);
-      window.speechSynthesis.speak(utter);
-    }
-  }, [card.audioUrl, card.autoReadText, card.word]);
+  const handlePlayModel = useCallback(
+    (slow = false) => {
+      const targetMode = slow ? 'slow' : 'normal';
+      if (playingModel === targetMode || loadingModel) {
+        stopAllAudio();
+        setPlayingModel('none');
+        setLoadingModel(false);
+        return;
+      }
+      setModelNotice(null);
+      setLoadingModel(true);
+      void playArabicLessonAudio({
+        audioUrl: card.audioUrl,
+        text: card.autoReadText || card.word,
+        slow,
+        callbacks: {
+          onStart: () => {
+            setLoadingModel(false);
+            setPlayingModel(targetMode);
+          },
+          onEnd: () => {
+            setLoadingModel(false);
+            setPlayingModel('none');
+          },
+          onNotice: (msg) => {
+            setModelNotice(msg);
+          },
+          onError: (msg) => {
+            setLoadingModel(false);
+            setPlayingModel('none');
+            setModelNotice(msg);
+          },
+        },
+      });
+    },
+    [card.audioUrl, card.autoReadText, card.word, playingModel, loadingModel]
+  );
 
   const startRecording = async () => {
     setNotice(null);
@@ -182,8 +199,41 @@ export default function PronunciationArena({
     if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
     setAudioBlob(null);
     setAudioPreviewUrl(null);
+    setAiEval(null);
     setSeconds(0);
     setNotice(null);
+  };
+
+  const handleEvaluatePronunciation = async () => {
+    if (!audioBlob || evaluating) return;
+    if (!subscriberToken && !adminToken) {
+      setAiEval({ transcript: '', error: 'سجّل الدخول لتشغيل التحقق الذكي من النطق.' });
+      return;
+    }
+    setEvaluating(true);
+    setAiEval(null);
+    try {
+      const evalRes = await evaluateAudioOnServer({
+        blob: audioBlob,
+        targetWord: card.word,
+        feature: 'pronunciation',
+        subscriberToken,
+        adminToken,
+      });
+      if (!evalRes.success) {
+        setAiEval({
+          transcript: '',
+          error: evalRes.error || 'تعذر تقييم النطق حالياً.',
+        });
+      } else {
+        setAiEval({
+          transcript: evalRes.transcript || evalRes.evaluation?.detectedWord || '',
+          evaluation: evalRes.evaluation,
+        });
+      }
+    } finally {
+      setEvaluating(false);
+    }
   };
 
   const handleSubmit = async () => {
@@ -195,16 +245,45 @@ export default function PronunciationArena({
     setSubmitting(true);
     setNotice(null);
     try {
+      let currentEval = aiEval;
+      if (!currentEval?.evaluation) {
+        const evalRes = await evaluateAudioOnServer({
+          blob: audioBlob,
+          targetWord: card.word,
+          feature: 'pronunciation',
+          subscriberToken,
+          adminToken,
+        });
+        if (evalRes.success && evalRes.evaluation) {
+          currentEval = {
+            transcript: evalRes.transcript || evalRes.evaluation.detectedWord || '',
+            evaluation: evalRes.evaluation,
+          };
+          setAiEval(currentEval);
+        }
+      }
+
+      const spokenText = currentEval?.transcript || currentEval?.evaluation?.detectedWord || '';
+      const selfScore = currentEval?.evaluation?.score ?? 0;
+      const grade = currentEval?.evaluation?.grade || 'تم الإرسال';
+
       const res = await submitPronunciationRecording(subscriberToken, {
         subjectName: subject.subjectName,
         cardNumber: card.cardNumber,
         word: card.word,
         blob: audioBlob,
+        spokenText,
+        selfScore,
+        grade,
+        notes: spokenText,
       });
       if (res.success) {
         setNotice({
           ok: true,
-          text: 'تم إرسال تسجيل النطق وحفظه في ورقة answers 1 بنجاح!',
+          text:
+            selfScore > 0
+              ? `تم حفظ تسجيلك وتقييمه (${selfScore}% — ${grade}) في ورقة answers 1!`
+              : 'تم إرسال تسجيل النطق وحفظه في ورقة answers 1 بنجاح!',
         });
         setHistory((prev) => [
           {
@@ -213,14 +292,19 @@ export default function PronunciationArena({
             subjectName: subject.subjectName,
             cardNumber: card.cardNumber,
             word: card.word,
+            spokenText,
             audioLink: res.audioLink || '',
-            selfScore: 100,
-            status: 'تم الإرسال',
+            selfScore,
+            grade,
+            status: grade,
             updatedAt: new Date().toISOString(),
           },
           ...prev,
         ]);
-        clearRecording();
+        if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+        setAudioBlob(null);
+        setAudioPreviewUrl(null);
+        setSeconds(0);
       } else {
         setNotice({ ok: false, text: res.error || 'تعذر إرسال التسجيل الصوتي.' });
       }
@@ -275,16 +359,35 @@ export default function PronunciationArena({
             </p>
           )}
 
-          <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              onClick={handlePlayModel}
+              onClick={() => handlePlayModel(false)}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-600 text-white hover:bg-teal-700 text-xs font-bold shadow-xs cursor-pointer"
             >
-              <Volume2 className={`w-4 h-4 ${playingModel ? 'animate-pulse' : ''}`} />
-              <span>{playingModel ? 'جارٍ التشغيل...' : 'استمع للنطق النموذجي'}</span>
+              <Volume2 className={`w-4 h-4 ${playingModel === 'normal' || loadingModel ? 'animate-pulse' : ''}`} />
+              <span>
+                {loadingModel
+                  ? 'جارٍ التحضير...'
+                  : playingModel === 'normal'
+                    ? 'إيقاف الصوت'
+                    : 'استمع للنطق النموذجي'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePlayModel(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 text-xs font-bold cursor-pointer"
+            >
+              <Volume2 className={`w-3.5 h-3.5 ${playingModel === 'slow' ? 'animate-pulse' : ''}`} />
+              <span>{playingModel === 'slow' ? 'إيقاف' : 'بطيء'}</span>
             </button>
           </div>
+          {modelNotice && (
+            <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              {modelNotice}
+            </p>
+          )}
         </div>
       </div>
 
@@ -340,17 +443,57 @@ export default function PronunciationArena({
                 </button>
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={evaluating || submitting}
+                  onClick={() => void handleEvaluatePronunciation()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <span>{evaluating ? 'جارٍ فحص النطق...' : 'فحص الدرجة بالذكاء'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting || evaluating}
                   onClick={() => void handleSubmit()}
                   className="inline-flex items-center gap-1.5 px-6 py-2 rounded-xl bg-teal-600 text-white hover:bg-teal-700 text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{submitting ? 'جارٍ الإرسال...' : 'إرسال النطق للمعلم'}</span>
+                  <span>{submitting ? 'جارٍ التقييم والإرسال...' : 'تقييم وإرسال للمعلم'}</span>
                 </button>
               </div>
             </div>
           )}
         </div>
+
+        {aiEval && (
+          <div
+            className={`rounded-xl border px-3.5 py-3 text-xs space-y-1 ${
+              aiEval.error
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : (aiEval.evaluation?.score ?? 0) >= 70
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            {aiEval.error ? (
+              <p className="font-semibold">{aiEval.error}</p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span>التقدير: {aiEval.evaluation?.grade || '—'}</span>
+                  <span className="tabular-nums text-sm">{aiEval.evaluation?.score ?? 0}%</span>
+                </div>
+                {aiEval.transcript && (
+                  <p>
+                    <span className="font-semibold">النطق المسموع: </span>
+                    <span>{aiEval.transcript}</span>
+                  </p>
+                )}
+                {aiEval.evaluation?.feedback && (
+                  <p className="opacity-90">{aiEval.evaluation.feedback}</p>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {notice && (
           <div
@@ -376,13 +519,23 @@ export default function PronunciationArena({
                 key={`${item.updatedAt}-${idx}`}
                 className="flex items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-100 rounded-xl px-3 py-2"
               >
-                <span className="text-slate-700 font-semibold">{item.status || 'تم الإرسال'}</span>
+                <div className="min-w-0">
+                  <span className="text-slate-700 font-semibold">
+                    {item.grade || item.status || 'تم الإرسال'}
+                    {item.selfScore > 0 ? ` (${item.selfScore}%)` : ''}
+                  </span>
+                  {item.spokenText && (
+                    <span className="block text-[11px] text-slate-500 truncate">
+                      المسموع: {item.spokenText}
+                    </span>
+                  )}
+                </div>
                 {item.audioLink && (
                   <a
                     href={item.audioLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-teal-700 font-bold hover:underline"
+                    className="inline-flex items-center gap-1 text-teal-700 font-bold hover:underline shrink-0"
                   >
                     <span>فتح التسجيل</span>
                     <ExternalLink className="w-3 h-3" />

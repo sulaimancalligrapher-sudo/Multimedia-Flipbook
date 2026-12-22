@@ -327,6 +327,9 @@ function buildTargetUrl(
     if (kind === 'image') {
       return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1600`;
     }
+    if (kind === 'audio') {
+      return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&confirm=t&authuser=0`;
+    }
     return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId)}`;
   }
 

@@ -122,7 +122,9 @@ export async function submitPronunciationRecording(
     cardNumber: number;
     word: string;
     blob: Blob;
+    spokenText?: string;
     selfScore?: number;
+    grade?: string;
     notes?: string;
   }
 ): Promise<{ success: boolean; audioLink?: string; error?: string }> {
@@ -155,7 +157,9 @@ export async function submitPronunciationRecording(
       mimeType,
       fileName,
       base64Data,
-      selfScore: payload.selfScore ?? 100,
+      spokenText: payload.spokenText || '',
+      selfScore: payload.selfScore ?? 0,
+      grade: payload.grade || 'تم الإرسال',
       notes: payload.notes || '',
     }),
   });

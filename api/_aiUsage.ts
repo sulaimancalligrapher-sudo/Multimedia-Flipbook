@@ -10,7 +10,7 @@ import {
 } from './_shared.js';
 
 export type AiPlanTier = 'free' | 'paid';
-export type AiFeatureCategory = 'pronunciation' | 'matching' | 'other';
+export type AiFeatureCategory = 'pronunciation' | 'matching' | 'tts' | 'other';
 
 export interface AiModelCounters {
   requests: number;
@@ -80,6 +80,7 @@ export interface AiUsageReport {
 
 export const AI_MODEL_CATALOG = [
   'gemini-3.5-transcribe',
+  'gemini-3.8-flash-lite-tts',
   'gemini-helium',
   'gemini-3.5-flash-lite',
   'groq/whisper-large-v3-turbo',
@@ -87,6 +88,7 @@ export const AI_MODEL_CATALOG = [
 
 export const DEFAULT_FREE_MODEL_LIMITS: Record<string, number> = {
   'gemini-3.5-transcribe': 250,
+  'gemini-3.8-flash-lite-tts': 250,
   'gemini-helium': 250,
   'gemini-3.5-flash-lite': 1000,
   'groq/whisper-large-v3-turbo': 2000,
@@ -94,6 +96,7 @@ export const DEFAULT_FREE_MODEL_LIMITS: Record<string, number> = {
 
 export const DEFAULT_PAID_MODEL_LIMITS: Record<string, number> = {
   'gemini-3.5-transcribe': 5000,
+  'gemini-3.8-flash-lite-tts': 5000,
   'gemini-helium': 10000,
   'gemini-3.5-flash-lite': 15000,
   'groq/whisper-large-v3-turbo': 20000,
@@ -107,8 +110,8 @@ const ai = new GoogleGenAI({
   },
 });
 
-// Dedicated v1beta client for gemini-3.5-transcribe
-const audioAi = new GoogleGenAI({
+// Dedicated v1beta client for gemini-3.5-transcribe and gemini-3.8-flash-lite-tts
+export const audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   apiVersion: 'v1beta',
   httpOptions: {
@@ -181,6 +184,7 @@ function createEmptyDaily(dateKey: string): AiUsageDaily {
     features: {
       pronunciation: { requests: 0, success: 0, errors: 0, rateLimit429: 0 },
       matching: { requests: 0, success: 0, errors: 0, rateLimit429: 0 },
+      tts: { requests: 0, success: 0, errors: 0, rateLimit429: 0 },
       other: { requests: 0, success: 0, errors: 0, rateLimit429: 0 },
     },
     recentErrors: [],
@@ -299,7 +303,7 @@ function normalizeDailyStructure(raw: unknown, todayKey: string): AiUsageDaily {
     }
   }
   if (obj.features && typeof obj.features === 'object') {
-    for (const f of ['pronunciation', 'matching', 'other'] as AiFeatureCategory[]) {
+    for (const f of ['pronunciation', 'matching', 'tts', 'other'] as AiFeatureCategory[]) {
       const fStats = obj.features[f];
       if (!fStats) continue;
       base.features[f] = {
@@ -364,7 +368,7 @@ function mergeDailyWithDelta(
     if (dStats.lastError) t.lastError = dStats.lastError;
   }
 
-  for (const f of ['pronunciation', 'matching', 'other'] as AiFeatureCategory[]) {
+  for (const f of ['pronunciation', 'matching', 'tts', 'other'] as AiFeatureCategory[]) {
     target.features[f].requests += delta.features[f].requests;
     target.features[f].success += delta.features[f].success;
     target.features[f].errors += delta.features[f].errors;

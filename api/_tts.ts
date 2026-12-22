@@ -1,0 +1,243 @@
+import {
+  audioAi,
+  extractGeminiHttpStatus,
+  flushAiUsageBestEffort,
+  isModelIn429Cooldown,
+  recordAiCall,
+} from './_aiUsage.js';
+import { readJsonBody, type ApiRequest, type ApiResponse } from './_shared.js';
+
+const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+
+function extractUsageTokens(interaction: unknown): {
+  promptTokens: number;
+  candidatesTokens: number;
+  totalTokens: number;
+} {
+  const usage = (interaction as { usage?: Record<string, unknown> } | null)?.usage || {};
+  const promptTokens =
+    Number(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount ?? 0) || 0;
+  const candidatesTokens =
+    Number(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount ?? 0) || 0;
+  const totalTokens =
+    Number(usage.total_tokens ?? usage.totalTokenCount ?? promptTokens + candidatesTokens) || 0;
+  return { promptTokens, candidatesTokens, totalTokens };
+}
+
+function getQueryParam(req: ApiRequest, key: string): string {
+  const val = req.query?.[key];
+  if (typeof val === 'string') return val.trim();
+  if (Array.isArray(val) && val[0]) return String(val[0]).trim();
+  return '';
+}
+
+function splitTextForTtsStream(text: string, maxLen = 170): string[] {
+  const clean = text.replace(/↔/g, ' ثم ').replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const chunks: string[] = [];
+  const words = clean.split(' ');
+  let current = '';
+
+  for (const w of words) {
+    if (!current) {
+      current = w;
+    } else if (current.length + 1 + w.length <= maxLen) {
+      current += ' ' + w;
+    } else {
+      chunks.push(current);
+      current = w;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * High-fidelity Arabic TTS via Gemini Studio Voice (gemini-3.8-flash-lite-tts, voice: Kore)
+ * Ported from spoke-2 using dedicated v1beta Interactions API client.
+ */
+export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void> {
+  if ((req.method || 'POST').toUpperCase() === 'OPTIONS') {
+    res.status(200).end();
+    return;
+  }
+  if ((req.method || 'POST').toUpperCase() !== 'POST') {
+    res.status(405).json({ success: false, error: 'Method not allowed' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  const text = String(body.text || '').trim();
+  const slow = Boolean(body.slow);
+
+  if (!text) {
+    res.status(400).json({ success: false, error: 'Text is required' });
+    return;
+  }
+
+  if (text.length > 1000) {
+    res.status(400).json({ success: false, error: 'النص أطول من الحد المسموح به للنطق.' });
+    return;
+  }
+
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    res.status(503).json({
+      success: false,
+      error: 'مفتاح Gemini API غير متوفر في الخادم.',
+    });
+    return;
+  }
+
+  if (isModelIn429Cooldown(TTS_MODEL)) {
+    res.status(429).json({
+      success: false,
+      error: 'تم استنفاد حصة النطق الذكي مؤقتاً، يتم استخدام البث البديل.',
+    });
+    return;
+  }
+
+  try {
+    const speedInstruction = slow
+      ? 'انطق ببطء شديد وبوضوح فائق لكل حركة وسكون ومد لتعليم المبتدئين.'
+      : 'انطق باللغة العربية الفصحى الواضحة مع إبراز مخارج الحروف والتشكيل.';
+
+    const interaction = await audioAi.interactions.create({
+      model: TTS_MODEL,
+      input: [
+        {
+          type: 'text',
+          text: `${speedInstruction} النص: "${text}"`,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: 'Clear, articulate classical Arabic teacher',
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'ar-SA',
+            voice: 'Kore',
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audio = interaction.output_audio;
+    const tok = extractUsageTokens(interaction);
+
+    if (!audio?.data) {
+      recordAiCall({
+        model: TTS_MODEL,
+        feature: 'tts',
+        ok: false,
+        statusCode: 500,
+        errorMessage: 'لم يتم توليد الصوت',
+      });
+      await flushAiUsageBestEffort();
+      res.status(500).json({ success: false, error: 'لم يتم توليد الصوت' });
+      return;
+    }
+
+    recordAiCall({
+      model: TTS_MODEL,
+      feature: 'tts',
+      ok: true,
+      statusCode: 200,
+      ...tok,
+    });
+    await flushAiUsageBestEffort();
+
+    res.status(200).json({
+      success: true,
+      audioBase64: audio.data,
+      mimeType: audio.mime_type || 'audio/wav',
+    });
+  } catch (err) {
+    const statusCode = extractGeminiHttpStatus(err) || 500;
+    const message = err instanceof Error ? err.message : 'خطأ';
+    recordAiCall({
+      model: TTS_MODEL,
+      feature: 'tts',
+      ok: false,
+      statusCode,
+      errorMessage: message,
+    });
+    await flushAiUsageBestEffort();
+    res.status(statusCode === 429 ? 429 : 500).json({
+      success: false,
+      error: `تعذر توليد الصوت بالذكاء الاصطناعي: ${message}`,
+    });
+  }
+}
+
+/**
+ * Universal Arabic Audio Stream endpoint (exact spoke-2 fallback engine).
+ * Proxies Google Translate TTS server-side without CORS or Referer blocks.
+ * Works on every browser/device even when Arabic Web Speech voices are missing.
+ */
+export async function handleTtsStream(req: ApiRequest, res: ApiResponse): Promise<void> {
+  if ((req.method || 'GET').toUpperCase() === 'OPTIONS') {
+    res.status(200).end();
+    return;
+  }
+
+  const rawText = getQueryParam(req, 'text');
+  if (!rawText) {
+    res.status(400).send('Missing text parameter');
+    return;
+  }
+
+  const chunks = splitTextForTtsStream(rawText.slice(0, 600));
+  if (chunks.length === 0) {
+    res.status(400).send('Empty text parameter');
+    return;
+  }
+
+  try {
+    const buffers: Buffer[] = [];
+    for (const part of chunks) {
+      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${encodeURIComponent(
+        part
+      )}`;
+      const upstream = await fetch(ttsUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
+        },
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).send('Failed to fetch TTS stream');
+        return;
+      }
+      buffers.push(Buffer.from(await upstream.arrayBuffer()));
+    }
+
+    const combined = Buffer.concat(buffers);
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Length', combined.length.toString());
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.status(200);
+    const rawRes = res as unknown as {
+      send?: (body: Buffer) => void;
+      end: (body?: Buffer) => void;
+    };
+    if (typeof rawRes.send === 'function') {
+      rawRes.send(combined);
+    } else {
+      rawRes.end(combined);
+    }
+  } catch (err) {
+    console.error('[tts-stream] error:', err);
+    if (!res.headersSent) {
+      res.status(500).send('Internal server error');
+    }
+  }
+}

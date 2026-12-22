@@ -8,6 +8,7 @@ import { handleMatchingRequest } from './_matching.js';
 import { handlePronunciationRequest } from './_pronunciation.js';
 import { handleScheduleRequest } from './_schedule.js';
 import { handleTelegramRequest } from './_telegram.js';
+import { handleTts, handleTtsStream } from './_tts.js';
 import {
   handleAdminRequest,
   handleCheckMedia,
@@ -102,6 +103,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'telegram') {
     await handleTelegramRequest(req, res);
+    return;
+  }
+  if (route === 'tts') {
+    await handleTts(req, res);
+    return;
+  }
+  if (route === 'tts-stream') {
+    await handleTtsStream(req, res);
     return;
   }
 
