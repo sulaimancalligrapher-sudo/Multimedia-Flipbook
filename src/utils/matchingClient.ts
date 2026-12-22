@@ -7,6 +7,7 @@ import type {
 export interface ServerAudioEvaluationResponse {
   success: boolean;
   transcript?: string;
+  nonArabicDetected?: boolean;
   modelUsed?: string;
   providerUsed?: 'gemini' | 'groq' | 'none';
   evaluation?: {
@@ -111,6 +112,7 @@ export async function evaluateAudioOnServer(params: {
   targetWord?: string;
   candidates?: string[];
   repeatCount?: number;
+  difficultyLevel?: 'easy' | 'medium' | 'hard';
   feature?: 'pronunciation' | 'matching';
   subscriberToken?: string | null;
   adminToken?: string | null;
@@ -135,6 +137,7 @@ export async function evaluateAudioOnServer(params: {
       targetWord: params.targetWord || '',
       candidates: params.candidates || [],
       repeatCount: params.repeatCount && params.repeatCount > 0 ? params.repeatCount : 1,
+      difficultyLevel: params.difficultyLevel || 'medium',
       feature: params.feature || 'pronunciation',
     }),
   });

@@ -76,6 +76,19 @@ export async function handlePronunciationRequest(req: ApiRequest, res: ApiRespon
       return;
     }
 
+    if (action === 'categories') {
+      try {
+        const result = await callOwnAppsScriptGet('getPronunciationCategories');
+        res.status(200).json({
+          success: Boolean(result.success),
+          categories: Array.isArray(result.categories) ? result.categories : [],
+        });
+      } catch {
+        res.status(200).json({ success: false, categories: [] });
+      }
+      return;
+    }
+
     res.status(400).json({ success: false, error: `Unknown pronunciation GET action: ${action}` });
     return;
   }
@@ -106,6 +119,54 @@ export async function handlePronunciationRequest(req: ApiRequest, res: ApiRespon
       res.status(502).json({
         success: false,
         error: err instanceof Error ? err.message : 'تعذر الحفظ في ورقة الدروس',
+      });
+    }
+    return;
+  }
+
+  if (action === 'manageSubject') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'يتطلب صلاحية المشرف.',
+      });
+      return;
+    }
+    try {
+      const result = await callOwnAppsScriptPost({
+        ...body,
+        action: 'managePronunciationSubject',
+      });
+      res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر إدارة موضوعات الدروس',
+      });
+    }
+    return;
+  }
+
+  if (action === 'saveCategories') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'يتطلب صلاحية المشرف.',
+      });
+      return;
+    }
+    try {
+      const result = await callOwnAppsScriptPost({
+        ...body,
+        action: 'savePronunciationCategories',
+      });
+      res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر حفظ الفئات',
       });
     }
     return;

@@ -1,26 +1,44 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   ExternalLink,
   Eye,
   Mic,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
+  Settings2,
   Trash2,
   Upload,
+  Volume2,
+  X,
 } from 'lucide-react';
 import type {
   PronunciationCard,
+  PronunciationDifficultyLevel,
   PronunciationHistoryItem,
   PronunciationLessonSubject,
 } from '../types/flipbook';
 import {
+  DEFAULT_PRONUNCIATION_CATEGORIES,
   deletePronunciationCardAdmin,
+  fetchPronunciationCategories,
   fetchPronunciationHistory,
   fetchPronunciationSubjects,
+  managePronunciationSubjectAdmin,
   savePronunciationCardAdmin,
+  savePronunciationCategoriesAdmin,
 } from '../utils/pronunciationClient';
+import { playArabicLessonAudio, stopAllAudio } from '../utils/arabicAudio';
+import {
+  DEFAULT_MAX_RETRIES,
+  getRetryPolicyLabel,
+  getRetryPolicyMode,
+  type RetryPolicyMode,
+} from '../utils/retryLimit';
 import PronunciationArena from './PronunciationArena';
 import TeacherAudioRecorder from './TeacherAudioRecorder';
 
@@ -32,21 +50,48 @@ interface PronunciationAdminTabProps {
   onPreviewCard?: (subject: PronunciationLessonSubject, card: PronunciationCard) => void;
 }
 
-const EMPTY_CARD = (num = 1): PronunciationCard => ({
+const EMPTY_CARD = (num = 1, defaultCategory = 'الكلمة'): PronunciationCard => ({
   id: `pron-${num}`,
   cardNumber: num,
-  category: 'الكلمة',
+  category: defaultCategory,
   word: '',
   meaning: '',
   makhrajTip: '',
   autoReadText: '',
   repeatCount: 1,
+  difficultyLevel: 'medium',
   exampleSentence: '',
   imageUrl: '',
   audioUrl: '',
   notes: '',
-  maxRecordingSeconds: 30,
+  maxRecordingSeconds: 5,
+  allowRetry: true,
+  maxRetries: DEFAULT_MAX_RETRIES,
 });
+
+const DIFFICULTY_META: Record<
+  PronunciationDifficultyLevel,
+  { label: string; badge: string; active: string; hint: string }
+> = {
+  easy: {
+    label: 'سهل',
+    badge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    active: 'bg-emerald-600 text-white border-emerald-600',
+    hint: 'مرن للمبتدئين (عتبة النجاح 55%)',
+  },
+  medium: {
+    label: 'متوسط',
+    badge: 'bg-sky-100 text-sky-800 border-sky-300',
+    active: 'bg-sky-600 text-white border-sky-600',
+    hint: 'متوازن (عتبة النجاح 70%)',
+  },
+  hard: {
+    label: 'متقدم',
+    badge: 'bg-purple-100 text-purple-800 border-purple-300',
+    active: 'bg-purple-600 text-white border-purple-600',
+    hint: 'صارم مع مراعاة التشكيل (عتبة النجاح 85%)',
+  },
+};
 
 export default function PronunciationAdminTab({
   adminToken,
@@ -57,6 +102,7 @@ export default function PronunciationAdminTab({
 }: PronunciationAdminTabProps) {
   const [subTab, setSubTab] = useState<'manage' | 'results'>('manage');
   const [subjects, setSubjects] = useState<PronunciationLessonSubject[]>([]);
+  const [categories, setCategories] = useState<string[]>([...DEFAULT_PRONUNCIATION_CATEGORIES]);
   const [history, setHistory] = useState<PronunciationHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -64,35 +110,62 @@ export default function PronunciationAdminTab({
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [subjectName, setSubjectName] = useState('');
+  const [extraSubjects, setExtraSubjects] = useState<string[]>([]);
   const [draft, setDraft] = useState<PronunciationCard>(() => EMPTY_CARD(1));
   const [previewing, setPreviewing] = useState(false);
+  const [testingAutoRead, setTestingAutoRead] = useState(false);
+
+  // Subject Manager Modal
+  const [subjectModalOpen, setSubjectModalOpen] = useState(false);
+  const [newSubjectInput, setNewSubjectInput] = useState('');
+  const [editingSubjectOld, setEditingSubjectOld] = useState<string | null>(null);
+  const [editingSubjectNew, setEditingSubjectNew] = useState('');
+  const [busySubject, setBusySubject] = useState(false);
+
+  // Category Manager Modal
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [newCategoryInput, setNewCategoryInput] = useState('');
+  const [editingCatOld, setEditingCatOld] = useState<string | null>(null);
+  const [editingCatNew, setEditingCatNew] = useState('');
+
+  const allSubjectNames = Array.from(
+    new Set([...subjects.map((s) => s.subjectName), ...extraSubjects].filter(Boolean))
+  );
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [subRes, histRes] = await Promise.all([
+      const [subRes, histRes, catList] = await Promise.all([
         fetchPronunciationSubjects(),
         fetchPronunciationHistory(adminToken),
+        fetchPronunciationCategories(),
       ]);
       if (subRes.success) {
         setSubjects(subRes.subjects);
         onSubjectsUpdated(subRes.subjects);
+        if (subRes.subjects.length > 0 && !subjectName) {
+          setSubjectName(subRes.subjects[0].subjectName);
+        }
       }
       if (histRes.success) setHistory(histRes.history);
+      if (catList.length > 0) setCategories(catList);
     } finally {
       setLoading(false);
     }
-  }, [adminToken, onSubjectsUpdated]);
+  }, [adminToken, onSubjectsUpdated, subjectName]);
 
   useEffect(() => {
     void loadData();
+    return () => {
+      stopAllAudio();
+    };
   }, [loadData]);
 
   const handleSave = async () => {
     const cleanSubj = subjectName.trim();
     const cleanWord = draft.word.trim();
     if (!cleanSubj || !cleanWord) {
-      setNotice({ ok: false, text: 'يرجى إدخال اسم الموضوع والكلمة المطلوب نطقها.' });
+      setNotice({ ok: false, text: 'يرجى اختيار أو إضافة موضوع الدرس وكتابة الكلمة المطلوب نطقها.' });
       return;
     }
     setSaving(true);
@@ -101,6 +174,10 @@ export default function PronunciationAdminTab({
       const res = await savePronunciationCardAdmin(adminToken, cleanSubj, {
         ...draft,
         word: cleanWord,
+        difficultyLevel: draft.difficultyLevel || 'medium',
+        maxRecordingSeconds: Math.max(2, Number(draft.maxRecordingSeconds) || 5),
+        allowRetry: (draft.maxRetries ?? DEFAULT_MAX_RETRIES) !== 0,
+        maxRetries: draft.maxRetries ?? DEFAULT_MAX_RETRIES,
       });
       if (res.reauthRequired) {
         onSessionExpired(res.error);
@@ -109,7 +186,8 @@ export default function PronunciationAdminTab({
       if (res.success && res.subjects) {
         setSubjects(res.subjects);
         onSubjectsUpdated(res.subjects);
-        setNotice({ ok: true, text: 'تم حفظ البطاقة في ورقة «الدروس» بنجاح!' });
+        setExtraSubjects((prev) => prev.filter((n) => n !== cleanSubj));
+        setNotice({ ok: true, text: 'تم حفظ البطاقة وإعداداتها في ورقة «الدروس» بنجاح!' });
       } else {
         setNotice({ ok: false, text: res.error || 'تعذر الحفظ في ورقة الدروس.' });
       }
@@ -156,6 +234,186 @@ export default function PronunciationAdminTab({
     }
   };
 
+  const handleTestAutoRead = () => {
+    const text = (draft.autoReadText || draft.exampleSentence || draft.word || '').trim();
+    if (!text) return;
+    if (testingAutoRead) {
+      stopAllAudio();
+      setTestingAutoRead(false);
+      return;
+    }
+    setTestingAutoRead(true);
+    void playArabicLessonAudio({
+      text,
+      callbacks: {
+        onStart: () => setTestingAutoRead(true),
+        onEnd: () => setTestingAutoRead(false),
+        onError: (msg) => {
+          setTestingAutoRead(false);
+          setNotice({ ok: false, text: msg });
+        },
+      },
+    });
+  };
+
+  // Subject manager actions
+  const handleAddSubject = () => {
+    const name = newSubjectInput.trim();
+    if (!name) return;
+    if (!allSubjectNames.includes(name)) {
+      setExtraSubjects((prev) => [...prev, name]);
+    }
+    setSubjectName(name);
+    setNewSubjectInput('');
+  };
+
+  const handleRenameSubject = async (oldName: string) => {
+    const newName = editingSubjectNew.trim();
+    if (!newName || newName === oldName) {
+      setEditingSubjectOld(null);
+      return;
+    }
+    const isSaved = subjects.some((s) => s.subjectName === oldName);
+    if (!isSaved) {
+      setExtraSubjects((prev) => prev.map((x) => (x === oldName ? newName : x)));
+      if (subjectName === oldName) setSubjectName(newName);
+      setEditingSubjectOld(null);
+      return;
+    }
+    setBusySubject(true);
+    try {
+      const res = await managePronunciationSubjectAdmin(adminToken, {
+        op: 'rename',
+        subjectName: oldName,
+        newName,
+      });
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (res.success && res.subjects) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+        if (subjectName === oldName) setSubjectName(newName);
+        setNotice({ ok: true, text: `تم تغيير اسم الدرس إلى «${newName}».` });
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر إعادة التسمية.' });
+      }
+    } finally {
+      setBusySubject(false);
+      setEditingSubjectOld(null);
+    }
+  };
+
+  const handleDeleteSubject = async (name: string) => {
+    const isSaved = subjects.some((s) => s.subjectName === name);
+    if (!isSaved) {
+      setExtraSubjects((prev) => prev.filter((x) => x !== name));
+      if (subjectName === name) setSubjectName(allSubjectNames.find((x) => x !== name) || '');
+      return;
+    }
+    setBusySubject(true);
+    try {
+      const res = await managePronunciationSubjectAdmin(adminToken, {
+        op: 'delete',
+        subjectName: name,
+      });
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (res.success && res.subjects) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+        if (subjectName === name) setSubjectName(res.subjects[0]?.subjectName || '');
+        setNotice({ ok: true, text: `تم حذف الدرس «${name}».` });
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر حذف الدرس.' });
+      }
+    } finally {
+      setBusySubject(false);
+    }
+  };
+
+  const handleReorderSubject = async (index: number, direction: -1 | 1) => {
+    const savedNames = subjects.map((s) => s.subjectName);
+    const targetIdx = index + direction;
+    if (index < 0 || targetIdx < 0 || targetIdx >= savedNames.length) return;
+    const nextOrder = [...savedNames];
+    [nextOrder[index], nextOrder[targetIdx]] = [nextOrder[targetIdx], nextOrder[index]];
+    setBusySubject(true);
+    try {
+      const res = await managePronunciationSubjectAdmin(adminToken, {
+        op: 'reorder',
+        orderedNames: nextOrder,
+      });
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (res.success && res.subjects) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر إعادة ترتيب الدروس.' });
+      }
+    } finally {
+      setBusySubject(false);
+    }
+  };
+
+  // Category manager actions
+  const persistCategories = async (next: string[]) => {
+    const res = await savePronunciationCategoriesAdmin(adminToken, next);
+    setCategories(res.categories);
+    if (res.error) setNotice({ ok: false, text: res.error });
+  };
+
+  const handleAddCategory = async () => {
+    const name = newCategoryInput.trim();
+    if (!name) return;
+    if (!categories.includes(name)) {
+      await persistCategories([...categories, name]);
+    }
+    setDraft((p) => ({ ...p, category: name }));
+    setNewCategoryInput('');
+  };
+
+  const handleRenameCategory = async (oldName: string) => {
+    const newName = editingCatNew.trim();
+    if (!newName || newName === oldName) {
+      setEditingCatOld(null);
+      return;
+    }
+    const next = categories.map((c) => (c === oldName ? newName : c));
+    await persistCategories(next);
+    if (draft.category === oldName) setDraft((p) => ({ ...p, category: newName }));
+    setEditingCatOld(null);
+  };
+
+  const handleDeleteCategory = async (name: string) => {
+    if (categories.length <= 1) return;
+    const next = categories.filter((c) => c !== name);
+    await persistCategories(next);
+    if (draft.category === name) setDraft((p) => ({ ...p, category: next[0] || 'الكلمة' }));
+  };
+
+  const retryPolicyMode: RetryPolicyMode = getRetryPolicyMode(draft);
+
+  const setRetryPolicyMode = (mode: RetryPolicyMode) => {
+    if (mode === 'unlimited') {
+      setDraft((p) => ({ ...p, allowRetry: true, maxRetries: -1 }));
+    } else if (mode === 'disabled') {
+      setDraft((p) => ({ ...p, allowRetry: false, maxRetries: 0 }));
+    } else {
+      setDraft((p) => ({
+        ...p,
+        allowRetry: true,
+        maxRetries: p.maxRetries && p.maxRetries > 0 ? p.maxRetries : DEFAULT_MAX_RETRIES,
+      }));
+    }
+  };
+
   return (
     <div dir="rtl" className="space-y-5">
       {/* Header */}
@@ -169,7 +427,7 @@ export default function PronunciationAdminTab({
               النطق والمفردات (الدروس / answers 1)
             </h2>
             <p className="text-xs text-slate-500">
-              أضف بطاقات الكلمات مع النطق النموذجي والصورة لتدريب المشتركين وحفظ تسجيلاتهم مباشرة.
+              أضف بطاقات الكلمات مع النطق النموذجي ومستوى التدقيق ومدة التسجيل وعدد المحاولات.
             </p>
           </div>
         </div>
@@ -233,7 +491,7 @@ export default function PronunciationAdminTab({
                   const nextNum = existing
                     ? Math.max(0, ...existing.cards.map((c) => c.cardNumber)) + 1
                     : 1;
-                  setDraft(EMPTY_CARD(nextNum));
+                  setDraft(EMPTY_CARD(nextNum, categories[0] || 'الكلمة'));
                 }}
                 className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 hover:underline cursor-pointer"
               >
@@ -242,18 +500,32 @@ export default function PronunciationAdminTab({
               </button>
             </div>
 
+            {/* Subject Dropdown + Manage Button */}
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  موضوع الدرس *
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="text-xs font-semibold text-slate-700">موضوع الدرس *</label>
+                  <button
+                    type="button"
+                    onClick={() => setSubjectModalOpen(true)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-700 hover:underline cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>إدارة/تعديل/ترتيب</span>
+                  </button>
+                </div>
+                <select
                   value={subjectName}
                   onChange={(e) => setSubjectName(e.target.value)}
-                  placeholder="مثال: الحروف اللثوية"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-                />
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white font-semibold"
+                >
+                  <option value="">— اختر موضوع الدرس أو أضف جديداً —</option>
+                  {allSubjectNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -274,19 +546,33 @@ export default function PronunciationAdminTab({
               </div>
             </div>
 
+            {/* Category Dropdown + Manage Button + Word */}
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  الفئة
-                </label>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="text-xs font-semibold text-slate-700">الفئة</label>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryModalOpen(true)}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-teal-700 hover:underline cursor-pointer"
+                    title="إدارة الفئات"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>إدارة</span>
+                  </button>
+                </div>
                 <select
-                  value={draft.category || 'الكلمة'}
+                  value={draft.category || categories[0] || 'الكلمة'}
                   onChange={(e) => setDraft((p) => ({ ...p, category: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white"
                 >
-                  <option value="الكلمة">الكلمة</option>
-                  <option value="الحرف">الحرف</option>
-                  <option value="الجملة">الجملة</option>
+                  {Array.from(
+                    new Set([...categories, ...(draft.category ? [draft.category] : [])])
+                  ).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="col-span-2">
@@ -315,24 +601,43 @@ export default function PronunciationAdminTab({
               />
             </div>
 
+            {/* Auto-Read Text with Test-Listen Button */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                نص للقراءة الآلية (اختياري — يُستخدم للنطق الآلي إذا لا يوجد ملف صوت)
+                نص للقراءة الآلية (اختياري — يُنطق آلياً إذا لا يوجد ملف صوت)
               </label>
-              <input
-                type="text"
-                value={draft.autoReadText ?? draft.exampleSentence ?? ''}
-                onChange={(e) =>
-                  setDraft((p) => ({
-                    ...p,
-                    autoReadText: e.target.value,
-                    exampleSentence: e.target.value,
-                  }))
-                }
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={draft.autoReadText ?? draft.exampleSentence ?? ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      autoReadText: e.target.value,
+                      exampleSentence: e.target.value,
+                    }))
+                  }
+                  placeholder="اتركه فارغاً لقراءة نص الدرس نفسه"
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleTestAutoRead}
+                  disabled={!(draft.autoReadText || draft.exampleSentence || draft.word).trim()}
+                  className={`inline-flex items-center gap-1 px-3 py-2 rounded-lg border text-xs font-bold shrink-0 cursor-pointer disabled:opacity-40 ${
+                    testingAutoRead
+                      ? 'bg-teal-600 text-white border-teal-600'
+                      : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
+                  }`}
+                  title="استماع للقراءة الآلية"
+                >
+                  <Volume2 className={`w-3.5 h-3.5 ${testingAutoRead ? 'animate-pulse' : ''}`} />
+                  <span>{testingAutoRead ? 'إيقاف' : 'استماع'}</span>
+                </button>
+              </div>
             </div>
 
+            {/* Image URL */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-700">
                 صورة توضيحية (اختياري)
@@ -360,9 +665,10 @@ export default function PronunciationAdminTab({
               </div>
             </div>
 
+            {/* Audio URL + Inline Recorder */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-700">
-                النطق النموذجي (اختياري — يُنطق تلقائياً بالمتصفح عند تركه فارغاً)
+                النطق النموذجي (اختياري — يُنطق آلياً عند تركه فارغاً)
               </label>
               <div className="flex gap-2">
                 <input
@@ -401,6 +707,7 @@ export default function PronunciationAdminTab({
               </div>
             </div>
 
+            {/* Makhraj Tip + Repeat Count */}
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -438,6 +745,94 @@ export default function PronunciationAdminTab({
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
                 />
               </div>
+            </div>
+
+            {/* Evaluation Difficulty (3 levels) + Duration (default 5s) + Retry Policy */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  مستوى التقييم والتدقيق
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['easy', 'medium', 'hard'] as PronunciationDifficultyLevel[]).map((lvl) => {
+                    const selected = (draft.difficultyLevel || 'medium') === lvl;
+                    const meta = DIFFICULTY_META[lvl];
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setDraft((p) => ({ ...p, difficultyLevel: lvl }))}
+                        title={meta.hint}
+                        className={`py-2 px-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          selected
+                            ? meta.active
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  {DIFFICULTY_META[draft.difficultyLevel || 'medium'].hint}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1">
+                    مدة التسجيل (ثانية)
+                  </label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={120}
+                    value={draft.maxRecordingSeconds || 5}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        maxRecordingSeconds: Math.max(2, Math.min(120, Number(e.target.value) || 5)),
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1">
+                    خيار المحاولات
+                  </label>
+                  <select
+                    value={retryPolicyMode}
+                    onChange={(e) => setRetryPolicyMode(e.target.value as RetryPolicyMode)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white font-semibold"
+                  >
+                    <option value="limited">عدد محدد</option>
+                    <option value="unlimited">غير محدد</option>
+                    <option value="disabled">منع الإعادة</option>
+                  </select>
+                </div>
+              </div>
+
+              {retryPolicyMode === 'limited' && (
+                <div className="flex items-center justify-between gap-2 bg-white rounded-lg border border-slate-200 px-3 py-2">
+                  <span className="text-xs font-semibold text-slate-700">عدد المحاولات المسموحة:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={draft.maxRetries && draft.maxRetries > 0 ? draft.maxRetries : DEFAULT_MAX_RETRIES}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        allowRetry: true,
+                        maxRetries: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                      }))
+                    }
+                    className="w-20 px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold text-center tabular-nums"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2 pt-2">
@@ -495,54 +890,72 @@ export default function PronunciationAdminTab({
                     >
                       <div className="text-xs font-bold text-slate-900">{subj.subjectName}</div>
                       <div className="space-y-1.5">
-                        {subj.cards.map((c) => (
-                          <div
-                            key={`${subj.id}-${c.cardNumber}`}
-                            className="bg-white rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-sm font-bold text-slate-900 truncate">
-                                #{c.cardNumber} — {c.word}
-                              </div>
-                              {c.meaning && (
-                                <div className="text-[10px] text-slate-500 truncate">
-                                  {c.meaning}
+                        {subj.cards.map((c) => {
+                          const diffMeta = DIFFICULTY_META[c.difficultyLevel || 'medium'];
+                          return (
+                            <div
+                              key={`${subj.id}-${c.cardNumber}`}
+                              className="bg-white rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="text-sm font-bold text-slate-900 truncate">
+                                  #{c.cardNumber} — {c.word}
                                 </div>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {onPreviewCard && (
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  <span className={`px-1.5 py-0.5 rounded border font-bold ${diffMeta.badge}`}>
+                                    {diffMeta.label}
+                                  </span>
+                                  <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold tabular-nums">
+                                    {c.maxRecordingSeconds || 5} ث
+                                  </span>
+                                  <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">
+                                    {getRetryPolicyLabel(c)}
+                                  </span>
+                                  {c.category && (
+                                    <span className="text-teal-700 font-semibold">{c.category}</span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {onPreviewCard && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onPreviewCard(subj, c)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
+                                    title="معاينة / اختبار باسم الإدارة"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                    <span>اختبار</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => onPreviewCard(subj, c)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
-                                  title="معاينة / اختبار باسم الإدارة"
+                                  onClick={() => {
+                                    setSubjectName(subj.subjectName);
+                                    setDraft({
+                                      ...c,
+                                      difficultyLevel: c.difficultyLevel || 'medium',
+                                      maxRecordingSeconds: c.maxRecordingSeconds || 5,
+                                      maxRetries: c.maxRetries ?? DEFAULT_MAX_RETRIES,
+                                      allowRetry: (c.maxRetries ?? DEFAULT_MAX_RETRIES) !== 0,
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-teal-100 hover:text-teal-800 text-[11px] font-bold cursor-pointer"
                                 >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>اختبار</span>
+                                  تعديل
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSubjectName(subj.subjectName);
-                                  setDraft({ ...c });
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-teal-100 hover:text-teal-800 text-[11px] font-bold cursor-pointer"
-                              >
-                                تعديل
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDelete(subj.subjectName, c.cardNumber)}
-                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="حذف البطاقة"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDelete(subj.subjectName, c.cardNumber)}
+                                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="حذف البطاقة"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
@@ -612,6 +1025,228 @@ export default function PronunciationAdminTab({
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Manage Subjects Modal */}
+      {subjectModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md max-h-[80vh] flex flex-col shadow-xl">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">إدارة موضوعات الدروس</h3>
+                <p className="text-[11px] text-slate-500">إضافة، تعديل الاسم، حذف، أو إعادة ترتيب</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubjectModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto flex-1">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newSubjectInput}
+                  onChange={(e) => setNewSubjectInput(e.target.value)}
+                  placeholder="اسم درس جديد..."
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddSubject();
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddSubject}
+                  className="px-3.5 py-2 rounded-lg bg-teal-600 text-white text-xs font-bold hover:bg-teal-700 cursor-pointer"
+                >
+                  إضافة
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                {allSubjectNames.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-4">لا توجد دروس بعد.</p>
+                ) : (
+                  allSubjectNames.map((name) => {
+                    const savedIdx = subjects.findIndex((s) => s.subjectName === name);
+                    const isEditing = editingSubjectOld === name;
+                    return (
+                      <div
+                        key={name}
+                        className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                      >
+                        {isEditing ? (
+                          <div className="flex-1 flex gap-1.5">
+                            <input
+                              type="text"
+                              value={editingSubjectNew}
+                              onChange={(e) => setEditingSubjectNew(e.target.value)}
+                              className="flex-1 px-2 py-1 rounded border border-teal-400 text-xs bg-white"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              disabled={busySubject}
+                              onClick={() => void handleRenameSubject(name)}
+                              className="px-2.5 py-1 rounded bg-teal-600 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              حفظ
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs font-bold text-slate-800 truncate flex-1">{name}</span>
+                        )}
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {savedIdx >= 0 && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busySubject || savedIdx === 0}
+                                onClick={() => void handleReorderSubject(savedIdx, -1)}
+                                className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                                title="تحريك لأعلى"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busySubject || savedIdx === subjects.length - 1}
+                                onClick={() => void handleReorderSubject(savedIdx, 1)}
+                                className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                                title="تحريك لأسفل"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSubjectOld(name);
+                              setEditingSubjectNew(name);
+                            }}
+                            className="p-1 rounded text-slate-600 hover:bg-slate-200 cursor-pointer"
+                            title="تعديل الاسم"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busySubject}
+                            onClick={() => void handleDeleteSubject(name)}
+                            className="p-1 rounded text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            title="حذف الدرس"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manage Categories Modal */}
+      {categoryModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md max-h-[80vh] flex flex-col shadow-xl">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">إدارة الفئات</h3>
+                <p className="text-[11px] text-slate-500">تعديل الاسم أو إضافة أو حذف الفئة</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCategoryModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto flex-1">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newCategoryInput}
+                  onChange={(e) => setNewCategoryInput(e.target.value)}
+                  placeholder="اسم فئة جديدة (مثل: الحروف اللثوية)"
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleAddCategory();
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddCategory()}
+                  className="px-3.5 py-2 rounded-lg bg-teal-600 text-white text-xs font-bold hover:bg-teal-700 cursor-pointer"
+                >
+                  إضافة
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                {categories.map((cat) => {
+                  const isEditing = editingCatOld === cat;
+                  return (
+                    <div
+                      key={cat}
+                      className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                    >
+                      {isEditing ? (
+                        <div className="flex-1 flex gap-1.5">
+                          <input
+                            type="text"
+                            value={editingCatNew}
+                            onChange={(e) => setEditingCatNew(e.target.value)}
+                            className="flex-1 px-2 py-1 rounded border border-teal-400 text-xs bg-white"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleRenameCategory(cat)}
+                            className="px-2.5 py-1 rounded bg-teal-600 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            حفظ
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-800 flex-1">{cat}</span>
+                      )}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCatOld(cat);
+                            setEditingCatNew(cat);
+                          }}
+                          className="p-1 rounded text-slate-600 hover:bg-slate-200 cursor-pointer"
+                          title="تعديل الفئة"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={categories.length <= 1}
+                          onClick={() => void handleDeleteCategory(cat)}
+                          className="p-1 rounded text-rose-600 hover:bg-rose-100 disabled:opacity-30 cursor-pointer"
+                          title="حذف الفئة"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}

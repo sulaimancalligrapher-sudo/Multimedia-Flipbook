@@ -646,3 +646,90 @@ export async function submitDictationAnswerOnServer(
     error?: string;
   };
 }
+
+/**
+ * Parse spoke-2 style Col 1 ("السؤال N") where optional image/audio URLs
+ * may be embedded cleanly as separate lines ("صورة: https://...", "صوت: https://...").
+ */
+export function parseDictationQuestionBlocks(rawQuestion: string): {
+  text: string;
+  imageUrl: string;
+  audioUrl: string;
+} {
+  const lines = String(rawQuestion || '').split(/\r?\n/);
+  const textParts: string[] = [];
+  let imageUrl = '';
+  let audioUrl = '';
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const imgMatch = line.match(/^(?:صورة|رابط\s*الصورة|image)\s*[:：]\s*(https?:\/\/\S+|\/\S+)/i);
+    if (imgMatch && !imageUrl) {
+      imageUrl = imgMatch[1].trim();
+      continue;
+    }
+    const audMatch = line.match(/^(?:صوت|رابط\s*الصوت|audio)\s*[:：]\s*(https?:\/\/\S+|\/\S+)/i);
+    if (audMatch && !audioUrl) {
+      audioUrl = audMatch[1].trim();
+      continue;
+    }
+    textParts.push(line);
+  }
+
+  // Also detect inline " | صورة: ..." separators
+  let cleanText = textParts.join(' ').trim();
+  const inlineImg = cleanText.match(/\|\s*(?:صورة|image)\s*[:：]\s*(https?:\/\/\S+)/i);
+  if (inlineImg) {
+    if (!imageUrl) imageUrl = inlineImg[1].trim();
+    cleanText = cleanText.replace(inlineImg[0], '').trim();
+  }
+  const inlineAud = cleanText.match(/\|\s*(?:صوت|audio)\s*[:：]\s*(https?:\/\/\S+)/i);
+  if (inlineAud) {
+    if (!audioUrl) audioUrl = inlineAud[1].trim();
+    cleanText = cleanText.replace(inlineAud[0], '').trim();
+  }
+
+  return { text: cleanText, imageUrl, audioUrl };
+}
+
+export function buildDictationQuestionString(params: {
+  text: string;
+  imageUrl?: string;
+}): string {
+  const cleanText = String(params.text || '').trim();
+  const cleanImg = String(params.imageUrl || '').trim();
+  const blocks: string[] = [];
+  if (cleanText) blocks.push(cleanText);
+  if (cleanImg) blocks.push(`صورة: ${cleanImg}`);
+  return blocks.join('\n');
+}
+
+export async function manageDictationSubjectAdmin(
+  adminToken: string,
+  payload:
+    | { op: 'rename'; subjectName: string; newName: string }
+    | { op: 'delete'; subjectName: string }
+    | { op: 'reorder'; orderedNames: string[] }
+): Promise<{
+  success: boolean;
+  subjects?: DictationLessonSubject[];
+  error?: string;
+  reauthRequired?: boolean;
+}> {
+  const res = await fetch('/api/dictation', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ action: 'manageSubject', ...payload }),
+  });
+  return (await res.json()) as {
+    success: boolean;
+    subjects?: DictationLessonSubject[];
+    error?: string;
+    reauthRequired?: boolean;
+  };
+}
+

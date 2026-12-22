@@ -111,6 +111,30 @@ export async function handleDictationRequest(req: ApiRequest, res: ApiResponse):
     return;
   }
 
+  if (action === 'manageSubject') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'يتطلب صلاحية المشرف.',
+      });
+      return;
+    }
+    try {
+      const result = await callOwnAppsScriptPost({
+        ...body,
+        action: 'manageDictationSubject',
+      });
+      res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر إدارة موضوعات الإملاء والترتيب',
+      });
+    }
+    return;
+  }
+
   if (action === 'submitAnswer') {
     const subscriber = resolveSubscriberOrAdminTest(req);
     if (!subscriber) {

@@ -685,6 +685,33 @@ export async function transcribeAudioWithGroqWhisper(params: {
   }
 }
 
+export function sanitizeArabicTranscript(raw: string): {
+  text: string;
+  nonArabicDetected: boolean;
+} {
+  const input = String(raw || '').trim();
+  if (!input) return { text: '', nonArabicDetected: false };
+  const arabicChars = (input.match(/[\u0600-\u06FF]/g) || []).length;
+  // Detect any non-Arabic script letters (Latin, Thai, Cyrillic, Greek, Hebrew, CJK, Devanagari, etc.)
+  const foreignChars = (input.match(/[A-Za-z\u00C0-\u024F\u0370-\u052F\u0590-\u05FF\u0900-\u0DFF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g) || []).length;
+
+  if (arabicChars === 0 && foreignChars > 0) {
+    return { text: '', nonArabicDetected: true };
+  }
+  if (foreignChars > 0 && foreignChars >= arabicChars) {
+    return { text: '', nonArabicDetected: true };
+  }
+  if (foreignChars > 0) {
+    // Strip stray foreign words/characters while keeping Arabic text intact
+    const cleaned = input
+      .replace(/[A-Za-z\u00C0-\u024F\u0370-\u052F\u0590-\u05FF\u0900-\u0DFF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return { text: cleaned, nonArabicDetected: cleaned.length === 0 };
+  }
+  return { text: input, nonArabicDetected: false };
+}
+
 export async function transcribeAudioWithCascade(params: {
   audioBase64: string;
   mimeType: string;
@@ -693,6 +720,7 @@ export async function transcribeAudioWithCascade(params: {
 }): Promise<{
   ok: boolean;
   transcript: string;
+  nonArabicDetected?: boolean;
   modelUsed: string;
   providerUsed: 'gemini' | 'groq' | 'none';
   error?: string;
@@ -721,7 +749,9 @@ export async function transcribeAudioWithCascade(params: {
     : 'استمع بدقة وفرّغ الكلام العربي المسموع فقط.';
 
   const plainTranscribePrompt = `أنت مفرغ ومدقق صوتي عربي محترف. ${promptContext}
-اكتب الكلمة أو العبارة التي نطق بها المتحدث حرفياً كما سُمعت مع ضبط التشكيل إن أمكن، دون تصحيح الأخطاء ودون أي شرح إضافي. إذا كان الصوت صامتاً فأرجع نصاً فارغاً فقط.`;
+قاعدة صارمة جداً: اكتب الناتج بحروف عربية فقط مع ضبط التشكيل إن أمكن، دون تصحيح الأخطاء ودون أي شرح إضافي.
+يُمنع منعاً باتاً كتابة أي حروف إنجليزية أو تايلاندية أو روسية أو أجنبية أو ترجمة صوتية بحروف غير عربية مهما كان الصوت غير واضح.
+إذا كان المتحدث ينطق كلمة عربية خاطئة فاكتب أقرب ما سُمع بحروف عربية فقط. وإذا كان الصوت صامتاً أو ضجيجاً فقط فأرجع نصاً فارغاً.`;
 
   let lastError = '';
 
@@ -745,10 +775,12 @@ export async function transcribeAudioWithCascade(params: {
           statusCode: 200,
           ...tok,
         });
-        const transcript = parseTranscriptText(interaction.output_text);
+        const rawTranscript = parseTranscriptText(interaction.output_text);
+        const checked = sanitizeArabicTranscript(rawTranscript);
         return {
           ok: true,
-          transcript,
+          transcript: checked.text,
+          nonArabicDetected: checked.nonArabicDetected,
           modelUsed: 'gemini-3.5-transcribe',
           providerUsed: 'gemini',
         };
@@ -776,7 +808,7 @@ export async function transcribeAudioWithCascade(params: {
             { type: 'text', text: plainTranscribePrompt },
           ],
           system_instruction:
-            'أنت مدقق ومفرغ صوتي عربي محايد 100%. اكتب ما تسمعه في الصوت حرفياً فقط بصيغة JSON: {"transcript": "..."}.',
+            'أنت مدقق ومفرغ صوتي عربي محايد 100%. اكتب ما تسمعه في الصوت بحروف عربية فقط (يُمنع منعاً باتاً استخدام أي حروف إنجليزية أو أجنبية) بصيغة JSON: {"transcript": "..."}. إذا كان الصوت غير واضح أو غير عربي فأرجع {"transcript": ""}.',
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -798,10 +830,12 @@ export async function transcribeAudioWithCascade(params: {
           statusCode: 200,
           ...tok,
         });
-        const transcript = parseTranscriptText(interaction.output_text);
+        const rawTranscript = parseTranscriptText(interaction.output_text);
+        const checked = sanitizeArabicTranscript(rawTranscript);
         return {
           ok: true,
-          transcript,
+          transcript: checked.text,
+          nonArabicDetected: checked.nonArabicDetected,
           modelUsed: fallbackModel,
           providerUsed: 'gemini',
         };
@@ -828,9 +862,11 @@ export async function transcribeAudioWithCascade(params: {
       feature,
     });
     if (groqRes.ok) {
+      const checked = sanitizeArabicTranscript(groqRes.text || '');
       return {
         ok: true,
-        transcript: groqRes.text || '',
+        transcript: checked.text,
+        nonArabicDetected: checked.nonArabicDetected,
         modelUsed: 'groq/whisper-large-v3-turbo',
         providerUsed: 'groq',
       };
@@ -874,10 +910,14 @@ function levenshtein(a: string, b: string): number {
   return dp[b.length][a.length];
 }
 
+export type EvaluationDifficulty = 'easy' | 'medium' | 'hard';
+
 export function evaluateArabicTranscript(
   targetWord: string,
   transcript: string,
-  requiredRepetitions = 1
+  requiredRepetitions = 1,
+  difficultyLevel: EvaluationDifficulty = 'medium',
+  nonArabicDetected = false
 ) {
   const normTarget = normalizeArabicPlain(targetWord);
   const normSpoken = normalizeArabicPlain(transcript);
@@ -885,11 +925,13 @@ export function evaluateArabicTranscript(
   if (!normSpoken) {
     return {
       score: 0,
-      grade: 'لم يتم التقاط صوت',
+      grade: nonArabicDetected ? 'نطق غير عربي أو غير واضح' : 'لم يتم التقاط صوت',
       isMatch: false,
       repetitionsDetected: 0,
       requiredRepetitions,
-      feedback: 'لم يُسمع نطق واضح في التسجيل. حاول التحدث بالقرب من الميكروفون.',
+      feedback: nonArabicDetected
+        ? 'لم يُتعرّف على نطق عربي واضح — حاول مرة أخرى بنطق الكلمة العربية بوضوح بالقرب من الميكروفون.'
+        : 'لم يُسمع نطق واضح في التسجيل. حاول التحدث بالقرب من الميكروفون.',
       detectedWord: '—',
     };
   }
@@ -897,9 +939,23 @@ export function evaluateArabicTranscript(
   const targetTokens = normTarget.split(/\s+/).filter(Boolean);
   const spokenTokens = normSpoken.split(/\s+/).filter(Boolean);
 
+  // Tolerance scales by difficultyLevel matching spoke-2 (easy / medium / hard)
+  const tokenTolRatio = difficultyLevel === 'easy' ? 0.38 : difficultyLevel === 'hard' ? 0.12 : 0.25;
+  const passThreshold = difficultyLevel === 'easy' ? 55 : difficultyLevel === 'hard' ? 85 : 70;
+  const excellentThreshold = difficultyLevel === 'easy' ? 80 : difficultyLevel === 'hard' ? 94 : 88;
+  const diffLabel =
+    difficultyLevel === 'easy' ? 'سهل' : difficultyLevel === 'hard' ? 'متقدم' : 'متوسط';
+
   let detectedCount = 0;
   if (targetTokens.length === 1) {
-    detectedCount = spokenTokens.filter((t) => t === targetTokens[0]).length;
+    detectedCount = spokenTokens.filter((t) => {
+      if (t === targetTokens[0]) return true;
+      if (difficultyLevel === 'easy') {
+        const tol = Math.max(1, Math.floor(targetTokens[0].length * 0.35));
+        return levenshtein(t, targetTokens[0]) <= tol;
+      }
+      return false;
+    }).length;
   }
 
   const maxLen = Math.max(normTarget.length, normSpoken.length, 1);
@@ -909,7 +965,11 @@ export function evaluateArabicTranscript(
   if (targetTokens.length > 0 && spokenTokens.length > 0) {
     let matchedTokens = 0;
     for (const tt of targetTokens) {
-      if (spokenTokens.some((st) => st === tt || levenshtein(st, tt) <= Math.max(1, Math.floor(tt.length * 0.25)))) {
+      if (
+        spokenTokens.some(
+          (st) => st === tt || levenshtein(st, tt) <= Math.max(difficultyLevel === 'hard' ? 0 : 1, Math.floor(tt.length * tokenTolRatio))
+        )
+      ) {
         matchedTokens++;
       }
     }
@@ -917,7 +977,18 @@ export function evaluateArabicTranscript(
     baseScore = Math.max(baseScore, tokenPct);
   }
   if (detectedCount > 0) {
-    baseScore = Math.max(baseScore, 92);
+    baseScore = Math.max(baseScore, difficultyLevel === 'hard' ? 90 : 94);
+  }
+
+  // Strict mode: slight penalty when target has diacritics and spoken differs in tashkeel
+  if (difficultyLevel === 'hard') {
+    const targetDiacritics = (targetWord.match(/[\u064B-\u0652]/g) || []).join('');
+    const spokenDiacritics = (transcript.match(/[\u064B-\u0652]/g) || []).join('');
+    if (targetDiacritics.length >= 2 && spokenDiacritics.length > 0 && targetDiacritics !== spokenDiacritics) {
+      const dDist = levenshtein(targetDiacritics, spokenDiacritics);
+      const penalty = Math.min(12, dDist * 3);
+      baseScore = Math.max(0, baseScore - penalty);
+    }
   }
 
   let finalScore = baseScore;
@@ -927,10 +998,10 @@ export function evaluateArabicTranscript(
 
   if (requiredRepetitions > 1) {
     if (detectedCount >= requiredRepetitions) {
-      finalScore = Math.min(100, Math.max(88, baseScore));
+      finalScore = Math.min(100, Math.max(excellentThreshold, baseScore));
       isMatch = true;
       grade = 'ممتاز ومتقن';
-      feedback = `أحسنت! كرّرت الكلمة ${detectedCount} من ${requiredRepetitions} مرات بنطق واضح.`;
+      feedback = `أحسنت! كرّرت الكلمة ${detectedCount} من ${requiredRepetitions} مرات بنطق واضح (مستوى: ${diffLabel}).`;
     } else if (detectedCount > 0) {
       finalScore = Math.round(baseScore * (detectedCount / requiredRepetitions));
       isMatch = false;
@@ -943,16 +1014,16 @@ export function evaluateArabicTranscript(
       feedback = `المسموع: (${transcript}). المطلوب نطق "${targetWord}" (${requiredRepetitions} مرات).`;
     }
   } else {
-    isMatch = finalScore >= 70;
-    if (finalScore >= 88) {
+    isMatch = finalScore >= passThreshold;
+    if (finalScore >= excellentThreshold) {
       grade = 'ممتاز';
-      feedback = 'نطق ممتاز وواضح جداً!';
-    } else if (finalScore >= 70) {
+      feedback = `نطق ممتاز وواضح جداً! (مستوى التدقيق: ${diffLabel})`;
+    } else if (finalScore >= passThreshold) {
       grade = 'جيد جداً';
-      feedback = 'نطق صحيح وجيد جداً!';
-    } else if (finalScore >= 50) {
+      feedback = `نطق صحيح وجيد جداً! (مستوى التدقيق: ${diffLabel})`;
+    } else if (finalScore >= Math.max(35, passThreshold - 20)) {
       grade = 'قريب — يحتاج إعادة';
-      feedback = `سُمع: (${transcript}) — حاول إعادة النطق بوضوح أكثر.`;
+      feedback = `سُمع: (${transcript}) — حاول إعادة النطق بوضوح أكثر (مستوى التدقيق: ${diffLabel}).`;
     } else {
       grade = 'غير مطابق';
       feedback = `سُمع: (${transcript}) بينما المطلوب: (${targetWord}).`;
@@ -996,6 +1067,9 @@ export async function handleEvaluateAudio(req: ApiRequest, res: ApiResponse): Pr
   const audioMimeType = String(body.audioMimeType || 'audio/webm');
   const targetWord = String(body.targetWord || '').trim();
   const repeatCount = Number(body.repeatCount) > 0 ? Math.min(10, Number(body.repeatCount)) : 1;
+  const rawDifficulty = String(body.difficultyLevel || 'medium').trim().toLowerCase();
+  const difficultyLevel: EvaluationDifficulty =
+    rawDifficulty === 'easy' || rawDifficulty === 'hard' ? rawDifficulty : 'medium';
   const feature: AiFeatureCategory =
     body.feature === 'matching' ? 'matching' : 'pronunciation';
 
@@ -1042,10 +1116,17 @@ export async function handleEvaluateAudio(req: ApiRequest, res: ApiResponse): Pr
     return;
   }
 
-  const evaluation = evaluateArabicTranscript(targetWord, asr.transcript, repeatCount);
+  const evaluation = evaluateArabicTranscript(
+    targetWord,
+    asr.transcript,
+    repeatCount,
+    difficultyLevel,
+    Boolean(asr.nonArabicDetected)
+  );
   res.status(200).json({
     success: true,
     transcript: asr.transcript,
+    nonArabicDetected: Boolean(asr.nonArabicDetected),
     modelUsed: asr.modelUsed,
     providerUsed: asr.providerUsed,
     evaluation,

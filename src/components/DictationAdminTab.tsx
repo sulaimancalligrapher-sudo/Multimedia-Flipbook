@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Eye,
   Keyboard,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
+  Settings2,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   DictationExercise,
   DictationExerciseMode,
   DictationHistoryItem,
+  DictationInputMode,
   DictationLessonSubject,
 } from '../types/flipbook';
 import {
@@ -22,9 +28,17 @@ import {
   fetchDictationSubjects,
   getDictationModeLabel,
   getDictationTypeLabel,
+  manageDictationSubjectAdmin,
+  parseDictationQuestionBlocks,
   saveDictationExerciseAdmin,
   splitDictationTokens,
 } from '../utils/dictationClient';
+import {
+  DEFAULT_MAX_RETRIES,
+  getRetryPolicyLabel,
+  getRetryPolicyMode,
+  type RetryPolicyMode,
+} from '../utils/retryLimit';
 import DictationArena from './DictationArena';
 import TeacherAudioRecorder from './TeacherAudioRecorder';
 
@@ -40,15 +54,18 @@ const EMPTY_EXERCISE = (num = 1): DictationExercise => ({
   id: `dict-${num}`,
   exerciseNumber: num,
   questionText: 'رتّب الكلمات لتكوين الجملة الصحيحة',
+  imageUrl: '',
   scrambledPool: '',
   targetText: '',
+  inputMode: 'both',
   durationSeconds: 5,
+  lockOnMistake: false,
   audioUrl: '',
   hint: '',
   mode: 'arrange_words',
   ignoreDiacritics: true,
   allowRetry: true,
-  maxRetries: 3,
+  maxRetries: DEFAULT_MAX_RETRIES,
 });
 
 export default function DictationAdminTab({
@@ -63,12 +80,24 @@ export default function DictationAdminTab({
   const [history, setHistory] = useState<DictationHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [uploadingField, setUploadingField] = useState<'image' | 'audio' | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [subjectName, setSubjectName] = useState('');
+  const [extraSubjects, setExtraSubjects] = useState<string[]>([]);
   const [draft, setDraft] = useState<DictationExercise>(() => EMPTY_EXERCISE(1));
   const [previewing, setPreviewing] = useState(false);
+
+  // Subject Manager Modal
+  const [subjectModalOpen, setSubjectModalOpen] = useState(false);
+  const [newSubjectInput, setNewSubjectInput] = useState('');
+  const [editingSubjectOld, setEditingSubjectOld] = useState<string | null>(null);
+  const [editingSubjectNew, setEditingSubjectNew] = useState('');
+  const [busySubject, setBusySubject] = useState(false);
+
+  const allSubjectNames = Array.from(
+    new Set([...subjects.map((s) => s.subjectName), ...extraSubjects].filter(Boolean))
+  );
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -80,12 +109,15 @@ export default function DictationAdminTab({
       if (subRes.success) {
         setSubjects(subRes.subjects);
         onSubjectsUpdated(subRes.subjects);
+        if (subRes.subjects.length > 0 && !subjectName) {
+          setSubjectName(subRes.subjects[0].subjectName);
+        }
       }
       if (histRes.success) setHistory(histRes.history);
     } finally {
       setLoading(false);
     }
-  }, [adminToken, onSubjectsUpdated]);
+  }, [adminToken, onSubjectsUpdated, subjectName]);
 
   useEffect(() => {
     void loadData();
@@ -95,15 +127,22 @@ export default function DictationAdminTab({
     const cleanSubj = subjectName.trim();
     const cleanTarget = draft.targetText.trim();
     if (!cleanSubj || !cleanTarget) {
-      setNotice({ ok: false, text: 'يرجى إدخال اسم الموضوع والنص الصحيح للتمرين.' });
+      setNotice({ ok: false, text: 'يرجى اختيار أو إضافة موضوع الدرس وكتابة الإجابة الصحيحة.' });
       return;
     }
     setSaving(true);
     setNotice(null);
     try {
+      const maxRetriesVal = draft.maxRetries ?? DEFAULT_MAX_RETRIES;
       const res = await saveDictationExerciseAdmin(adminToken, cleanSubj, {
         ...draft,
         targetText: cleanTarget,
+        imageUrl: (draft.imageUrl || '').trim(),
+        inputMode: draft.inputMode || 'both',
+        durationSeconds: Math.max(2, Number(draft.durationSeconds) || 5),
+        lockOnMistake: Boolean(draft.lockOnMistake),
+        allowRetry: maxRetriesVal !== 0,
+        maxRetries: maxRetriesVal,
       });
       if (res.reauthRequired) {
         onSessionExpired(res.error);
@@ -112,7 +151,8 @@ export default function DictationAdminTab({
       if (res.success && res.subjects) {
         setSubjects(res.subjects);
         onSubjectsUpdated(res.subjects);
-        setNotice({ ok: true, text: 'تم حفظ التمرين في ورقة «كلمات» بنجاح!' });
+        setExtraSubjects((prev) => prev.filter((x) => x !== cleanSubj));
+        setNotice({ ok: true, text: 'تم حفظ التمرين وإعداداته في ورقة «كلمات» بنجاح!' });
       } else {
         setNotice({ ok: false, text: res.error || 'تعذر الحفظ في ورقة كلمات.' });
       }
@@ -137,19 +177,147 @@ export default function DictationAdminTab({
     }
   };
 
-  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    field: 'image' | 'audio'
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !onUploadMedia) return;
-    setUploadingAudio(true);
+    setUploadingField(field);
     try {
       const url = await onUploadMedia(file);
       if (url) {
-        setDraft((p) => ({ ...p, audioUrl: url }));
-        setNotice({ ok: true, text: 'تم رفع الملف الصوتي بنجاح!' });
+        setDraft((p) => (field === 'image' ? { ...p, imageUrl: url } : { ...p, audioUrl: url }));
+        setNotice({
+          ok: true,
+          text: field === 'image' ? 'تم رفع الصورة بنجاح!' : 'تم رفع الملف الصوتي بنجاح!',
+        });
       }
     } finally {
-      setUploadingAudio(false);
+      setUploadingField(null);
+    }
+  };
+
+  // Subject Manager Actions
+  const handleAddSubject = () => {
+    const name = newSubjectInput.trim();
+    if (!name) return;
+    if (!allSubjectNames.includes(name)) {
+      setExtraSubjects((prev) => [...prev, name]);
+    }
+    setSubjectName(name);
+    setNewSubjectInput('');
+  };
+
+  const handleRenameSubject = async (oldName: string) => {
+    const newName = editingSubjectNew.trim();
+    if (!newName || newName === oldName) {
+      setEditingSubjectOld(null);
+      return;
+    }
+    const isSaved = subjects.some((s) => s.subjectName === oldName);
+    if (!isSaved) {
+      setExtraSubjects((prev) => prev.map((x) => (x === oldName ? newName : x)));
+      if (subjectName === oldName) setSubjectName(newName);
+      setEditingSubjectOld(null);
+      return;
+    }
+    setBusySubject(true);
+    try {
+      const res = await manageDictationSubjectAdmin(adminToken, {
+        op: 'rename',
+        subjectName: oldName,
+        newName,
+      });
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (res.success && res.subjects) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+        if (subjectName === oldName) setSubjectName(newName);
+        setNotice({ ok: true, text: `تم تغيير اسم الدرس إلى «${newName}».` });
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر إعادة التسمية.' });
+      }
+    } finally {
+      setBusySubject(false);
+      setEditingSubjectOld(null);
+    }
+  };
+
+  const handleDeleteSubject = async (name: string) => {
+    const isSaved = subjects.some((s) => s.subjectName === name);
+    if (!isSaved) {
+      setExtraSubjects((prev) => prev.filter((x) => x !== name));
+      if (subjectName === name) setSubjectName(allSubjectNames.find((x) => x !== name) || '');
+      return;
+    }
+    setBusySubject(true);
+    try {
+      const res = await manageDictationSubjectAdmin(adminToken, {
+        op: 'delete',
+        subjectName: name,
+      });
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (res.success && res.subjects) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+        if (subjectName === name) setSubjectName(res.subjects[0]?.subjectName || '');
+        setNotice({ ok: true, text: `تم حذف الدرس «${name}».` });
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر حذف الدرس.' });
+      }
+    } finally {
+      setBusySubject(false);
+    }
+  };
+
+  const handleReorderSubject = async (index: number, direction: -1 | 1) => {
+    const savedNames = subjects.map((s) => s.subjectName);
+    const targetIdx = index + direction;
+    if (index < 0 || targetIdx < 0 || targetIdx >= savedNames.length) return;
+    const nextOrder = [...savedNames];
+    [nextOrder[index], nextOrder[targetIdx]] = [nextOrder[targetIdx], nextOrder[index]];
+    setBusySubject(true);
+    try {
+      const res = await manageDictationSubjectAdmin(adminToken, {
+        op: 'reorder',
+        orderedNames: nextOrder,
+      });
+      if (res.reauthRequired) {
+        onSessionExpired(res.error);
+        return;
+      }
+      if (res.success && res.subjects) {
+        setSubjects(res.subjects);
+        onSubjectsUpdated(res.subjects);
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر إعادة ترتيب الدروس.' });
+      }
+    } finally {
+      setBusySubject(false);
+    }
+  };
+
+  const retryPolicyMode: RetryPolicyMode = getRetryPolicyMode(draft);
+
+  const setRetryPolicyMode = (mode: RetryPolicyMode) => {
+    if (mode === 'unlimited') {
+      setDraft((p) => ({ ...p, allowRetry: true, maxRetries: -1 }));
+    } else if (mode === 'disabled') {
+      setDraft((p) => ({ ...p, allowRetry: false, maxRetries: 0 }));
+    } else {
+      setDraft((p) => ({
+        ...p,
+        allowRetry: true,
+        maxRetries: p.maxRetries && p.maxRetries > 0 ? p.maxRetries : DEFAULT_MAX_RETRIES,
+      }));
     }
   };
 
@@ -166,7 +334,7 @@ export default function DictationAdminTab({
               تمارين الإملاء والترتيب (كلمات / answers 3)
             </h2>
             <p className="text-xs text-slate-500">
-              أنشئ تمارين ترتيب الكلمات أو الحروف أو الإملاء الكتابي وربطها مباشرة بصفحات الكتاب.
+              أنشئ تمارين ترتيب الكلمات أو الحروف أو الإكمال مع خيارات الصوت والتراجع والمحاولات.
             </p>
           </div>
         </div>
@@ -239,18 +407,32 @@ export default function DictationAdminTab({
               </button>
             </div>
 
+            {/* Subject Dropdown + Manage Button */}
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  موضوع الدرس *
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="text-xs font-semibold text-slate-700">موضوع الدرس *</label>
+                  <button
+                    type="button"
+                    onClick={() => setSubjectModalOpen(true)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>إدارة/تعديل/ترتيب</span>
+                  </button>
+                </div>
+                <select
                   value={subjectName}
                   onChange={(e) => setSubjectName(e.target.value)}
-                  placeholder="مثال: الدرس الأول - التحية"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-600"
-                />
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white font-semibold"
+                >
+                  <option value="">— اختر موضوع الدرس أو أضف جديداً —</option>
+                  {allSubjectNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -286,16 +468,87 @@ export default function DictationAdminTab({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                نص السؤال / التعليمة
-              </label>
-              <input
-                type="text"
-                value={draft.questionText}
-                onChange={(e) => setDraft((p) => ({ ...p, questionText: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-              />
+            {/* Question Text + Image URL + Audio URL stacked directly underneath (spoke-2 layout!) */}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1">
+                  نص السؤال / التعليمة
+                </label>
+                <input
+                  type="text"
+                  value={draft.questionText}
+                  onChange={(e) => setDraft((p) => ({ ...p, questionText: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  رابط الصورة (اختياري — تظهر مع السؤال)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={draft.imageUrl || ''}
+                    onChange={(e) => setDraft((p) => ({ ...p, imageUrl: e.target.value }))}
+                    placeholder="https://..."
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                  />
+                  {onUploadMedia && (
+                    <label className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold cursor-pointer shrink-0">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingField === 'image' ? '...' : 'رفع'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handleUpload(e, 'image')}
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  رابط الصوت (اختياري — يُنطق آلياً عند تركه فارغاً)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={draft.audioUrl || ''}
+                    onChange={(e) => setDraft((p) => ({ ...p, audioUrl: e.target.value }))}
+                    placeholder="https://..."
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                  />
+                  {onUploadMedia && (
+                    <>
+                      <TeacherAudioRecorder
+                        defaultFileName={draft.targetText.replace(/\|/g, '').trim().slice(0, 40) || 'صوت_إملاء'}
+                        accent="indigo"
+                        onUploadMedia={onUploadMedia}
+                        onAudioSaved={(url) => {
+                          setDraft((p) => ({ ...p, audioUrl: url }));
+                          setNotice({
+                            ok: true,
+                            text: 'تم تسجيل صوت المعلم ورفعه إلى Google Drive ووضع الرابط تلقائياً!',
+                          });
+                        }}
+                      />
+                      <label className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingField === 'audio' ? '...' : 'رفع'}</span>
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          className="hidden"
+                          onChange={(e) => void handleUpload(e, 'audio')}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div>
@@ -364,86 +617,137 @@ export default function DictationAdminTab({
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
-                رابط الصوت (اختياري — إذا تُرك فارغاً ينطقها المتصفح تلقائياً)
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={draft.audioUrl || ''}
-                  onChange={(e) => setDraft((p) => ({ ...p, audioUrl: e.target.value }))}
-                  placeholder="https://..."
-                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
-                />
-                {onUploadMedia && (
-                  <>
-                    <TeacherAudioRecorder
-                      defaultFileName={draft.targetText.replace(/\|/g, '').trim().slice(0, 40) || 'صوت_إملاء'}
-                      accent="indigo"
-                      onUploadMedia={onUploadMedia}
-                      onAudioSaved={(url) => {
-                        setDraft((p) => ({ ...p, audioUrl: url }));
-                        setNotice({
-                          ok: true,
-                          text: 'تم تسجيل صوت المعلم ورفعه إلى Google Drive ووضع الرابط تلقائياً!',
-                        });
-                      }}
-                    />
-                    <label className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold cursor-pointer shrink-0">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{uploadingAudio ? '...' : 'رفع'}</span>
-                      <input
-                        type="file"
-                        accept="audio/*"
-                        className="hidden"
-                        onChange={handleAudioUpload}
-                      />
-                    </label>
-                  </>
-                )}
-              </div>
-            </div>
+            {/* Answer Method Options (exact spoke-2 Dictation settings!) */}
+            <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-3">
+              <div className="text-xs font-bold text-indigo-950">خيارات طريقة الإجابة</div>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              {/* Input Mode: Both vs Voice Only */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  الإدخال المتاح
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'both', label: 'صوت وفأرة' },
+                      { id: 'voice_only', label: 'صوت فقط' },
+                    ] as Array<{ id: DictationInputMode; label: string }>
+                  ).map((opt) => {
+                    const active = (draft.inputMode || 'both') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDraft((p) => ({ ...p, inputMode: opt.id }))}
+                        className={`py-2 px-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Lock / Undo Option */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  خيارات التراجع
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDraft((p) => ({ ...p, lockOnMistake: false }))}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+                      !draft.lockOnMistake
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    إتاحة المحاولة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraft((p) => ({ ...p, lockOnMistake: true }))}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+                      draft.lockOnMistake
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    لا يمكن التراجع
+                  </button>
+                </div>
+              </div>
+
+              {/* Duration + Retry Limit Policy */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    مدة التسجيل (ثانية)
+                  </label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={120}
+                    value={draft.durationSeconds || 5}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        durationSeconds: Math.max(2, Math.min(120, Number(e.target.value) || 5)),
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    محاولات إعادة التمرين
+                  </label>
+                  <select
+                    value={retryPolicyMode}
+                    onChange={(e) => setRetryPolicyMode(e.target.value as RetryPolicyMode)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white font-semibold"
+                  >
+                    <option value="limited">عدد محدد</option>
+                    <option value="unlimited">غير محدود</option>
+                    <option value="disabled">منع الإعادة</option>
+                  </select>
+                </div>
+              </div>
+
+              {retryPolicyMode === 'limited' && (
+                <div className="flex items-center justify-between gap-2 bg-white rounded-lg border border-slate-200 px-3 py-2">
+                  <span className="text-xs font-semibold text-slate-700">عدد المحاولات:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={draft.maxRetries && draft.maxRetries > 0 ? draft.maxRetries : DEFAULT_MAX_RETRIES}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        allowRetry: true,
+                        maxRetries: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                      }))
+                    }
+                    className="w-20 px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold text-center tabular-nums"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-0.5">
                 <input
                   type="checkbox"
                   checked={draft.ignoreDiacritics}
                   onChange={(e) => setDraft((p) => ({ ...p, ignoreDiacritics: e.target.checked }))}
                 />
-                <span>تجاهل التشكيل</span>
-              </label>
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.allowRetry}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      allowRetry: e.target.checked,
-                      maxRetries: e.target.checked ? Math.max(1, p.maxRetries || 3) : 0,
-                    }))
-                  }
-                />
-                <span>السماح بإعادة المحاولة</span>
+                <span>تجاهل التشكيل عند التصحيح</span>
               </label>
             </div>
-
-            {draft.allowRetry && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  عدد المحاولات (-1 لغير محدود)
-                </label>
-                <input
-                  type="number"
-                  min={-1}
-                  value={draft.maxRetries}
-                  onChange={(e) => setDraft((p) => ({ ...p, maxRetries: Number(e.target.value) }))}
-                  className="w-32 px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
-                />
-              </div>
-            )}
 
             <div className="flex items-center gap-2 pt-2">
               <button
@@ -500,54 +804,89 @@ export default function DictationAdminTab({
                     >
                       <div className="text-xs font-bold text-slate-900">{subj.subjectName}</div>
                       <div className="space-y-1.5">
-                        {subj.exercises.map((ex) => (
-                          <div
-                            key={`${subj.id}-${ex.exerciseNumber}`}
-                            className="bg-white rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-800 truncate">
-                                #{ex.exerciseNumber} — {ex.targetText}
+                        {subj.exercises.map((ex) => {
+                          const parsedQ = parseDictationQuestionBlocks(ex.questionText);
+                          const imgUrl = ex.imageUrl || parsedQ.imageUrl;
+                          return (
+                            <div
+                              key={`${subj.id}-${ex.exerciseNumber}`}
+                              className="bg-white rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="text-xs font-bold text-slate-800 truncate">
+                                  #{ex.exerciseNumber} — {ex.targetText}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  <span className="text-indigo-700 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded font-semibold">
+                                    {getDictationTypeLabel(
+                                      detectDictationType(ex.scrambledPool || '', ex.targetText)
+                                    ) || getDictationModeLabel(ex.mode)}
+                                  </span>
+                                  <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">
+                                    {ex.inputMode === 'voice_only' ? 'صوت فقط' : 'صوت وفأرة'}
+                                  </span>
+                                  {ex.lockOnMistake && (
+                                    <span className="text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded font-bold">
+                                      لا تراجع
+                                    </span>
+                                  )}
+                                  <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold tabular-nums">
+                                    {ex.durationSeconds || 5} ث
+                                  </span>
+                                  <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">
+                                    {getRetryPolicyLabel(ex)}
+                                  </span>
+                                  {imgUrl && (
+                                    <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-semibold">
+                                      صورة
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                              <div className="text-[10px] text-slate-500">
-                                {getDictationTypeLabel(
-                                  detectDictationType(ex.scrambledPool || '', ex.targetText)
-                                ) || getDictationModeLabel(ex.mode)}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {onPreviewExercise && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                {onPreviewExercise && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onPreviewExercise(subj, ex)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
+                                    title="معاينة / اختبار باسم الإدارة"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                    <span>اختبار</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => onPreviewExercise(subj, ex)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
-                                  title="معاينة / اختبار باسم الإدارة"
+                                  onClick={() => {
+                                    setSubjectName(subj.subjectName);
+                                    setDraft({
+                                      ...ex,
+                                      questionText: parsedQ.text || ex.questionText,
+                                      imageUrl: imgUrl || '',
+                                      audioUrl: ex.audioUrl || parsedQ.audioUrl || '',
+                                      inputMode: ex.inputMode || 'both',
+                                      durationSeconds: ex.durationSeconds || 5,
+                                      lockOnMistake: Boolean(ex.lockOnMistake),
+                                      maxRetries: ex.maxRetries ?? DEFAULT_MAX_RETRIES,
+                                      allowRetry: (ex.maxRetries ?? DEFAULT_MAX_RETRIES) !== 0,
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-indigo-100 hover:text-indigo-800 text-[11px] font-bold cursor-pointer"
                                 >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>اختبار</span>
+                                  تعديل
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSubjectName(subj.subjectName);
-                                  setDraft({ ...ex });
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-indigo-100 hover:text-indigo-800 text-[11px] font-bold cursor-pointer"
-                              >
-                                تعديل
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDelete(subj.subjectName, ex.exerciseNumber)}
-                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="حذف التمرين"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDelete(subj.subjectName, ex.exerciseNumber)}
+                                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="حذف التمرين"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
@@ -600,6 +939,131 @@ export default function DictationAdminTab({
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Manage Subjects Modal */}
+      {subjectModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md max-h-[80vh] flex flex-col shadow-xl">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">إدارة موضوعات الإملاء والترتيب</h3>
+                <p className="text-[11px] text-slate-500">إضافة، تعديل الاسم، حذف، أو إعادة ترتيب</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubjectModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto flex-1">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newSubjectInput}
+                  onChange={(e) => setNewSubjectInput(e.target.value)}
+                  placeholder="اسم درس جديد..."
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddSubject();
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddSubject}
+                  className="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
+                >
+                  إضافة
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                {allSubjectNames.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-4">لا توجد دروس بعد.</p>
+                ) : (
+                  allSubjectNames.map((name) => {
+                    const savedIdx = subjects.findIndex((s) => s.subjectName === name);
+                    const isEditing = editingSubjectOld === name;
+                    return (
+                      <div
+                        key={name}
+                        className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                      >
+                        {isEditing ? (
+                          <div className="flex-1 flex gap-1.5">
+                            <input
+                              type="text"
+                              value={editingSubjectNew}
+                              onChange={(e) => setEditingSubjectNew(e.target.value)}
+                              className="flex-1 px-2 py-1 rounded border border-indigo-400 text-xs bg-white"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              disabled={busySubject}
+                              onClick={() => void handleRenameSubject(name)}
+                              className="px-2.5 py-1 rounded bg-indigo-600 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              حفظ
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs font-bold text-slate-800 truncate flex-1">{name}</span>
+                        )}
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {savedIdx >= 0 && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busySubject || savedIdx === 0}
+                                onClick={() => void handleReorderSubject(savedIdx, -1)}
+                                className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                                title="تحريك لأعلى"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busySubject || savedIdx === subjects.length - 1}
+                                onClick={() => void handleReorderSubject(savedIdx, 1)}
+                                className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                                title="تحريك لأسفل"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSubjectOld(name);
+                              setEditingSubjectNew(name);
+                            }}
+                            className="p-1 rounded text-slate-600 hover:bg-slate-200 cursor-pointer"
+                            title="تعديل الاسم"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busySubject}
+                            onClick={() => void handleDeleteSubject(name)}
+                            className="p-1 rounded text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            title="حذف الدرس"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

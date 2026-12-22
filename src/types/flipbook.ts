@@ -469,15 +469,19 @@ export interface TelegramStudentLink {
 
 /** Dictation & Reordering Module (standalone: exact spoke-2 horizontal sheets كلمات / answers 3) */
 export type DictationExerciseMode = 'arrange_words' | 'arrange_letters' | 'type_dictation';
+export type DictationInputMode = 'both' | 'voice_only';
 
 export interface DictationExercise {
   id: string;
   exerciseNumber: number;
   questionText: string;
+  imageUrl?: string; // Embedded cleanly in Col "السؤال N" (spoke-2 compatible)
   scrambledPool?: string; // Col "الحروف والكلمات المشتتة N"
   targetText: string; // Col "الإجابة الصحيحة N"
   settingsString?: string; // Col "الإعدادات N"
+  inputMode?: DictationInputMode; // 'both' (صوت وفأرة) | 'voice_only' (صوت فقط)
   durationSeconds?: number;
+  lockOnMistake?: boolean; // true = لا يمكن التراجع | false = إتاحة المحاولة
   audioUrl?: string;
   hint?: string;
   mode: DictationExerciseMode;
@@ -507,6 +511,8 @@ export interface DictationHistoryItem {
 }
 
 /** Pronunciation & Vocabulary Module (standalone: exact spoke-2 horizontal sheets الدروس / answers 1) */
+export type PronunciationDifficultyLevel = 'easy' | 'medium' | 'hard';
+
 export interface PronunciationCard {
   id: string;
   cardNumber: number;
@@ -516,11 +522,14 @@ export interface PronunciationCard {
   makhrajTip?: string; // Col "إرشادات المخرج K"
   autoReadText?: string; // Col "نص للقراءة الآلية K"
   repeatCount?: number; // Col "عدد التكرار K"
+  difficultyLevel?: PronunciationDifficultyLevel; // easy (سهل) | medium (متوسط) | hard (متقدم)
   exampleSentence?: string;
   imageUrl?: string; // Col "رابط الصورة K"
   audioUrl?: string; // Col "رابط الصوت K"
   notes?: string;
-  maxRecordingSeconds: number;
+  maxRecordingSeconds: number; // default 5s (spoke-2)
+  allowRetry?: boolean;
+  maxRetries?: number; // -1 = unlimited, 0 = disabled, >0 = cap
 }
 
 export interface PronunciationLessonSubject {

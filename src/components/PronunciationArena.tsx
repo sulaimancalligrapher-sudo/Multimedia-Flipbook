@@ -30,6 +30,8 @@ import {
   fetchPronunciationHistory,
   submitPronunciationRecording,
 } from '../utils/pronunciationClient';
+import { getRetryStatus, recordRetryAttempt } from '../utils/retryLimit';
+import FrequencySpectrumComparison from './FrequencySpectrumComparison';
 import ResilientImage from './ResilientImage';
 
 interface PronunciationArenaProps {
@@ -79,8 +81,15 @@ export default function PronunciationArena({
   const timerRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
-  const maxSec = Math.max(5, Math.min(180, Number(card.maxRecordingSeconds) || 30));
+  const maxSec = Math.max(2, Math.min(120, Number(card.maxRecordingSeconds) || 5));
   const targetRepeats = Math.max(1, Number(card.repeatCount) || 1);
+  const difficultyLevel = card.difficultyLevel || 'medium';
+  const retryKey = `${subject.subjectName.trim()}::${card.cardNumber}::${card.word.trim()}`;
+  const [retryTick, setRetryTick] = useState(0);
+  const retryStatus = useMemo(
+    () => getRetryStatus('pronunciation', subscriber, retryKey, card),
+    [subscriber, retryKey, card, retryTick]
+  );
 
   const stopTimer = () => {
     if (timerRef.current !== null) {
@@ -241,6 +250,7 @@ export default function PronunciationArena({
       blob,
       targetWord: card.word,
       repeatCount: targetRepeats,
+      difficultyLevel,
       feature: 'pronunciation',
       subscriberToken,
       adminToken,
@@ -329,6 +339,15 @@ export default function PronunciationArena({
       setNotice({ ok: false, text: 'وضع المعاينة: سجّل دخولك كمشترك لإرسال تسجيل النطق.' });
       return;
     }
+    if (!retryStatus.canRetry) {
+      setNotice({
+        ok: false,
+        text: retryStatus.isDisabled
+          ? 'تم إرسال محاولتك الوحيدة لهذا التمرين (منع الإعادة).'
+          : 'لقد استنفدت عدد المحاولات المسموح بها لهذه البطاقة.',
+      });
+      return;
+    }
     setSubmitting(true);
     setNotice(null);
     try {
@@ -353,6 +372,8 @@ export default function PronunciationArena({
         notes: currentEval.feedback || spokenText,
       });
       if (res.success) {
+        recordRetryAttempt('pronunciation', subscriber, retryKey);
+        setRetryTick((t) => t + 1);
         setNotice({
           ok: true,
           text:
@@ -468,22 +489,35 @@ export default function PronunciationArena({
 
       {/* Recording Studio */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-bold text-slate-900">سجّل نطقك الآن</h4>
-          <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-            الحد الأقصى: {maxSec} ثانية
-          </span>
+          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 tabular-nums">
+            <span>الحد الأقصى: {maxSec} ث</span>
+            <span className="text-slate-300">|</span>
+            <span>
+              {retryStatus.isUnlimited
+                ? 'محاولات غير محدودة'
+                : retryStatus.isDisabled
+                  ? retryStatus.canRetry
+                    ? 'محاولة واحدة فقط'
+                    : 'تمت المحاولة (منع الإعادة)'
+                  : `المتبقي: ${retryStatus.remainingRetries} من ${retryStatus.maxRetries}`}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-col items-center gap-3 py-2">
           {!recording && !audioPreviewUrl && (
             <button
               type="button"
+              disabled={!retryStatus.canRetry && Boolean(subscriberToken)}
               onClick={() => void startRecording()}
-              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-slate-900 text-white hover:bg-slate-800 text-sm font-bold cursor-pointer shadow-sm"
+              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-slate-900 text-white hover:bg-slate-800 text-sm font-bold cursor-pointer shadow-sm disabled:opacity-40"
             >
               <Mic className="w-5 h-5" />
-              <span>ابدأ التسجيل</span>
+              <span>
+                {!retryStatus.canRetry && subscriberToken ? 'اكتملت المحاولات المسموحة' : 'ابدأ التسجيل'}
+              </span>
             </button>
           )}
 
@@ -657,44 +691,15 @@ export default function PronunciationArena({
                   </div>
                 )}
 
-                {/* Tab 3: Visual Envelope Comparison */}
+                {/* Tab 3: Interactive Frequency Spectrum Comparison (exact spoke-2 SVG chart!) */}
                 {evalTab === 'visual' && (
-                  <div className="p-4 space-y-3 text-xs bg-white/60">
-                    {aiEval.acoustic ? (
-                      <>
-                        <div className="flex items-center justify-between text-[10px] font-bold">
-                          <span className="text-teal-700">● صوت المعلم (النموذجي)</span>
-                          <span className="text-indigo-700">● نطق المشترك</span>
-                        </div>
-                        <div className="space-y-2 bg-white rounded-xl border border-slate-200 p-3">
-                          <div className="h-12 flex items-end gap-1" aria-label="طيف صوت المعلم">
-                            {aiEval.acoustic.teacherEnvelope.map((val, idx) => (
-                              <div
-                                key={`t-${idx}`}
-                                className="flex-1 bg-teal-500/85 rounded-t-sm"
-                                style={{ height: `${Math.round(val * 100)}%` }}
-                              />
-                            ))}
-                          </div>
-                          <div className="h-12 flex items-end gap-1" aria-label="طيف صوت المشترك">
-                            {aiEval.acoustic.studentEnvelope.map((val, idx) => (
-                              <div
-                                key={`s-${idx}`}
-                                className="flex-1 bg-indigo-500/85 rounded-t-sm"
-                                style={{ height: `${Math.round(val * 100)}%` }}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                        <p className="text-[11px] text-slate-600 text-center">
-                          نسبة الإيقاع الزمني: {Math.round(aiEval.acoustic.durationRatio * 100)}% مقارنة بصوت المعلم.
-                        </p>
-                      </>
-                    ) : (
-                      <p className="text-[11px] text-slate-500 text-center py-4">
-                        المقارنة البصرية للطيف الترددي تتوفر تلقائياً عند إضافة تسجيل صوتي للمعلم في البطاقة.
-                      </p>
-                    )}
+                  <div className="p-3 sm:p-4 bg-white/80">
+                    <FrequencySpectrumComparison
+                      score={aiEval.finalScore}
+                      recordedAudioUrl={audioPreviewUrl}
+                      teacherAudioUrl={card.audioUrl}
+                      targetWord={card.word}
+                    />
                   </div>
                 )}
               </>

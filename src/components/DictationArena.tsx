@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   HelpCircle,
   Keyboard,
+  Mic,
   RefreshCw,
   RotateCcw,
   Send,
+  Square,
   Volume2,
   XCircle,
 } from 'lucide-react';
@@ -21,12 +23,16 @@ import {
   formatDictationFormulaString,
   getDictationTypeLabel,
   parseAnswerWithBlanks,
+  parseDictationQuestionBlocks,
   parseScrambledPoolEntries,
   splitDictationTokens,
   submitDictationAnswerOnServer,
   verifyDictationAnswer,
 } from '../utils/dictationClient';
 import { playArabicLessonAudio, stopAllAudio } from '../utils/arabicAudio';
+import { evaluateAudioOnServer } from '../utils/matchingClient';
+import { getRetryStatus, recordRetryAttempt } from '../utils/retryLimit';
+import ResilientImage from './ResilientImage';
 
 interface DictationArenaProps {
   subject: DictationLessonSubject;
@@ -67,6 +73,16 @@ export default function DictationArena({
     () => parseAnswerWithBlanks(exercise.targetText),
     [exercise.targetText]
   );
+  const parsedQuestion = useMemo(
+    () => parseDictationQuestionBlocks(exercise.questionText),
+    [exercise.questionText]
+  );
+  const displayImageUrl = (exercise.imageUrl || parsedQuestion.imageUrl || '').trim();
+  const displayAudioUrl = (exercise.audioUrl || parsedQuestion.audioUrl || '').trim();
+  const isVoiceOnly = exercise.inputMode === 'voice_only';
+  const lockOnMistake = Boolean(exercise.lockOnMistake);
+  const maxVoiceSec = Math.max(2, Math.min(120, Number(exercise.durationSeconds) || 5));
+
   const isDirectMode = exercise.mode === 'type_dictation';
   const expectedDisplay = useMemo(
     () => exercise.targetText.replace(/\|/g, '').replace(/\u0640/g, '').replace(/\s+/g, ' ').trim(),
@@ -126,6 +142,15 @@ export default function DictationArena({
   const [attemptsUsed, setAttemptsUsed] = useState(0);
   const [wrongAttempts, setWrongAttempts] = useState(0);
   const [history, setHistory] = useState<DictationHistoryItem[]>([]);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceChecking, setVoiceChecking] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
   const [result, setResult] = useState<{
     percentage: number;
     isExact: boolean;
@@ -147,7 +172,27 @@ export default function DictationArena({
     setResult(null);
     setAttemptsUsed(0);
     setWrongAttempts(0);
+    setVoiceTranscript('');
+    setVoiceError(null);
+    setVoiceSeconds(0);
   }, [initialTokens, exercise.exerciseNumber]);
+
+  const stopVoiceStream = () => {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (voiceStreamRef.current) {
+      voiceStreamRef.current.getTracks().forEach((t) => t.stop());
+      voiceStreamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopVoiceStream();
+    };
+  }, []);
 
   useEffect(() => {
     const token = subscriberToken || adminToken;
@@ -181,13 +226,19 @@ export default function DictationArena({
     return s;
   }, [blankAssignments]);
 
-  const maxAllowed =
-    exercise.allowRetry === false
-      ? 1
-      : exercise.maxRetries < 0
-        ? Infinity
-        : Math.max(1, Number(exercise.maxRetries || 3));
-  const canSubmit = attemptsUsed < maxAllowed;
+  const retryKey = `${subject.subjectName.trim()}::${exercise.exerciseNumber}::${expectedDisplay}`;
+  const [retryTick, setRetryTick] = useState(0);
+  const retryStatus = useMemo(
+    () => getRetryStatus('dictation', subscriber, retryKey, exercise),
+    [subscriber, retryKey, exercise, retryTick]
+  );
+  const [lockedByMistake, setLockedByMistake] = useState(false);
+
+  useEffect(() => {
+    setLockedByMistake(false);
+  }, [exercise.exerciseNumber, exercise.id]);
+
+  const canSubmit = !lockedByMistake && (subscriberToken ? retryStatus.canRetry : true);
 
   const hasAnyAnswer = useMemo(() => {
     if (parsedBlanks.hasBlanks) {
@@ -212,7 +263,7 @@ export default function DictationArena({
       setAudioNotice(null);
       setLoadingAudio(true);
       void playArabicLessonAudio({
-        audioUrl: exercise.audioUrl,
+        audioUrl: displayAudioUrl,
         text: expectedDisplay,
         slow,
         callbacks: {
@@ -235,11 +286,124 @@ export default function DictationArena({
         },
       });
     },
-    [exercise.audioUrl, expectedDisplay, playingAudio, loadingAudio]
+    [displayAudioUrl, expectedDisplay, playingAudio, loadingAudio]
   );
 
+  const stopVoiceRecording = () => {
+    if (voiceRecorderRef.current && voiceRecorderRef.current.state !== 'inactive') {
+      voiceRecorderRef.current.stop();
+    }
+  };
+
+  const applyVoiceTranscript = (spoken: string) => {
+    const clean = spoken.trim();
+    setVoiceTranscript(clean);
+    if (!clean) return;
+    if (isDirectMode) {
+      setTypedAnswer(clean);
+      return;
+    }
+    if (parsedBlanks.hasBlanks) {
+      const normalizedSpoken = clean.replace(/\s+/g, '');
+      const matched = pool.find((t) => {
+        const tl = t.label.replace(/\u0640/g, '').trim();
+        return tl && (clean.includes(tl) || normalizedSpoken.includes(tl.replace(/\s+/g, '')));
+      });
+      if (matched) handleSelectTileForBlank(matched);
+      return;
+    }
+    // Order words or letters to match spoken phrase
+    const norm = (s: string) =>
+      s
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+        .replace(/[إأآٱ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي')
+        .trim();
+    const available = [...initialTokens];
+    const picked: TokenTile[] = [];
+    const tokens =
+      questionType === 'words_sentence'
+        ? norm(clean).split(/\s+/).filter(Boolean)
+        : Array.from(norm(clean).replace(/\s+/g, ''));
+    for (const tok of tokens) {
+      const idx = available.findIndex((t) => norm(t.label) === tok);
+      if (idx >= 0) {
+        picked.push(available[idx]);
+        available.splice(idx, 1);
+      }
+    }
+    if (picked.length > 0) {
+      setSelected(picked);
+      setPool(available);
+      if (result) setResult(null);
+    }
+  };
+
+  const startVoiceAnswer = async () => {
+    if (lockedByMistake || !canSubmit || recordingVoice || voiceChecking) return;
+    setVoiceError(null);
+    if (!subscriberToken && !adminToken) {
+      setVoiceError('سجّل الدخول لاستخدام الإجابة بالصوت.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setVoiceError('المتصفح لا يدعم تسجيل الصوت.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      voiceChunksRef.current = [];
+      const mr = new MediaRecorder(stream);
+      voiceRecorderRef.current = mr;
+
+      mr.ondataavailable = (ev) => {
+        if (ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+      mr.onstop = () => {
+        stopVoiceStream();
+        setRecordingVoice(false);
+        const blob = new Blob(voiceChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        setVoiceChecking(true);
+        void evaluateAudioOnServer({
+          blob,
+          targetWord: expectedDisplay,
+          feature: 'pronunciation',
+          subscriberToken,
+          adminToken,
+        })
+          .then((res) => {
+            if (res.success && res.transcript) {
+              applyVoiceTranscript(res.transcript);
+            } else if (res.nonArabicDetected) {
+              setVoiceError('لم يُتعرّف على نطق عربي واضح — حاول مرة أخرى.');
+            } else {
+              setVoiceError(res.error || 'لم يُسمع صوت واضح — حاول مرة أخرى.');
+            }
+          })
+          .finally(() => setVoiceChecking(false));
+      };
+
+      mr.start();
+      setRecordingVoice(true);
+      setVoiceSeconds(0);
+      voiceTimerRef.current = window.setInterval(() => {
+        setVoiceSeconds((s) => {
+          if (s + 1 >= maxVoiceSec) {
+            mr.stop();
+            return maxVoiceSec;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      setVoiceError('تعذر الوصول للميكروفون. يرجى منح الإذن والمحاولة مجدداً.');
+    }
+  };
+
   const handleSelectTileForBlank = (tile: TokenTile) => {
-    if (!parsedBlanks.hasBlanks) return;
+    if (!parsedBlanks.hasBlanks || lockedByMistake || isVoiceOnly) return;
     const total = parsedBlanks.expectedBlanks.length;
     if (total === 0) return;
     let targetIdx = activeBlankIdx;
@@ -255,6 +419,7 @@ export default function DictationArena({
   };
 
   const handleClearBlank = (idx: number) => {
+    if (lockedByMistake || lockOnMistake) return;
     setBlankAssignments((prev) => ({ ...prev, [idx]: null }));
     setActiveBlankIdx(idx);
     if (result) setResult(null);
@@ -338,9 +503,14 @@ export default function DictationArena({
         });
 
         if (res.success) {
+          recordRetryAttempt('dictation', subscriber, retryKey);
+          setRetryTick((t) => t + 1);
           savedMessage = 'تم حفظ إجابتك في ورقة answers 3 بنجاح!';
           setAttemptsUsed((prev) => prev + 1);
-          if (!verification.isExact) setWrongAttempts(nextWrong);
+          if (!verification.isExact) {
+            setWrongAttempts(nextWrong);
+            if (lockOnMistake) setLockedByMistake(true);
+          }
           setHistory((prev) => [
             {
               studentId: subscriber?.id || '',
@@ -362,7 +532,10 @@ export default function DictationArena({
         }
       } else {
         setAttemptsUsed((prev) => prev + 1);
-        if (!verification.isExact) setWrongAttempts(nextWrong);
+        if (!verification.isExact) {
+          setWrongAttempts(nextWrong);
+          if (lockOnMistake) setLockedByMistake(true);
+        }
         savedMessage = 'وضع المعاينة: سجّل دخولك كمشترك لحفظ نتيجتك في الشيت.';
       }
 
@@ -391,12 +564,24 @@ export default function DictationArena({
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
-              <Keyboard className="w-3.5 h-3.5" />
-              <span>{getDictationTypeLabel(questionType)}</span>
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
+                <Keyboard className="w-3.5 h-3.5" />
+                <span>{getDictationTypeLabel(questionType)}</span>
+              </span>
+              {isVoiceOnly && (
+                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  إدخال صوت فقط ({maxVoiceSec} ث)
+                </span>
+              )}
+              {lockOnMistake && (
+                <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
+                  لا يمكن التراجع
+                </span>
+              )}
+            </div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-2">
-              {exercise.questionText ||
+              {parsedQuestion.text ||
                 (isDirectMode
                   ? 'استمع ثم اكتب ما سمعته بدقة'
                   : parsedBlanks.hasBlanks
@@ -459,10 +644,61 @@ export default function DictationArena({
             )}
           </div>
         )}
+
+        {displayImageUrl && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden max-h-56 flex items-center justify-center">
+            <ResilientImage
+              src={displayImageUrl}
+              alt={parsedQuestion.text || 'صورة السؤال'}
+              className="w-full h-full max-h-56 object-contain"
+            />
+          </div>
+        )}
       </div>
 
       {/* Interactive Area */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        {/* Voice Answer Controls (always shown for voice_only, optional helper for both) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
+          <div className="text-xs font-semibold text-slate-700">
+            {isVoiceOnly
+              ? `أجب بصوتك فقط (المدة: ${maxVoiceSec} ث)`
+              : `يمكنك الإجابة بالفأرة أو بالصوت (${maxVoiceSec} ث)`}
+          </div>
+          <div className="flex items-center gap-2">
+            {!recordingVoice ? (
+              <button
+                type="button"
+                disabled={lockedByMistake || !canSubmit || voiceChecking}
+                onClick={() => void startVoiceAnswer()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 text-xs font-bold cursor-pointer disabled:opacity-40"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{voiceChecking ? 'جارٍ التحليل...' : 'أجب بالصوت'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={stopVoiceRecording}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 text-white hover:bg-rose-700 text-xs font-bold cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>إيقاف ({voiceSeconds} ث)</span>
+              </button>
+            )}
+          </div>
+        </div>
+        {voiceTranscript && (
+          <div className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-3 py-2">
+            <span className="font-semibold">المسموع: </span>
+            <span className="font-bold">{voiceTranscript}</span>
+          </div>
+        )}
+        {voiceError && (
+          <div className="text-xs bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-3 py-2 font-semibold">
+            {voiceError}
+          </div>
+        )}
         {parsedBlanks.hasBlanks ? (
           <div className="space-y-4">
             {/* Word / Sentence Template with Blanks (exact spoke-2 style!) */}
@@ -602,11 +838,16 @@ export default function DictationArena({
                       key={tile.id}
                       type="button"
                       onClick={() => {
+                        if (lockedByMistake || lockOnMistake || isVoiceOnly) return;
                         setSelected((prev) => prev.filter((t) => t.id !== tile.id));
                         setPool((prev) => [...prev, tile]);
                         if (result) setResult(null);
                       }}
-                      className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-sm sm:text-base font-bold shadow-xs hover:bg-indigo-700 transition-colors cursor-pointer"
+                      className={`px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-sm sm:text-base font-bold shadow-xs transition-colors ${
+                        lockedByMistake || lockOnMistake || isVoiceOnly
+                          ? 'opacity-90 cursor-default'
+                          : 'hover:bg-indigo-700 cursor-pointer'
+                      }`}
                     >
                       {tile.label}
                     </button>
@@ -633,12 +874,18 @@ export default function DictationArena({
                     <button
                       key={tile.id}
                       type="button"
+                      disabled={lockedByMistake || isVoiceOnly}
                       onClick={() => {
+                        if (lockedByMistake || isVoiceOnly) return;
                         setPool((prev) => prev.filter((t) => t.id !== tile.id));
                         setSelected((prev) => [...prev, tile]);
                         if (result) setResult(null);
                       }}
-                      className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-900 text-sm sm:text-base font-bold hover:border-indigo-500 hover:bg-indigo-50 transition-colors cursor-pointer shadow-2xs inline-flex items-center gap-1.5"
+                      className={`px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-900 text-sm sm:text-base font-bold transition-colors shadow-2xs inline-flex items-center gap-1.5 ${
+                        lockedByMistake || isVoiceOnly
+                          ? 'opacity-50 cursor-not-allowed'
+                          : 'hover:border-indigo-500 hover:bg-indigo-50 cursor-pointer'
+                      }`}
                     >
                       <span>{tile.label}</span>
                       {tile.positionHint && (
@@ -657,19 +904,27 @@ export default function DictationArena({
         {/* Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
           <div className="text-[11px] text-slate-500 tabular-nums">
-            {Number.isFinite(maxAllowed)
-              ? `المحاولات المستخدمة: ${attemptsUsed} من ${maxAllowed}`
-              : `محاولات غير محدودة (تم إرسال ${attemptsUsed})`}
+            {lockedByMistake
+              ? 'تم قفل التمرين بعد المحاولة (لا يمكن التراجع)'
+              : retryStatus.isUnlimited
+                ? `محاولات غير محدودة (تم إرسال ${attemptsUsed})`
+                : retryStatus.isDisabled
+                  ? retryStatus.canRetry
+                    ? 'محاولة واحدة فقط (منع الإعادة)'
+                    : 'تمت المحاولة (منع الإعادة)'
+                  : `المتبقي: ${retryStatus.remainingRetries} من ${retryStatus.maxRetries}`}
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>مسح</span>
-            </button>
+            {!lockOnMistake && (
+              <button
+                type="button"
+                onClick={handleReset}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>مسح</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={!hasAnyAnswer || submitting || !canSubmit}
