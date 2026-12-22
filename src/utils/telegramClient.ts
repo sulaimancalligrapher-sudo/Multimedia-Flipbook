@@ -138,6 +138,37 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
       '<b>تم استلام تسجيل النطق بنجاح</b>\nشكراً لك يا {studentName}!\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nوصل التسجيل للمعلم بنجاح.',
   },
   {
+    key: 'student_catch_completed',
+    audience: 'student',
+    labelAr: 'إتمام تمرين تحدي الصيد (للمشترك)',
+    descriptionAr: 'تُرسل للمشترك تلقائياً بعد إنهاء تمرين في تحدي الصيد AR.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{exerciseNumber}', label: 'رقم التمرين' },
+      { token: '{score}', label: 'النتيجة' },
+      { token: '{progress}', label: 'التقدم التراكمي' },
+    ],
+    defaultText:
+      '<b>أحسنت في تحدي الصيد!</b>\nالمشترك: {studentName}\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  },
+  {
+    key: 'student_writing_submitted',
+    audience: 'student',
+    labelAr: 'تأكيد استلام تمرين الكتابة (للمشترك)',
+    descriptionAr: 'تُرسل للمشترك فور إرسال لوحة الكتابة في قسم الكتابة AR.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{text}', label: 'عنوان الدرس' },
+      { token: '{category}', label: 'الفئة' },
+    ],
+    defaultText:
+      '<b>تم استلام تمرين الكتابة بنجاح</b>\nشكراً لك يا {studentName}!\nالموضوع: <b>{subjectName}</b>\nالدرس: <b>{text}</b> ({category})\nوصلت الصورة للمعلم بنجاح.',
+  },
+  {
     key: 'student_homework_graded',
     audience: 'student',
     labelAr: 'إشعار تصحيح الواجب للمشترك',
@@ -250,6 +281,42 @@ export const TELEGRAM_TEMPLATE_META: TelegramTemplateMeta[] = [
     ],
     defaultText:
       '<b>تسجيل نطق جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nالرابط: {fileUrl}',
+  },
+  {
+    key: 'admin_catch_completed',
+    audience: 'admin',
+    labelAr: 'إتمام تمرين تحدي الصيد (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة فور إنهاء المشترك لتمرين في تحدي الصيد AR.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{exerciseNumber}', label: 'رقم التمرين' },
+      { token: '{studentAnswer}', label: 'إجابة المشترك' },
+      { token: '{score}', label: 'النتيجة' },
+      { token: '{progress}', label: 'التقدم التراكمي' },
+    ],
+    defaultText:
+      '<b>نتيجة تحدي الصيد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالإجابة: {studentAnswer}\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  },
+  {
+    key: 'admin_writing_submitted',
+    audience: 'admin',
+    labelAr: 'وصول لوحة كتابة مع الصورة (للإدارة)',
+    descriptionAr: 'تُرسل للإدارة مع إرفاق صورة خط المشترك مباشرة داخل تيليغرام.',
+    defaultEnabled: true,
+    variables: [
+      { token: '{studentName}', label: 'اسم المشترك' },
+      { token: '{studentId}', label: 'رقم المشترك' },
+      { token: '{subjectName}', label: 'اسم الموضوع' },
+      { token: '{text}', label: 'عنوان الدرس' },
+      { token: '{category}', label: 'الفئة' },
+      { token: '{score}', label: 'الدرجة التقديرية' },
+      { token: '{fileUrl}', label: 'رابط Drive الاحتياطي' },
+    ],
+    defaultText:
+      '<b>تمرين كتابة جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b>\nالدرس: <b>{text}</b> ({category})\nالدرجة التقديرية: <code>{score}</code>\nالرابط: {fileUrl}',
   },
   {
     key: 'admin_homework_submitted',

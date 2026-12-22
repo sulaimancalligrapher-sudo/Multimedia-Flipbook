@@ -13,6 +13,8 @@ export type HotspotKind =
   | 'matching'
   | 'dictation'
   | 'pronunciation'
+  | 'catch'
+  | 'writing'
   | 'spoke_video';
 
 export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';
@@ -68,6 +70,10 @@ export interface HotspotItem {
   dictationExerciseNumber?: number;
   pronunciationSubjectId?: string;
   pronunciationCardNumber?: number;
+  catchSubjectId?: string;
+  catchExerciseNumber?: number;
+  writingSubjectId?: string;
+  writingLessonNumber?: number;
   audioUrl?: string;
   model3dUrl?: string;
   exercise?: SpokeExerciseLink;
@@ -429,6 +435,8 @@ export type TelegramTemplateKey =
   | 'student_matching_completed'
   | 'student_dictation_completed'
   | 'student_pronunciation_submitted'
+  | 'student_catch_completed'
+  | 'student_writing_submitted'
   | 'student_homework_graded'
   | 'admin_video_completed'
   | 'admin_image_submitted'
@@ -436,6 +444,8 @@ export type TelegramTemplateKey =
   | 'admin_matching_completed'
   | 'admin_dictation_completed'
   | 'admin_pronunciation_submitted'
+  | 'admin_catch_completed'
+  | 'admin_writing_submitted'
   | 'admin_homework_submitted';
 
 export interface TelegramTemplateEntry {
@@ -550,5 +560,81 @@ export interface PronunciationHistoryItem {
   grade?: string; // Col "التقدير K"
   status: string;
   notes?: string;
+  updatedAt: string;
+}
+
+/** Catch Challenge AR Module (standalone: exact spoke-2 horizontal sheets صيد / اجابات صيد) */
+export type CatchInputMode = 'both' | 'click_only';
+
+export interface CatchExercise {
+  id: string;
+  exerciseNumber: number;
+  questionText: string; // Col "السؤال N" (may embed صورة: ... / صوت: ...)
+  imageUrl?: string;
+  audioUrl?: string;
+  scrambledPool: string; // Col "الحروف والكلمات المشتتة N"
+  targetText: string; // Col "الإجابة الصحيحة N"
+  settingsString?: string; // Col "الإعدادات N"
+  inputMode?: CatchInputMode;
+  durationSeconds?: number; // default 30s
+  lockOnMistake?: boolean; // true = لا يمكن التراجع | false = إتاحة المحاولة
+  speed?: 'slow' | 'normal' | 'fast';
+  ignoreDiacritics?: boolean;
+  allowRetry?: boolean;
+  maxRetries?: number; // -1 = unlimited, 0 = disabled, >0 = cap
+}
+
+export interface CatchLessonSubject {
+  id: string;
+  subjectName: string;
+  exercises: CatchExercise[];
+}
+
+export interface CatchHistoryItem {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  exerciseNumber: number;
+  percentage: number;
+  formulaString?: string; // Exact cell value in "اجابات صيد" Col "تمرين N"
+  studentAnswer: string;
+  completionStatus: string;
+  updatedAt: string;
+}
+
+/** Arabic Writing AR Module (standalone: exact spoke-2 horizontal sheets ArabicLessons / answers 4) */
+export type WritingDifficultyLevel = 'easy' | 'medium' | 'hard';
+
+export interface WritingLesson {
+  id: string;
+  lessonNumber: number;
+  category: string; // Col "الدرس i - الفئة"
+  imageUrl?: string; // Col "الدرس i - رابط الصورة"
+  title: string; // Col "الدرس i - عنوان الصورة"
+  autoReadText?: string; // Col "الدرس i - نص للقراءة الالية"
+  repeatCount?: number; // Col "الدرس i - عدد التكرار" (may carry retry meta)
+  difficultyLevel?: WritingDifficultyLevel; // Col "الدرس i - المستوى"
+  strokeSteps?: string; // Col "الدرس i - خطوات الحرف"
+  maxRetries?: number; // -1 = unlimited, 0 = disabled, >0 = cap
+  allowRetry?: boolean;
+}
+
+export interface WritingLessonSubject {
+  id: string;
+  subjectName: string;
+  lessons: WritingLesson[];
+}
+
+export interface WritingHistoryItem {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  lessonNumber: number;
+  category: string;
+  text: string;
+  imageLink: string;
+  score: number;
+  details: string;
+  status: string;
   updatedAt: string;
 }

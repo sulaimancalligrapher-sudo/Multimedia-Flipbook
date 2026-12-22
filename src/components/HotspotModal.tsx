@@ -3,6 +3,7 @@ import {
   Box,
   Calendar,
   Camera,
+  Crosshair,
   ExternalLink,
   Eye,
   Headphones,
@@ -13,6 +14,7 @@ import {
   Mic,
   Minimize2,
   MonitorPlay,
+  PenTool,
   Play,
   Puzzle,
   RotateCcw,
@@ -20,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CatchLessonSubject,
   CourseScheduleData,
   DictationLessonSubject,
   HotspotItem,
@@ -27,9 +30,11 @@ import type {
   PronunciationLessonSubject,
   SubscriberProfile,
   VideoLesson,
+  WritingLessonSubject,
 } from '../types/flipbook';
 import { evaluateHotspotScheduleAccess } from '../utils/courseSchedule';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
+import CatchArena from './CatchArena';
 import DictationArena from './DictationArena';
 import InteractiveVideoPlayer from './InteractiveVideoPlayer';
 import Model3DViewer, {
@@ -39,6 +44,7 @@ import Model3DViewer, {
 import PronunciationArena from './PronunciationArena';
 import ResilientImage from './ResilientImage';
 import WordMatchingArena from './WordMatchingArena';
+import WritingArena from './WritingArena';
 
 interface HotspotModalProps {
   hotspot: HotspotItem | null;
@@ -47,6 +53,8 @@ interface HotspotModalProps {
   matchingSubjects?: MatchingLessonSubject[];
   dictationSubjects?: DictationLessonSubject[];
   pronunciationSubjects?: PronunciationLessonSubject[];
+  catchSubjects?: CatchLessonSubject[];
+  writingSubjects?: WritingLessonSubject[];
   courseSchedule?: CourseScheduleData | null;
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
@@ -74,6 +82,8 @@ export default function HotspotModal({
   matchingSubjects = [],
   dictationSubjects = [],
   pronunciationSubjects = [],
+  catchSubjects = [],
+  writingSubjects = [],
   courseSchedule = null,
   subscriber,
   subscriberToken,
@@ -149,6 +159,8 @@ export default function HotspotModal({
   const isMatchingHotspot = hotspot?.kind === 'matching';
   const isDictationHotspot = hotspot?.kind === 'dictation';
   const isPronunciationHotspot = hotspot?.kind === 'pronunciation';
+  const isCatchHotspot = hotspot?.kind === 'catch';
+  const isWritingHotspot = hotspot?.kind === 'writing';
   const isLessonLinkedHotspot =
     isInteractiveVideoHotspot || isImageHomeworkHotspot || isAudioHomeworkHotspot;
   const matchedVideoLesson = useMemo(() => {
@@ -206,12 +218,42 @@ export default function HotspotModal({
     return card ? { subject: subj, card } : null;
   }, [isPronunciationHotspot, hotspot?.pronunciationSubjectId, hotspot?.pronunciationCardNumber, pronunciationSubjects]);
 
+  const matchedCatchEntry = useMemo(() => {
+    if (!isCatchHotspot) return null;
+    const subjId = (hotspot?.catchSubjectId || '').trim();
+    const exNum = Number(hotspot?.catchExerciseNumber || 0);
+    const subj =
+      catchSubjects.find((s) => s.id === subjId || s.subjectName === subjId) ||
+      catchSubjects[0];
+    if (!subj) return null;
+    const ex =
+      subj.exercises.find((e) => Number(e.exerciseNumber) === exNum) ||
+      subj.exercises[0];
+    return ex ? { subject: subj, exercise: ex } : null;
+  }, [isCatchHotspot, hotspot?.catchSubjectId, hotspot?.catchExerciseNumber, catchSubjects]);
+
+  const matchedWritingEntry = useMemo(() => {
+    if (!isWritingHotspot) return null;
+    const subjId = (hotspot?.writingSubjectId || '').trim();
+    const lNum = Number(hotspot?.writingLessonNumber || 0);
+    const subj =
+      writingSubjects.find((s) => s.id === subjId || s.subjectName === subjId) ||
+      writingSubjects[0];
+    if (!subj) return null;
+    const lesson =
+      subj.lessons.find((l) => Number(l.lessonNumber) === lNum) ||
+      subj.lessons[0];
+    return lesson ? { subject: subj, lesson } : null;
+  }, [isWritingHotspot, hotspot?.writingSubjectId, hotspot?.writingLessonNumber, writingSubjects]);
+
   const hasNonGlbMedia = Boolean(
     hotspot &&
       !isLessonLinkedHotspot &&
       !isMatchingHotspot &&
       !isDictationHotspot &&
       !isPronunciationHotspot &&
+      !isCatchHotspot &&
+      !isWritingHotspot &&
       (images.length > 0 ||
         resolvedVideo ||
         resolvedAudio ||
@@ -652,6 +694,122 @@ export default function HotspotModal({
                 </p>
                 <p className="text-xs text-slate-500 max-w-sm">
                   يمكن للمشرف إضافة البطاقات من تبويب «النطق والمفردات» ثم اختيار البطاقة في محرر التفاعلات.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // CATCH CHALLENGE AR MODAL
+  if (isCatchHotspot) {
+    return (
+      <div
+        dir="rtl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hotspot-modal-title"
+        className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 sm:p-4 overscroll-contain"
+      >
+        <div className="flex flex-col flex-1 min-h-0 max-w-3xl w-full mx-auto bg-slate-50 sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
+          <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <Crosshair className="w-4 h-4 text-sky-600 shrink-0" />
+              <h2
+                id="hotspot-modal-title"
+                className="text-sm sm:text-base font-bold text-slate-900 truncate"
+              >
+                {hotspot.title}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {renderAdminTestBar()}
+
+          <div className="relative flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 bg-slate-50">
+            {matchedCatchEntry ? (
+              <CatchArena
+                subject={matchedCatchEntry.subject}
+                exercise={matchedCatchEntry.exercise}
+                subscriber={effectiveSubscriber}
+                subscriberToken={effectiveSubscriberToken}
+                isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
+              />
+            ) : (
+              <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
+                <Crosshair className="w-10 h-10 text-slate-300" />
+                <p className="text-sm font-bold text-slate-800">
+                  لم يُربَط تمرين تحدي صيد بهذه النقطة بعد
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  يمكن للمشرف إضافة التمارين من تبويب «تحدي الصيد» ثم اختيار التمرين في محرر التفاعلات.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // WRITING AR MODAL
+  if (isWritingHotspot) {
+    return (
+      <div
+        dir="rtl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hotspot-modal-title"
+        className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 sm:p-4 overscroll-contain"
+      >
+        <div className="flex flex-col flex-1 min-h-0 max-w-3xl w-full mx-auto bg-slate-50 sm:rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
+          <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 h-14 bg-white border-b border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <PenTool className="w-4 h-4 text-violet-600 shrink-0" />
+              <h2
+                id="hotspot-modal-title"
+                className="text-sm sm:text-base font-bold text-slate-900 truncate"
+              >
+                {hotspot.title}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {renderAdminTestBar()}
+
+          <div className="relative flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 bg-slate-50">
+            {matchedWritingEntry ? (
+              <WritingArena
+                subject={matchedWritingEntry.subject}
+                lesson={matchedWritingEntry.lesson}
+                subscriber={effectiveSubscriber}
+                subscriberToken={effectiveSubscriberToken}
+                isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
+              />
+            ) : (
+              <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
+                <PenTool className="w-10 h-10 text-slate-300" />
+                <p className="text-sm font-bold text-slate-800">
+                  لم يُربَط درس كتابة بهذه النقطة بعد
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  يمكن للمشرف إضافة الدروس من تبويب «الكتابة AR» ثم اختيار الدرس في محرر التفاعلات.
                 </p>
               </div>
             )}

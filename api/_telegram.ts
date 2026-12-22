@@ -64,6 +64,14 @@ const DEFAULT_FALLBACKS: Record<string, string> = {
     '<b>تم استلام تسجيل النطق بنجاح</b>\nشكراً لك يا {studentName}!\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nوصل التسجيل للمعلم بنجاح.',
   admin_pronunciation_submitted:
     '<b>تسجيل نطق جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b>\nالكلمة: <b>{word}</b>\nالرابط: {fileUrl}',
+  student_catch_completed:
+    '<b>أحسنت في تحدي الصيد!</b>\nالمشترك: {studentName}\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  admin_catch_completed:
+    '<b>نتيجة تحدي الصيد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b> (تمرين {exerciseNumber})\nالإجابة: {studentAnswer}\nالنتيجة: <code>{score}</code>\nالتقدم: {progress}',
+  student_writing_submitted:
+    '<b>تم استلام تمرين الكتابة بنجاح</b>\nشكراً لك يا {studentName}!\nالموضوع: <b>{subjectName}</b>\nالدرس: <b>{text}</b> ({category})\nوصلت الصورة للمعلم بنجاح.',
+  admin_writing_submitted:
+    '<b>تمرين كتابة جديد</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالموضوع: <b>{subjectName}</b>\nالدرس: <b>{text}</b> ({category})\nالدرجة التقديرية: <code>{score}</code>\nالرابط: {fileUrl}',
   admin_homework_submitted:
     '<b>واجب جديد مُسلَّم</b>\nالمشترك: {studentName} (<code>{studentId}</code>)\nالدرس: <b>{lessonTitle}</b>\nالنوع: {homeworkType}',
 };
@@ -537,6 +545,135 @@ export async function notifyPronunciationSubmitted(params: {
     await Promise.allSettled(tasks);
   } catch (err) {
     console.error('[telegram] notifyPronunciationSubmitted failed:', err);
+  }
+}
+
+/**
+ * Notify subscriber AND admin when a Catch Challenge exercise is completed.
+ */
+export async function notifyCatchExerciseCompleted(params: {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  exerciseNumber: number;
+  percentage: number;
+  studentAnswer: string;
+  completedCountInSubject: number;
+  totalExercisesInSubject: number;
+  completionStatus: string;
+}): Promise<void> {
+  try {
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken) return;
+
+    const vars = {
+      studentName: escapeHtml(params.studentName || linked?.studentName || params.studentId),
+      studentId: escapeHtml(params.studentId),
+      subjectName: escapeHtml(params.subjectName || 'تحدي الصيد'),
+      exerciseNumber: escapeHtml(String(params.exerciseNumber || 1)),
+      score: escapeHtml(`${params.percentage}%`),
+      studentAnswer: escapeHtml(params.studentAnswer || '—'),
+      progress: escapeHtml(
+        params.completionStatus ||
+          `${params.completedCountInSubject} من ${params.totalExercisesInSubject} تمارين`
+      ),
+    };
+
+    const tasks: Promise<unknown>[] = [];
+    const isAdminTest = String(params.studentId || '').toUpperCase() === 'ADMIN';
+    const sText = renderTemplate(cfg, 'student_catch_completed', vars);
+    if (linked?.chatId && sText) {
+      tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    } else if (isAdminTest && cfg.adminChatId && sText) {
+      tasks.push(
+        sendTelegramMessageDirect(
+          cfg.botToken,
+          cfg.adminChatId,
+          `🧪 <i>[نسخة تجربة — رسالة المشترك]</i>\n\n${sText}`
+        )
+      );
+    }
+    if (cfg.adminChatId) {
+      const aText = renderTemplate(cfg, 'admin_catch_completed', vars);
+      if (aText) tasks.push(sendTelegramMessageDirect(cfg.botToken, cfg.adminChatId, aText));
+    }
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.error('[telegram] notifyCatchExerciseCompleted failed:', err);
+  }
+}
+
+/**
+ * Notify subscriber (receipt) AND admin (direct PNG photo) when a Writing AR drawing is submitted.
+ */
+export async function notifyWritingSubmitted(params: {
+  studentId: string;
+  studentName: string;
+  subjectName: string;
+  category: string;
+  text: string;
+  lessonNumber: number;
+  score: number;
+  details: string;
+  base64Data: string;
+  mimeType: string;
+  fileName: string;
+  fileUrl: string;
+}): Promise<void> {
+  try {
+    const [cfg, linked] = await Promise.all([
+      readTelegramConfigFromSheets(),
+      findLinkedStudentChatId(params.studentId).catch(() => null),
+    ]);
+    if (!cfg.enabled || !cfg.botToken) return;
+
+    const vars = {
+      studentName: escapeHtml(params.studentName || linked?.studentName || params.studentId),
+      studentId: escapeHtml(params.studentId),
+      subjectName: escapeHtml(params.subjectName || 'الكتابة العربية'),
+      category: escapeHtml(params.category || 'حرف'),
+      text: escapeHtml(params.text || ''),
+      score: escapeHtml(`${params.score}%`),
+      fileUrl: escapeHtml(params.fileUrl || '—'),
+    };
+
+    const tasks: Promise<unknown>[] = [];
+    const isAdminTest = String(params.studentId || '').toUpperCase() === 'ADMIN';
+    const sText = renderTemplate(cfg, 'student_writing_submitted', vars);
+    if (linked?.chatId && sText) {
+      tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    } else if (isAdminTest && cfg.adminChatId && sText) {
+      tasks.push(
+        sendTelegramMessageDirect(
+          cfg.botToken,
+          cfg.adminChatId,
+          `🧪 <i>[نسخة تجربة — رسالة المشترك]</i>\n\n${sText}`
+        )
+      );
+    }
+    if (cfg.adminChatId) {
+      const aCaption = renderTemplate(cfg, 'admin_writing_submitted', vars);
+      if (aCaption) {
+        tasks.push(
+          sendTelegramMediaFileDirect({
+            botToken: cfg.botToken,
+            chatId: cfg.adminChatId,
+            kind: 'image',
+            base64Data: params.base64Data,
+            mimeType: params.mimeType,
+            fileName: params.fileName,
+            captionHtml: clipTelegramCaption(aCaption),
+            title: params.text || 'تمرين كتابة',
+          })
+        );
+      }
+    }
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.error('[telegram] notifyWritingSubmitted failed:', err);
   }
 }
 

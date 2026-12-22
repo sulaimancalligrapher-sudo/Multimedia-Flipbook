@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crop,
+  Crosshair,
   ExternalLink,
   Eye,
   EyeOff,
@@ -15,6 +16,7 @@ import {
   Layers,
   Mic,
   MonitorPlay,
+  PenTool,
   Play,
   Plus,
   Puzzle,
@@ -23,6 +25,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  CatchLessonSubject,
   DictationLessonSubject,
   HotspotBadgePosition,
   HotspotIndicatorStyle,
@@ -32,6 +35,7 @@ import type {
   PronunciationLessonSubject,
   SpokeExerciseLink,
   VideoLesson,
+  WritingLessonSubject,
 } from '../types/flipbook';
 import {
   BADGE_POSITION_OPTIONS,
@@ -57,6 +61,10 @@ function renderPreviewKindIcon(kind: HotspotKind) {
       return <Keyboard className="w-3 h-3 shrink-0" />;
     case 'pronunciation':
       return <Mic className="w-3 h-3 shrink-0" />;
+    case 'catch':
+      return <Crosshair className="w-3 h-3 shrink-0" />;
+    case 'writing':
+      return <PenTool className="w-3 h-3 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3 h-3 shrink-0" />;
     case 'image':
@@ -79,6 +87,8 @@ interface HotspotEditorProps {
   matchingSubjects?: MatchingLessonSubject[];
   dictationSubjects?: DictationLessonSubject[];
   pronunciationSubjects?: PronunciationLessonSubject[];
+  catchSubjects?: CatchLessonSubject[];
+  writingSubjects?: WritingLessonSubject[];
   onPageChange: (page: number) => void;
   onAddHotspot: (hotspot: HotspotItem) => void;
   onUpdateHotspot: (hotspot: HotspotItem) => void;
@@ -140,6 +150,8 @@ export default function HotspotEditor({
   matchingSubjects = [],
   dictationSubjects = [],
   pronunciationSubjects = [],
+  catchSubjects = [],
+  writingSubjects = [],
   onPageChange,
   onAddHotspot,
   onUpdateHotspot,
@@ -658,6 +670,8 @@ export default function HotspotEditor({
                   <option value="matching">مطابقة كلمات (وصل)</option>
                   <option value="dictation">إملاء وترتيب (كلمات)</option>
                   <option value="pronunciation">نطق ومفردات (بطاقة صوتية)</option>
+                  <option value="catch">تحدي الصيد AR (لعبة سقوط)</option>
+                  <option value="writing">الكتابة AR (لوحة تتبع ورسم)</option>
                   <option value="audio">تشغيل صوت</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
                   <option value="exercise">رابط خارجي لتمرين</option>
@@ -865,6 +879,98 @@ export default function HotspotEditor({
                 ) : (
                   <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
                     أضف بطاقات من تبويب <strong>«النطق والمفردات»</strong> أولاً لتظهر هنا.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {selectedHotspot.kind === 'catch' && (
+              <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2.5">
+                <label className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                  <Crosshair className="w-4 h-4 text-sky-700 shrink-0" />
+                  <span>اختر تمرين تحدي الصيد AR</span>
+                </label>
+                {catchSubjects.length > 0 ? (
+                  <div className="max-h-56 overflow-y-auto space-y-1.5">
+                    {catchSubjects.flatMap((subj) =>
+                      subj.exercises.map((ex) => {
+                        const active =
+                          (selectedHotspot.catchSubjectId === subj.id ||
+                            selectedHotspot.catchSubjectId === subj.subjectName) &&
+                          Number(selectedHotspot.catchExerciseNumber) === Number(ex.exerciseNumber);
+                        return (
+                          <button
+                            key={`${subj.id}-${ex.exerciseNumber}`}
+                            type="button"
+                            onClick={() =>
+                              updateSelected({
+                                catchSubjectId: subj.subjectName,
+                                catchExerciseNumber: ex.exerciseNumber,
+                              })
+                            }
+                            className={`w-full text-right px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-sky-600 border-sky-700 text-white font-bold'
+                                : 'bg-white border-slate-200 text-slate-800 hover:bg-sky-50'
+                            }`}
+                          >
+                            <div className="truncate font-bold">
+                              {subj.subjectName} — تمرين {ex.exerciseNumber}: {ex.targetText}
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                    أضف تمارين من تبويب <strong>«تحدي الصيد»</strong> أولاً لتظهر هنا.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {selectedHotspot.kind === 'writing' && (
+              <div className="p-3.5 rounded-xl bg-violet-50 border border-violet-200 space-y-2.5">
+                <label className="text-xs font-bold text-violet-900 flex items-center gap-1.5">
+                  <PenTool className="w-4 h-4 text-violet-700 shrink-0" />
+                  <span>اختر درس الكتابة AR</span>
+                </label>
+                {writingSubjects.length > 0 ? (
+                  <div className="max-h-56 overflow-y-auto space-y-1.5">
+                    {writingSubjects.flatMap((subj) =>
+                      subj.lessons.map((l) => {
+                        const active =
+                          (selectedHotspot.writingSubjectId === subj.id ||
+                            selectedHotspot.writingSubjectId === subj.subjectName) &&
+                          Number(selectedHotspot.writingLessonNumber) === Number(l.lessonNumber);
+                        return (
+                          <button
+                            key={`${subj.id}-${l.lessonNumber}`}
+                            type="button"
+                            onClick={() =>
+                              updateSelected({
+                                writingSubjectId: subj.subjectName,
+                                writingLessonNumber: l.lessonNumber,
+                              })
+                            }
+                            className={`w-full text-right px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-violet-600 border-violet-700 text-white font-bold'
+                                : 'bg-white border-slate-200 text-slate-800 hover:bg-violet-50'
+                            }`}
+                          >
+                            <div className="truncate font-bold">
+                              {subj.subjectName} — درس {l.lessonNumber}: {l.title}
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                    أضف دروساً من تبويب <strong>«الكتابة AR»</strong> أولاً لتظهر هنا.
                   </p>
                 )}
               </div>

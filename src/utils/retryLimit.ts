@@ -1,6 +1,6 @@
 import type { SubscriberProfile } from '../types/flipbook';
 
-export type ExerciseModeType = 'pronunciation' | 'dictation';
+export type ExerciseModeType = 'pronunciation' | 'dictation' | 'catch' | 'writing';
 export type RetryPolicyMode = 'limited' | 'unlimited' | 'disabled';
 
 export const DEFAULT_MAX_RETRIES = 3;

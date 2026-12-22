@@ -3,10 +3,12 @@ import {
   handleAiUsage,
   handleEvaluateAudio,
 } from './_aiUsage.js';
+import { handleCatchRequest } from './_catch.js';
 import { handleDictationRequest } from './_dictation.js';
 import { handleMatchingRequest } from './_matching.js';
 import { handlePronunciationRequest } from './_pronunciation.js';
 import { handleScheduleRequest } from './_schedule.js';
+import { handleWritingRequest } from './_writing.js';
 import { handleTelegramRequest } from './_telegram.js';
 import { handleTts, handleTtsStream } from './_tts.js';
 import {
@@ -95,6 +97,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'pronunciation') {
     await handlePronunciationRequest(req, res);
+    return;
+  }
+  if (route === 'catch') {
+    await handleCatchRequest(req, res);
+    return;
+  }
+  if (route === 'writing') {
+    await handleWritingRequest(req, res);
     return;
   }
   if (route === 'schedule') {

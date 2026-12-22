@@ -52,11 +52,13 @@ import {
   fetchSubscriberSession,
   loginSubscriber,
 } from './utils/sheetsClient';
+import { fetchCatchSubjects } from './utils/catchClient';
 import { fetchDictationSubjects } from './utils/dictationClient';
 import { fetchMatchingSubjects } from './utils/matchingClient';
 import { fetchPronunciationSubjects } from './utils/pronunciationClient';
 import { fetchTelegramPublicInfo } from './utils/telegramClient';
 import { fetchVideoLessons } from './utils/videoClient';
+import { fetchWritingSubjects } from './utils/writingClient';
 
 const SUBSCRIBER_STORAGE_KEY = 'flipbook_subscriber_session_v1';
 
@@ -151,6 +153,8 @@ export default function App() {
   const [matchingSubjects, setMatchingSubjects] = useState<import('./types/flipbook').MatchingLessonSubject[]>([]);
   const [dictationSubjects, setDictationSubjects] = useState<import('./types/flipbook').DictationLessonSubject[]>([]);
   const [pronunciationSubjects, setPronunciationSubjects] = useState<import('./types/flipbook').PronunciationLessonSubject[]>([]);
+  const [catchSubjects, setCatchSubjects] = useState<import('./types/flipbook').CatchLessonSubject[]>([]);
+  const [writingSubjects, setWritingSubjects] = useState<import('./types/flipbook').WritingLessonSubject[]>([]);
   const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
   const [telegramPublicInfo, setTelegramPublicInfo] = useState<TelegramPublicInfo | null>(null);
 
@@ -408,6 +412,12 @@ export default function App() {
           fetchPronunciationSubjects().then((pronRes) => {
             if (pronRes.success) setPronunciationSubjects(pronRes.subjects);
           }),
+          fetchCatchSubjects().then((catchRes) => {
+            if (catchRes.success) setCatchSubjects(catchRes.subjects);
+          }),
+          fetchWritingSubjects().then((writeRes) => {
+            if (writeRes.success) setWritingSubjects(writeRes.subjects);
+          }),
           fetchCourseSchedule().then((schedRes) => {
             if (schedRes.success && schedRes.schedule) setCourseSchedule(schedRes.schedule);
           }),
@@ -478,6 +488,16 @@ export default function App() {
           fetchPronunciationSubjects().then((pronRes) => {
             if (active && pronRes.success) {
               setPronunciationSubjects(pronRes.subjects);
+            }
+          }),
+          fetchCatchSubjects().then((catchRes) => {
+            if (active && catchRes.success) {
+              setCatchSubjects(catchRes.subjects);
+            }
+          }),
+          fetchWritingSubjects().then((writeRes) => {
+            if (active && writeRes.success) {
+              setWritingSubjects(writeRes.subjects);
             }
           }),
           fetchCourseSchedule().then((schedRes) => {
@@ -1185,6 +1205,8 @@ export default function App() {
         matchingSubjects={matchingSubjects}
         dictationSubjects={dictationSubjects}
         pronunciationSubjects={pronunciationSubjects}
+        catchSubjects={catchSubjects}
+        writingSubjects={writingSubjects}
         courseSchedule={courseSchedule}
         subscriber={subscriber}
         subscriberToken={subscriberToken}

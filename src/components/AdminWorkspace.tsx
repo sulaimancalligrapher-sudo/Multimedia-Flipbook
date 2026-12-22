@@ -7,6 +7,7 @@ import {
   BookPlus,
   Check,
   Copy,
+  Crosshair,
   Database,
   Edit3,
   ExternalLink,
@@ -17,6 +18,7 @@ import {
   Layers,
   Lock,
   Mic,
+  PenTool,
   Pencil,
   Plus,
   Puzzle,
@@ -34,6 +36,7 @@ import {
 } from 'lucide-react';
 import type {
   BookSummary,
+  CatchLessonSubject,
   CourseScheduleData,
   DictationLessonSubject,
   FlipbookConfig,
@@ -45,6 +48,7 @@ import type {
   SocialIconKey,
   SubscriberRegistrant,
   VideoLesson,
+  WritingLessonSubject,
 } from '../types/flipbook';
 import {
   APPS_SCRIPT_MANIFEST_SNIPPET,
@@ -70,9 +74,11 @@ import {
   uploadMediaToDrive,
   type AdminAuthStatus,
 } from '../utils/sheetsClient';
+import { fetchCatchSubjects } from '../utils/catchClient';
 import { fetchDictationSubjects } from '../utils/dictationClient';
 import { fetchMatchingSubjects } from '../utils/matchingClient';
 import { fetchPronunciationSubjects } from '../utils/pronunciationClient';
+import { fetchWritingSubjects } from '../utils/writingClient';
 import {
   PROGRAM_COLOR_META,
   buildProgramBookMap,
@@ -86,6 +92,7 @@ import {
 import { fetchCourseSchedule } from '../utils/scheduleClient';
 import { fetchVideoLessons } from '../utils/videoClient';
 import AiUsageMonitorPanel from './AiUsageMonitorPanel';
+import CatchAdminTab from './CatchAdminTab';
 import DictationAdminTab from './DictationAdminTab';
 import FlipbookStage from './FlipbookStage';
 import HotspotEditor from './HotspotEditor';
@@ -98,6 +105,7 @@ import SocialFooter from './SocialFooter';
 import SubscribersAdminTab from './SubscribersAdminTab';
 import TelegramAdminTab from './TelegramAdminTab';
 import VideoLessonsAdminTab from './VideoLessonsAdminTab';
+import WritingAdminTab from './WritingAdminTab';
 
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
 
@@ -161,7 +169,7 @@ interface AdminWorkspaceProps {
   onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'telegram' | 'ai' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'telegram' | 'ai' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -230,6 +238,8 @@ export default function AdminWorkspace({
   const [matchingSubjects, setMatchingSubjects] = useState<MatchingLessonSubject[]>([]);
   const [dictationSubjects, setDictationSubjects] = useState<DictationLessonSubject[]>([]);
   const [pronunciationSubjects, setPronunciationSubjects] = useState<PronunciationLessonSubject[]>([]);
+  const [catchSubjects, setCatchSubjects] = useState<CatchLessonSubject[]>([]);
+  const [writingSubjects, setWritingSubjects] = useState<WritingLessonSubject[]>([]);
   const [pdfCheckBusy, setPdfCheckBusy] = useState(false);
   const [pdfCheckResult, setPdfCheckResult] = useState<{
     ok: boolean;
@@ -379,6 +389,20 @@ export default function AdminWorkspace({
       void fetchPronunciationSubjects()
         .then((res) => {
           if (res.success) setPronunciationSubjects(res.subjects);
+        })
+        .catch(() => {
+          // ignore
+        });
+      void fetchCatchSubjects()
+        .then((res) => {
+          if (res.success) setCatchSubjects(res.subjects);
+        })
+        .catch(() => {
+          // ignore
+        });
+      void fetchWritingSubjects()
+        .then((res) => {
+          if (res.success) setWritingSubjects(res.subjects);
         })
         .catch(() => {
           // ignore
@@ -1145,6 +1169,30 @@ export default function AdminWorkspace({
             >
               <Mic className="w-3.5 h-3.5" />
               <span>النطق والمفردات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('catch'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'catch'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>تحدي الصيد</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('writing'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'writing'
+                  ? 'border-violet-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              <span>الكتابة AR</span>
             </button>
             <button
               type="button"
@@ -2081,6 +2129,8 @@ export default function AdminWorkspace({
                 matchingSubjects={matchingSubjects}
                 dictationSubjects={dictationSubjects}
                 pronunciationSubjects={pronunciationSubjects}
+                catchSubjects={catchSubjects}
+                writingSubjects={writingSubjects}
                 onPageChange={setEditorPage}
                 onAddHotspot={(spot) => handleEditorHotspotsChange([...activeConfig.hotspots, spot])}
                 onUpdateHotspot={(updated) =>
@@ -2227,6 +2277,58 @@ export default function AdminWorkspace({
                 description: '',
                 pronunciationSubjectId: subject.id,
                 pronunciationCardNumber: card.cardNumber,
+              })
+            }
+          />
+        )}
+
+        {/* TAB: CATCH CHALLENGE AR (صيد / اجابات صيد) */}
+        {tab === 'catch' && adminToken && (
+          <CatchAdminTab
+            adminToken={adminToken}
+            subjects={catchSubjects}
+            onSubjectsUpdated={setCatchSubjects}
+            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+            onPreviewExercise={(subject, exercise) =>
+              setPreviewHotspot({
+                id: `admin-test-catch-${subject.id}-${exercise.exerciseNumber}`,
+                pageNumber: 1,
+                x: 0.1,
+                y: 0.1,
+                width: 0.1,
+                height: 0.1,
+                kind: 'catch',
+                indicatorStyle: 'badge',
+                title: `${subject.subjectName} — تمرين ${exercise.exerciseNumber}`,
+                description: '',
+                catchSubjectId: subject.subjectName,
+                catchExerciseNumber: exercise.exerciseNumber,
+              })
+            }
+          />
+        )}
+
+        {/* TAB: WRITING AR (ArabicLessons / answers 4) */}
+        {tab === 'writing' && adminToken && (
+          <WritingAdminTab
+            adminToken={adminToken}
+            subjects={writingSubjects}
+            onSubjectsUpdated={setWritingSubjects}
+            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+            onPreviewLesson={(subject, lesson) =>
+              setPreviewHotspot({
+                id: `admin-test-writing-${subject.id}-${lesson.lessonNumber}`,
+                pageNumber: 1,
+                x: 0.1,
+                y: 0.1,
+                width: 0.1,
+                height: 0.1,
+                kind: 'writing',
+                indicatorStyle: 'badge',
+                title: `${subject.subjectName} — ${lesson.title}`,
+                description: '',
+                writingSubjectId: subject.subjectName,
+                writingLessonNumber: lesson.lessonNumber,
               })
             }
           />
@@ -2802,6 +2904,8 @@ export default function AdminWorkspace({
         matchingSubjects={matchingSubjects}
         dictationSubjects={dictationSubjects}
         pronunciationSubjects={pronunciationSubjects}
+        catchSubjects={catchSubjects}
+        writingSubjects={writingSubjects}
         adminToken={adminToken}
         onClose={() => setPreviewHotspot(null)}
       />

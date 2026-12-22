@@ -47,6 +47,10 @@ const DICTATION_SHEET = 'كلمات';
 const DICTATION_ANSWERS_SHEET = 'answers 3';
 const PRONUNCIATION_SHEET = 'الدروس';
 const PRONUNCIATION_ANSWERS_SHEET = 'answers 1';
+const CATCH_SHEET = 'صيد';
+const CATCH_ANSWERS_SHEET = 'اجابات صيد';
+const WRITING_SHEET = 'ArabicLessons';
+const WRITING_ANSWERS_SHEET = 'answers 4';
 
 const TELEGRAM_CONFIG_HEADERS = ['key', 'value', 'updatedAt'];
 const TELEGRAM_USERS_HEADERS = ['studentId', 'studentName', 'chatId', 'telegramUsername', 'enabled', 'linkedAt', 'updatedAt'];
@@ -1425,6 +1429,27 @@ function doGet(e) {
       return jsonResponse({ success: true, categories: cats });
     }
 
+    // ---- Catch Challenge AR (صيد) ----
+    if (action === 'getCatchExercises') {
+      return jsonResponse({ success: true, subjects: readAllCatchSubjectsGS(ss) });
+    }
+
+    // ---- Writing AR (ArabicLessons) ----
+    if (action === 'getWritingLessons') {
+      return jsonResponse({ success: true, subjects: readAllWritingSubjectsGS(ss) });
+    }
+    if (action === 'getWritingCategories') {
+      const rawWCats = PropertiesService.getScriptProperties().getProperty('WRITING_CATEGORIES');
+      let wCats = ['حرف', 'كلمة', 'جملة'];
+      if (rawWCats) {
+        try {
+          const parsed = JSON.parse(rawWCats);
+          if (Array.isArray(parsed) && parsed.length > 0) wCats = parsed;
+        } catch (err) {}
+      }
+      return jsonResponse({ success: true, categories: wCats });
+    }
+
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -2398,6 +2423,440 @@ function doPost(e) {
       return jsonResponse({ success: false, error: 'عملية غير معروفة' });
     }
 
+    // ---- Catch Challenge AR CRUD — exact spoke-2 horizontal layout (صيد / اجابات صيد) ----
+    if (action === 'saveCatchExercise') {
+      const subj = String(body.subjectName || '').trim();
+      const ex = body.exercise || {};
+      const targetText = String(ex.targetText || '').trim();
+      const exNum = Math.max(1, Number(ex.exerciseNumber) || 1);
+      if (!subj || !targetText) {
+        return jsonResponse({ success: false, error: 'موضوع الدرس والإجابة الصحيحة مطلوبان' });
+      }
+      const cSheet = getCatchSheetExact(ss);
+      const startCol = 2 + (exNum - 1) * 4;
+      ensureCatchHeadersGS(cSheet, startCol + 3);
+      const lastR = cSheet.getLastRow();
+      let targetRow = -1;
+      if (lastR > 1) {
+        const sVals = cSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            targetRow = i + 2;
+            break;
+          }
+        }
+      }
+      if (targetRow === -1) {
+        targetRow = lastR + 1;
+        cSheet.getRange(targetRow, 1).setValue(subj);
+      }
+      const qParts = [String(ex.questionText || ('اصطد الإجابة الصحيحة ' + exNum)).trim()];
+      const qImg = String(ex.imageUrl || '').trim();
+      const qAud = String(ex.audioUrl || '').trim();
+      if (qImg && qParts[0].indexOf(qImg) === -1) qParts.push('صورة: ' + qImg);
+      if (qAud && qParts[0].indexOf(qAud) === -1) qParts.push('صوت: ' + qAud);
+      const qText = qParts.join('\\n');
+      const poolStr = String(ex.scrambledPool || targetText).trim();
+      const setStr = String(ex.settingsString || buildCatchSettingsStringGS(ex)).trim();
+      cSheet.getRange(targetRow, startCol, 1, 4).setValues([[qText, poolStr, targetText, setStr]]);
+      return jsonResponse({ success: true, subjects: readAllCatchSubjectsGS(ss) });
+    }
+
+    if (action === 'manageCatchSubject') {
+      const op = String(body.op || '').trim();
+      const cSheet = getCatchSheetExact(ss);
+      const lastR = cSheet.getLastRow();
+      if (op === 'rename') {
+        const oldName = String(body.subjectName || '').trim();
+        const newName = String(body.newName || '').trim();
+        if (!oldName || !newName) return jsonResponse({ success: false, error: 'الاسم القديم والجديد مطلوبان' });
+        if (lastR > 1) {
+          const sVals = cSheet.getRange(2, 1, lastR - 1, 1).getValues();
+          for (let i = 0; i < sVals.length; i++) {
+            if (String(sVals[i][0] || '').trim() === oldName) {
+              cSheet.getRange(i + 2, 1).setValue(newName);
+            }
+          }
+        }
+        return jsonResponse({ success: true, subjects: readAllCatchSubjectsGS(ss) });
+      }
+      if (op === 'delete') {
+        const target = String(body.subjectName || '').trim();
+        if (lastR > 1) {
+          const sVals = cSheet.getRange(2, 1, lastR - 1, 1).getValues();
+          for (let i = sVals.length - 1; i >= 0; i--) {
+            if (String(sVals[i][0] || '').trim() === target) {
+              cSheet.deleteRow(i + 2);
+            }
+          }
+        }
+        return jsonResponse({ success: true, subjects: readAllCatchSubjectsGS(ss) });
+      }
+      if (op === 'reorder' && Array.isArray(body.orderedNames) && lastR > 1) {
+        const lastC = Math.max(5, cSheet.getLastColumn());
+        const rows = cSheet.getRange(2, 1, lastR - 1, lastC).getValues();
+        const byName = {};
+        const extras = [];
+        for (let i = 0; i < rows.length; i++) {
+          const nm = String(rows[i][0] || '').trim();
+          if (nm && !byName[nm]) byName[nm] = rows[i];
+          else if (nm) extras.push(rows[i]);
+        }
+        const sorted = [];
+        for (let k = 0; k < body.orderedNames.length; k++) {
+          const nm = String(body.orderedNames[k] || '').trim();
+          if (byName[nm]) { sorted.push(byName[nm]); delete byName[nm]; }
+        }
+        Object.keys(byName).forEach(function(nm) { sorted.push(byName[nm]); });
+        extras.forEach(function(r) { sorted.push(r); });
+        if (sorted.length === rows.length) {
+          cSheet.getRange(2, 1, sorted.length, lastC).setValues(sorted);
+        }
+        return jsonResponse({ success: true, subjects: readAllCatchSubjectsGS(ss) });
+      }
+      return jsonResponse({ success: false, error: 'عملية غير معروفة' });
+    }
+
+    if (action === 'deleteCatchExercise') {
+      const subj = String(body.subjectName || '').trim();
+      const exNum = Math.max(1, Number(body.exerciseNumber) || 1);
+      const cSheet = getCatchSheetExact(ss);
+      const lastR = cSheet.getLastRow();
+      if (lastR > 1) {
+        const sVals = cSheet.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            const startCol = 2 + (exNum - 1) * 4;
+            if (cSheet.getMaxColumns() >= startCol + 3) {
+              cSheet.getRange(i + 2, startCol, 1, 4).clearContent();
+            }
+            break;
+          }
+        }
+      }
+      return jsonResponse({ success: true, subjects: readAllCatchSubjectsGS(ss) });
+    }
+
+    if (action === 'getCatchAnswers') {
+      const filterStudent = String(body.studentId || '').trim();
+      const caSheet = getCatchAnswersSheetExact(ss);
+      const lastR = caSheet.getLastRow();
+      const lastC = Math.max(6, caSheet.getLastColumn());
+      const out = [];
+      if (lastR > 1) {
+        const rows = caSheet.getRange(2, 1, lastR - 1, lastC).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r];
+          const rowTime = String(row[0] || '').trim();
+          const rowId = String(row[1] || '').trim();
+          const rowName = String(row[2] || '').trim();
+          const rowSubj = String(row[3] || '').trim();
+          const rowStatus = String(row[4] || '').trim();
+          if (filterStudent && rowId !== filterStudent) continue;
+          if (!rowSubj) continue;
+          for (let c = 5; c < row.length; c++) {
+            const cellStr = String(row[c] || '').trim();
+            if (!cellStr) continue;
+            const normCell = cellStr.replace(/[٠-٩]/g, function(d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); });
+            const pctMatch = normCell.match(/(\\d+(?:\\.\\d+)?)\\s*[%٪]/) || normCell.match(/=\\s*(\\d+(?:\\.\\d+)?)/);
+            const pctVal = pctMatch ? Math.round(parseFloat(pctMatch[1])) : 0;
+            out.push({
+              updatedAt: rowTime,
+              studentId: rowId,
+              studentName: rowName,
+              subjectName: rowSubj,
+              exerciseNumber: (c - 5) + 1,
+              percentage: pctVal,
+              formulaString: cellStr,
+              studentAnswer: cellStr,
+              completionStatus: rowStatus
+            });
+          }
+        }
+      }
+      return jsonResponse({ success: true, history: out.reverse() });
+    }
+
+    if (action === 'submitCatchAnswer') {
+      const caSheet = getCatchAnswersSheetExact(ss);
+      const timestamp = String(body.timestamp || new Date().toLocaleString('ar-SA'));
+      const sId = String(body.studentId || '').trim();
+      const sName = String(body.studentName || '').trim();
+      const subj = String(body.subjectName || '').trim();
+      const exNum = Math.max(1, Number(body.exerciseNumber) || 1);
+      const pct = Math.round(Number(body.percentage) || 0);
+      const completed = Number(body.completedCountInSubject) || 1;
+      const total = Math.max(1, Number(body.totalExercisesInSubject) || 1);
+      const overallPct = Math.round(Number(body.overallPercentage) || pct);
+      const formula = String(
+        body.formulaString ||
+        (pct >= 100 ? '(صحيح من أول محاولة = 100%)' : '(نتيجة الصيد = ' + pct + '%)')
+      ).trim();
+      const compStatus = String(
+        body.completionStatus ||
+        (completed >= total
+          ? 'مكتمل (' + completed + ' من ' + total + ' تمارين) - النسبة: ' + overallPct + '%'
+          : 'جاري الإنجاز (' + completed + ' من ' + total + ' تمارين) - النسبة التراكمية: ' + overallPct + '%')
+      );
+      const exCol = 6 + (exNum - 1);
+      if (caSheet.getMaxColumns() < exCol) {
+        caSheet.insertColumnsAfter(caSheet.getMaxColumns(), exCol - caSheet.getMaxColumns());
+      }
+      if (!caSheet.getRange(1, exCol).getValue()) {
+        caSheet.getRange(1, exCol).setValue('تمرين ' + exNum).setBackground('#0369a1').setFontColor('#ffffff').setFontWeight('bold');
+      }
+      const lastR = caSheet.getLastRow();
+      let foundRow = -1;
+      if (lastR > 1) {
+        const rows = caSheet.getRange(2, 2, lastR - 1, 3).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const rId = String(rows[r][0] || '').trim();
+          const rName = String(rows[r][1] || '').trim();
+          const rSubj = String(rows[r][2] || '').trim();
+          if (((sId && rId === sId) || (!sId && rName === sName)) && rSubj === subj) {
+            foundRow = r + 2;
+            break;
+          }
+        }
+      }
+      if (foundRow > 0) {
+        caSheet.getRange(foundRow, 1).setValue(timestamp);
+        if (sId) caSheet.getRange(foundRow, 2).setValue(sId);
+        if (sName) caSheet.getRange(foundRow, 3).setValue(sName);
+        if (subj) caSheet.getRange(foundRow, 4).setValue(subj);
+        if (compStatus) caSheet.getRange(foundRow, 5).setValue(compStatus);
+        caSheet.getRange(foundRow, exCol).setValue(formula);
+      } else {
+        const newRow = [timestamp, sId, sName, subj, compStatus];
+        while (newRow.length < 5 + exNum) newRow.push('');
+        newRow[5 + (exNum - 1)] = formula;
+        caSheet.appendRow(newRow);
+      }
+      return jsonResponse({ success: true, completionStatus: compStatus, formulaString: formula });
+    }
+
+    // ---- Writing AR CRUD — exact spoke-2 horizontal layout (ArabicLessons / answers 4) ----
+    if (action === 'saveWritingLesson') {
+      const subj = String(body.subjectName || '').trim();
+      const l = body.lesson || {};
+      const title = String(l.title || '').trim();
+      const lessonNum = Math.max(1, Number(l.lessonNumber) || 1);
+      if (!subj || !title) {
+        return jsonResponse({ success: false, error: 'موضوع الدرس وعنوان الصورة/الحرف مطلوبان' });
+      }
+      const ws = getWritingSheetExact(ss);
+      const startCol = 2 + (lessonNum - 1) * 7;
+      ensureWritingHeadersGS(ws, startCol + 6);
+      const lastR = ws.getLastRow();
+      let targetRow = -1;
+      if (lastR > 1) {
+        const sVals = ws.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            targetRow = i + 2;
+            break;
+          }
+        }
+      }
+      if (targetRow === -1) {
+        targetRow = lastR + 1;
+        ws.getRange(targetRow, 1).setValue(subj);
+      }
+      const category = String(l.category || 'حرف').trim();
+      const imgUrl = String(l.imageUrl || '').trim();
+      const autoRead = String(l.autoReadText || title).trim();
+      const repeatMeta = buildWritingRepeatMetaGS(l);
+      const levelStr = l.difficultyLevel === 'easy' ? 'سهل' : (l.difficultyLevel === 'hard' ? 'متقدم' : 'متوسط');
+      const stepsStr = String(l.strokeSteps || '').trim();
+      ws.getRange(targetRow, startCol, 1, 7).setValues([[
+        category,
+        imgUrl,
+        title,
+        autoRead,
+        repeatMeta,
+        levelStr,
+        stepsStr
+      ]]);
+      return jsonResponse({ success: true, subjects: readAllWritingSubjectsGS(ss) });
+    }
+
+    if (action === 'saveWritingCategories') {
+      const cats = Array.isArray(body.categories)
+        ? body.categories.map(function(x) { return String(x || '').trim(); }).filter(Boolean)
+        : [];
+      const finalCats = cats.length > 0 ? cats : ['حرف', 'كلمة', 'جملة'];
+      PropertiesService.getScriptProperties().setProperty('WRITING_CATEGORIES', JSON.stringify(finalCats));
+      return jsonResponse({ success: true, categories: finalCats });
+    }
+
+    if (action === 'manageWritingSubject') {
+      const op = String(body.op || '').trim();
+      const ws = getWritingSheetExact(ss);
+      const lastR = ws.getLastRow();
+      if (op === 'rename') {
+        const oldName = String(body.subjectName || '').trim();
+        const newName = String(body.newName || '').trim();
+        if (!oldName || !newName) return jsonResponse({ success: false, error: 'الاسم القديم والجديد مطلوبان' });
+        if (lastR > 1) {
+          const sVals = ws.getRange(2, 1, lastR - 1, 1).getValues();
+          for (let i = 0; i < sVals.length; i++) {
+            if (String(sVals[i][0] || '').trim() === oldName) {
+              ws.getRange(i + 2, 1).setValue(newName);
+            }
+          }
+        }
+        return jsonResponse({ success: true, subjects: readAllWritingSubjectsGS(ss) });
+      }
+      if (op === 'delete') {
+        const target = String(body.subjectName || '').trim();
+        if (lastR > 1) {
+          const sVals = ws.getRange(2, 1, lastR - 1, 1).getValues();
+          for (let i = sVals.length - 1; i >= 0; i--) {
+            if (String(sVals[i][0] || '').trim() === target) {
+              ws.deleteRow(i + 2);
+            }
+          }
+        }
+        return jsonResponse({ success: true, subjects: readAllWritingSubjectsGS(ss) });
+      }
+      if (op === 'reorder' && Array.isArray(body.orderedNames) && lastR > 1) {
+        const lastC = Math.max(8, ws.getLastColumn());
+        const rows = ws.getRange(2, 1, lastR - 1, lastC).getValues();
+        const byName = {};
+        const extras = [];
+        for (let i = 0; i < rows.length; i++) {
+          const nm = String(rows[i][0] || '').trim();
+          if (nm && !byName[nm]) byName[nm] = rows[i];
+          else if (nm) extras.push(rows[i]);
+        }
+        const sorted = [];
+        for (let k = 0; k < body.orderedNames.length; k++) {
+          const nm = String(body.orderedNames[k] || '').trim();
+          if (byName[nm]) { sorted.push(byName[nm]); delete byName[nm]; }
+        }
+        Object.keys(byName).forEach(function(nm) { sorted.push(byName[nm]); });
+        extras.forEach(function(r) { sorted.push(r); });
+        if (sorted.length === rows.length) {
+          ws.getRange(2, 1, sorted.length, lastC).setValues(sorted);
+        }
+        return jsonResponse({ success: true, subjects: readAllWritingSubjectsGS(ss) });
+      }
+      return jsonResponse({ success: false, error: 'عملية غير معروفة' });
+    }
+
+    if (action === 'deleteWritingLesson') {
+      const subj = String(body.subjectName || '').trim();
+      const lessonNum = Math.max(1, Number(body.lessonNumber) || 1);
+      const ws = getWritingSheetExact(ss);
+      const lastR = ws.getLastRow();
+      if (lastR > 1) {
+        const sVals = ws.getRange(2, 1, lastR - 1, 1).getValues();
+        for (let i = 0; i < sVals.length; i++) {
+          if (String(sVals[i][0] || '').trim() === subj) {
+            const startCol = 2 + (lessonNum - 1) * 7;
+            if (ws.getMaxColumns() >= startCol + 6) {
+              ws.getRange(i + 2, startCol, 1, 7).clearContent();
+            }
+            break;
+          }
+        }
+      }
+      return jsonResponse({ success: true, subjects: readAllWritingSubjectsGS(ss) });
+    }
+
+    if (action === 'getWritingAnswers') {
+      const filterStudent = String(body.studentId || '').trim();
+      const a4Sheet = getAnswers4SheetExact(ss);
+      const lastR = a4Sheet.getLastRow();
+      const lastC = Math.max(10, a4Sheet.getLastColumn());
+      const out = [];
+      if (lastR > 1) {
+        const rows = a4Sheet.getRange(2, 1, lastR - 1, lastC).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r];
+          const rowTime = String(row[0] || '').trim();
+          const rowId = String(row[1] || '').trim();
+          const rowName = String(row[2] || '').trim();
+          const rowSubj = String(row[3] || '').trim();
+          const rowStatus = String(row[4] || '').trim();
+          if (filterStudent && rowId !== filterStudent) continue;
+          if (!rowSubj) continue;
+          let k = 1;
+          for (let c = 5; c < row.length; c += 5) {
+            const cat = String(row[c] || '').trim();
+            const txt = String(row[c + 1] || '').trim();
+            const img = String(row[c + 2] || '').trim();
+            const scoreRaw = String(row[c + 3] || '').replace('%', '').trim();
+            const details = String(row[c + 4] || '').trim();
+            if (cat || txt || img || scoreRaw || details) {
+              out.push({
+                updatedAt: rowTime,
+                studentId: rowId,
+                studentName: rowName,
+                subjectName: rowSubj,
+                lessonNumber: k,
+                category: cat,
+                text: txt,
+                imageLink: img,
+                score: Number(scoreRaw) || 0,
+                details: details,
+                status: rowStatus
+              });
+            }
+            k++;
+          }
+        }
+      }
+      return jsonResponse({ success: true, history: out.reverse() });
+    }
+
+    if (action === 'submitWritingAnswer') {
+      const a4Sheet = getAnswers4SheetExact(ss);
+      const timestamp = String(body.timestamp || new Date().toLocaleString('ar-SA'));
+      const sId = String(body.studentId || '').trim();
+      const sName = String(body.studentName || '').trim();
+      const subj = String(body.subjectName || '').trim();
+      const lessonNum = Math.max(1, Number(body.lessonNumber) || 1);
+      const status = String(body.status || 'تم الإرسال').trim();
+      const startCol = 6 + (lessonNum - 1) * 5;
+      ensureAnswers4HeadersGS(a4Sheet, startCol + 4);
+      const lastR = a4Sheet.getLastRow();
+      let foundRow = -1;
+      if (lastR > 1) {
+        const rows = a4Sheet.getRange(2, 2, lastR - 1, 3).getValues();
+        for (let r = 0; r < rows.length; r++) {
+          const rId = String(rows[r][0] || '').trim();
+          const rName = String(rows[r][1] || '').trim();
+          const rSubj = String(rows[r][2] || '').trim();
+          if (((sId && rId === sId) || (!sId && rName === sName)) && rSubj === subj) {
+            foundRow = r + 2;
+            break;
+          }
+        }
+      }
+      const block = [
+        String(body.category || 'حرف').trim(),
+        String(body.text || '').trim(),
+        String(body.imageLink || '').trim(),
+        Math.round(Number(body.score) || 0),
+        String(body.details || '').trim()
+      ];
+      if (foundRow > 0) {
+        a4Sheet.getRange(foundRow, 1).setValue(timestamp);
+        if (sId) a4Sheet.getRange(foundRow, 2).setValue(sId);
+        if (sName) a4Sheet.getRange(foundRow, 3).setValue(sName);
+        if (subj) a4Sheet.getRange(foundRow, 4).setValue(subj);
+        if (status) a4Sheet.getRange(foundRow, 5).setValue(status);
+        a4Sheet.getRange(foundRow, startCol, 1, 5).setValues([block]);
+      } else {
+        const newRow = [timestamp, sId, sName, subj, status];
+        while (newRow.length < startCol - 1) newRow.push('');
+        newRow.push(block[0], block[1], block[2], block[3], block[4]);
+        a4Sheet.appendRow(newRow);
+      }
+      return jsonResponse({ success: true, status: status });
+    }
+
     if (action === 'deletePronunciationCard') {
       const subj = String(body.subjectName || '').trim();
       const cardNum = Math.max(1, Number(body.cardNumber) || 1);
@@ -2756,6 +3215,320 @@ function readAllPronunciationSubjectsGS(ss) {
     }
   }
   return subjects;
+}
+
+// ---- Exact spoke-2 horizontal helpers for "صيد" / "اجابات صيد" ----
+function ensureCatchHeadersGS(sheet, maxColNeeded) {
+  const col1 = sheet.getRange(1, 1).getValue();
+  if (!col1) {
+    sheet.getRange(1, 1).setValue('موضوع الدرس').setBackground('#0369a1').setFontColor('#ffffff').setFontWeight('bold');
+  }
+  const targetMax = Math.max(sheet.getLastColumn(), maxColNeeded || 41);
+  const totalEx = Math.ceil((targetMax - 1) / 4);
+  for (let ex = 1; ex <= totalEx; ex++) {
+    const startC = 2 + (ex - 1) * 4;
+    if (sheet.getMaxColumns() < startC + 3) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), (startC + 3) - sheet.getMaxColumns());
+    }
+    if (!sheet.getRange(1, startC).getValue()) {
+      sheet.getRange(1, startC, 1, 4).setValues([[
+        'السؤال ' + ex,
+        'الحروف والكلمات المشتتة ' + ex,
+        'الإجابة الصحيحة ' + ex,
+        'الإعدادات ' + ex
+      ]]).setBackground('#0369a1').setFontColor('#ffffff').setFontWeight('bold');
+    }
+  }
+}
+
+function getCatchSheetExact(ss) {
+  let sheet = ss.getSheetByName(CATCH_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim() === CATCH_SHEET) {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(CATCH_SHEET);
+  }
+  ensureCatchHeadersGS(sheet, 41);
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+function getCatchAnswersSheetExact(ss) {
+  let sheet = ss.getSheetByName(CATCH_ANSWERS_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim() === CATCH_ANSWERS_SHEET) {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(CATCH_ANSWERS_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = ['وقت الإرسال', 'ID المشترك', 'اسم المشترك', 'موضوع الدرس', 'حالة الإنجاز'];
+    for (let ex = 1; ex <= 20; ex++) {
+      headers.push('تمرين ' + ex);
+    }
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#0c4a6e').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function parseCatchSettingsGS(rawStr) {
+  const s = String(rawStr || '').trim();
+  const durMatch = s.match(/(\\d+)\\s*ثوان/);
+  const durationSeconds = durMatch ? Math.max(10, parseInt(durMatch[1], 10)) : 30;
+  let maxRetries = 3;
+  const retryMatch = s.match(/(?:الإعادة|إعادة|اعادة|محاولات)\\s*[:：]?\\s*(-?\\d+)/);
+  if (retryMatch) maxRetries = parseInt(retryMatch[1], 10);
+  else if (s.indexOf('منع الإعادة') !== -1) maxRetries = 0;
+  else if (s.indexOf('غير محدود') !== -1) maxRetries = -1;
+  let speed = 'normal';
+  if (s.indexOf('بطيء') !== -1 || s.indexOf('slow') !== -1) speed = 'slow';
+  else if (s.indexOf('سريع') !== -1 || s.indexOf('fast') !== -1) speed = 'fast';
+  const inputMode = (s.indexOf('نقر فقط') !== -1 || s.indexOf('click_only') !== -1) ? 'click_only' : 'both';
+  const lockOnMistake = s.indexOf('لا تراجع') !== -1 || s.indexOf('لا يمكن التراجع') !== -1;
+  const ignoreDiacritics = s.indexOf('مع التشكيل') === -1;
+  return {
+    durationSeconds: durationSeconds,
+    maxRetries: maxRetries,
+    allowRetry: maxRetries !== 0,
+    speed: speed,
+    inputMode: inputMode,
+    lockOnMistake: lockOnMistake,
+    ignoreDiacritics: ignoreDiacritics
+  };
+}
+
+function buildCatchSettingsStringGS(ex) {
+  const inputStr = ex.inputMode === 'click_only' ? 'نقر فقط' : 'فأرة ولمس';
+  const lockStr = ex.lockOnMistake ? 'لا تراجع' : 'إتاحة المحاولة';
+  const speedStr = ex.speed === 'slow' ? 'سرعة: بطيء' : (ex.speed === 'fast' ? 'سرعة: سريع' : 'سرعة: متوسط');
+  const retryVal = ex.allowRetry === false ? 0 : (ex.maxRetries === undefined ? 3 : Number(ex.maxRetries));
+  const retryStr = retryVal < 0
+    ? 'عدد الإعادة: غير محدود'
+    : (retryVal === 0 ? 'منع الإعادة' : 'عدد الإعادة: ' + retryVal);
+  const dur = Math.max(10, Number(ex.durationSeconds) || 30);
+  const parts = [inputStr, lockStr, speedStr, retryStr, dur + ' ثواني'];
+  if (ex.ignoreDiacritics === false) parts.push('مع التشكيل');
+  return parts.join(' | ');
+}
+
+function readAllCatchSubjectsGS(ss) {
+  const cSheet = getCatchSheetExact(ss);
+  const lastR = cSheet.getLastRow();
+  const lastC = Math.max(5, cSheet.getLastColumn());
+  const out = [];
+  if (lastR > 1) {
+    const rows = cSheet.getRange(2, 1, lastR - 1, lastC).getValues();
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const subjName = String(row[0] || '').trim();
+      if (!subjName) continue;
+      const exercises = [];
+      let exNum = 1;
+      for (let c = 1; c < row.length; c += 4) {
+        const qRaw = String(row[c] || '').trim();
+        const poolStr = String(row[c + 1] || '').trim();
+        const ansStr = String(row[c + 2] || '').trim();
+        const setStr = String(row[c + 3] || '').trim();
+        if (qRaw || poolStr || ansStr) {
+          const parsedQ = parseDictationQuestionGS(qRaw);
+          const parsed = parseCatchSettingsGS(setStr);
+          exercises.push({
+            id: 'catch-ex-' + (r + 2) + '-' + exNum,
+            exerciseNumber: exNum,
+            questionText: parsedQ.text || ('تحدي الصيد ' + exNum),
+            imageUrl: parsedQ.imageUrl || '',
+            audioUrl: parsedQ.audioUrl || '',
+            scrambledPool: poolStr || ansStr,
+            targetText: ansStr || poolStr,
+            settingsString: setStr,
+            inputMode: parsed.inputMode,
+            lockOnMistake: parsed.lockOnMistake,
+            durationSeconds: parsed.durationSeconds,
+            speed: parsed.speed,
+            ignoreDiacritics: parsed.ignoreDiacritics,
+            allowRetry: parsed.allowRetry,
+            maxRetries: parsed.maxRetries
+          });
+        }
+        exNum++;
+      }
+      if (exercises.length > 0) {
+        out.push({
+          id: 'catch-subj-' + (r + 1),
+          subjectName: subjName,
+          exercises: exercises
+        });
+      }
+    }
+  }
+  return out;
+}
+
+// ---- Exact spoke-2 horizontal helpers for "ArabicLessons" / "answers 4" ----
+const WRITING_SUB_HEADERS_GS = ['الفئة', 'رابط الصورة', 'عنوان الصورة', 'نص للقراءة الالية', 'عدد التكرار', 'المستوى', 'خطوات الحرف'];
+const WRITING_ANSWER_SUB_HEADERS_GS = ['الفئة', 'النص', 'صورة التمرين', 'الدرجة (%)', 'تفاصيل'];
+
+function ensureWritingHeadersGS(sheet, maxColNeeded) {
+  if (!sheet.getRange(1, 1).getValue()) {
+    sheet.getRange(1, 1).setValue('الموضوع').setBackground('#5b21b6').setFontColor('#ffffff').setFontWeight('bold');
+  }
+  const targetMax = Math.max(sheet.getLastColumn(), maxColNeeded || 29);
+  const totalLessons = Math.ceil((targetMax - 1) / 7);
+  for (let i = 1; i <= totalLessons; i++) {
+    const startC = 2 + (i - 1) * 7;
+    if (sheet.getMaxColumns() < startC + 6) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), (startC + 6) - sheet.getMaxColumns());
+    }
+    if (!sheet.getRange(1, startC).getValue()) {
+      const hdr = WRITING_SUB_HEADERS_GS.map(function(h) { return 'الدرس ' + i + ' - ' + h; });
+      sheet.getRange(1, startC, 1, 7).setValues([hdr]).setBackground('#ede9fe').setFontColor('#4c1d95').setFontWeight('bold');
+    }
+  }
+}
+
+function getWritingSheetExact(ss) {
+  let sheet = ss.getSheetByName(WRITING_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim().toLowerCase() === 'arabiclessons') {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(WRITING_SHEET);
+  }
+  ensureWritingHeadersGS(sheet, 29);
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+function ensureAnswers4HeadersGS(sheet, maxColNeeded) {
+  if (!sheet.getRange(1, 1).getValue()) {
+    sheet.getRange(1, 1, 1, 5).setValues([['وقت الارسال', 'رقم تسجيل المشترك', 'اسم المشترك', 'موضوع الدرس', 'حالة الانجاز']])
+      .setBackground('#4c1d95').setFontColor('#ffffff').setFontWeight('bold');
+  }
+  const targetMax = Math.max(sheet.getLastColumn(), maxColNeeded || 25);
+  const totalBlocks = Math.ceil((targetMax - 5) / 5);
+  for (let k = 1; k <= totalBlocks; k++) {
+    const startC = 6 + (k - 1) * 5;
+    if (sheet.getMaxColumns() < startC + 4) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), (startC + 4) - sheet.getMaxColumns());
+    }
+    if (!sheet.getRange(1, startC).getValue()) {
+      const hdr = WRITING_ANSWER_SUB_HEADERS_GS.map(function(h) { return h + ' ' + k; });
+      sheet.getRange(1, startC, 1, 5).setValues([hdr]).setBackground('#f5f3ff').setFontColor('#4c1d95').setFontWeight('bold');
+    }
+  }
+}
+
+function getAnswers4SheetExact(ss) {
+  let sheet = ss.getSheetByName(WRITING_ANSWERS_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim().toLowerCase() === 'answers 4') {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(WRITING_ANSWERS_SHEET);
+  }
+  ensureAnswers4HeadersGS(sheet, 25);
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+function parseWritingRepeatMetaGS(rawVal) {
+  const s = String(rawVal || '').trim();
+  const numMatch = s.match(/^\\s*(\\d+)/);
+  const repeatCount = numMatch ? Math.max(1, parseInt(numMatch[1], 10)) : 3;
+  let maxRetries = 3;
+  const retryMatch = s.match(/(?:الإعادة|إعادة|اعادة|محاولات)\\s*[:：]?\\s*(-?\\d+)/);
+  if (retryMatch) maxRetries = parseInt(retryMatch[1], 10);
+  else if (s.indexOf('منع الإعادة') !== -1) maxRetries = 0;
+  else if (s.indexOf('غير محدود') !== -1) maxRetries = -1;
+  return { repeatCount: repeatCount, maxRetries: maxRetries, allowRetry: maxRetries !== 0 };
+}
+
+function buildWritingRepeatMetaGS(l) {
+  const repeatCount = Math.max(1, Number(l.repeatCount) || 3);
+  const retryVal = l.allowRetry === false ? 0 : (l.maxRetries === undefined ? 3 : Number(l.maxRetries));
+  if (retryVal === 3 && l.allowRetry !== false) return String(repeatCount);
+  const retryStr = retryVal < 0 ? 'عدد الإعادة: غير محدود' : (retryVal === 0 ? 'منع الإعادة' : 'عدد الإعادة: ' + retryVal);
+  return repeatCount + ' | ' + retryStr;
+}
+
+function readAllWritingSubjectsGS(ss) {
+  const ws = getWritingSheetExact(ss);
+  const lastR = ws.getLastRow();
+  const lastC = Math.max(8, ws.getLastColumn());
+  const out = [];
+  if (lastR > 1) {
+    const rows = ws.getRange(2, 1, lastR - 1, lastC).getValues();
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const subjName = String(row[0] || '').trim();
+      if (!subjName) continue;
+      const lessons = [];
+      let lNum = 1;
+      for (let c = 1; c < row.length; c += 7) {
+        const category = String(row[c] || '').trim();
+        const imageUrl = String(row[c + 1] || '').trim();
+        const title = String(row[c + 2] || '').trim();
+        const autoReadText = String(row[c + 3] || '').trim();
+        const meta = parseWritingRepeatMetaGS(row[c + 4]);
+        const levelRaw = String(row[c + 5] || '').trim();
+        const strokeSteps = String(row[c + 6] || '').trim();
+        if (title || imageUrl || autoReadText) {
+          let difficultyLevel = 'medium';
+          if (levelRaw.indexOf('سهل') !== -1 || levelRaw.indexOf('easy') !== -1) difficultyLevel = 'easy';
+          else if (levelRaw.indexOf('متقدم') !== -1 || levelRaw.indexOf('hard') !== -1) difficultyLevel = 'hard';
+          lessons.push({
+            id: 'writing-r' + (r + 2) + '-l' + lNum,
+            lessonNumber: lNum,
+            category: category || 'حرف',
+            imageUrl: imageUrl,
+            title: title || autoReadText || ('درس ' + lNum),
+            autoReadText: autoReadText || title,
+            repeatCount: meta.repeatCount,
+            difficultyLevel: difficultyLevel,
+            strokeSteps: strokeSteps,
+            maxRetries: meta.maxRetries,
+            allowRetry: meta.allowRetry
+          });
+        }
+        lNum++;
+      }
+      if (lessons.length > 0) {
+        out.push({
+          id: 'writing-subj-' + (r + 1),
+          subjectName: subjName,
+          lessons: lessons
+        });
+      }
+    }
+  }
+  return out;
 }
 `;
 }
