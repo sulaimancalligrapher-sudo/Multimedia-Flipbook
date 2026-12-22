@@ -51,6 +51,7 @@ const CATCH_SHEET = 'صيد';
 const CATCH_ANSWERS_SHEET = 'اجابات صيد';
 const WRITING_SHEET = 'ArabicLessons';
 const WRITING_ANSWERS_SHEET = 'answers 4';
+const WRITING_AR_REWARDS_SHEET = 'AR Rewards';
 
 const TELEGRAM_CONFIG_HEADERS = ['key', 'value', 'updatedAt'];
 const TELEGRAM_USERS_HEADERS = ['studentId', 'studentName', 'chatId', 'telegramUsername', 'enabled', 'linkedAt', 'updatedAt'];
@@ -1449,6 +1450,9 @@ function doGet(e) {
       }
       return jsonResponse({ success: true, categories: wCats });
     }
+    if (action === 'getWritingARRewards') {
+      return jsonResponse({ success: true, rewards: readWritingARRewardsGS(ss) });
+    }
 
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
@@ -2665,19 +2669,72 @@ function doPost(e) {
       const category = String(l.category || 'حرف').trim();
       const imgUrl = String(l.imageUrl || '').trim();
       const autoRead = String(l.autoReadText || title).trim();
-      const repeatMeta = buildWritingRepeatMetaGS(l);
-      const levelStr = l.difficultyLevel === 'easy' ? 'سهل' : (l.difficultyLevel === 'hard' ? 'متقدم' : 'متوسط');
-      const stepsStr = String(l.strokeSteps || '').trim();
+      const repeatVal = Math.max(1, Number(l.repeatCount) || 1);
+      const levelStr = buildWritingDifficultyMetaGS(l);
+      const stepsStr = Array.isArray(l.steps) && l.steps.length > 0
+        ? JSON.stringify(l.steps)
+        : String(l.strokeSteps || '').trim();
       ws.getRange(targetRow, startCol, 1, 7).setValues([[
         category,
         imgUrl,
         title,
         autoRead,
-        repeatMeta,
+        repeatVal,
         levelStr,
         stepsStr
       ]]);
       return jsonResponse({ success: true, subjects: readAllWritingSubjectsGS(ss) });
+    }
+
+    if (action === 'saveWritingARRewards') {
+      const arSheet = getARRewardsSheetExact(ss);
+      const inputRewards = Array.isArray(body.rewards) ? body.rewards : [];
+      const savedRewards = [];
+      const rowsToWrite = [];
+      for (let i = 0; i < inputRewards.length; i++) {
+        const item = inputRewards[i] || {};
+        const id = String(item.id || ('tier_' + (i + 1))).trim();
+        const title = String(item.title || '');
+        const minRaw = Math.max(0, Math.min(100, Number(item.minScore) || 0));
+        const maxRaw = Math.max(0, Math.min(100, item.maxScore !== undefined ? Number(item.maxScore) : 100));
+        const minScore = Math.min(minRaw, maxRaw);
+        const maxScore = Math.max(minRaw, maxRaw);
+        const presetId = String(item.presetId || '').trim();
+        const resolvedUrl = presetId ? '' : String(item.imageUrl || '').trim();
+        const scaleRatio = Number(item.scaleRatio) || 1.35;
+        const offsetYRatio = item.offsetYRatio !== undefined ? Number(item.offsetYRatio) : -0.45;
+        const enabled = item.enabled !== false;
+        savedRewards.push({
+          id: id,
+          title: title,
+          minScore: id === '__ar_intro__' ? 0 : minScore,
+          maxScore: id === '__ar_intro__' ? 0 : maxScore,
+          presetId: presetId || undefined,
+          imageUrl: resolvedUrl,
+          scaleRatio: scaleRatio,
+          offsetYRatio: offsetYRatio,
+          enabled: enabled
+        });
+        rowsToWrite.push([
+          id,
+          title,
+          id === '__ar_intro__' ? 0 : minScore,
+          id === '__ar_intro__' ? 0 : maxScore,
+          presetId,
+          resolvedUrl,
+          scaleRatio,
+          offsetYRatio,
+          enabled ? 'true' : 'false'
+        ]);
+      }
+      const lastRowAR = arSheet.getLastRow();
+      if (lastRowAR > 1) {
+        arSheet.getRange(2, 1, lastRowAR - 1, 9).clearContent();
+      }
+      if (rowsToWrite.length > 0) {
+        arSheet.getRange(2, 1, rowsToWrite.length, 9).setValues(rowsToWrite);
+      }
+      return jsonResponse({ success: true, rewards: savedRewards });
     }
 
     if (action === 'saveWritingCategories') {
@@ -3458,24 +3515,106 @@ function getAnswers4SheetExact(ss) {
   return sheet;
 }
 
-function parseWritingRepeatMetaGS(rawVal) {
-  const s = String(rawVal || '').trim();
-  const numMatch = s.match(/^\\s*(\\d+)/);
-  const repeatCount = numMatch ? Math.max(1, parseInt(numMatch[1], 10)) : 3;
-  let maxRetries = 3;
-  const retryMatch = s.match(/(?:الإعادة|إعادة|اعادة|محاولات)\\s*[:：]?\\s*(-?\\d+)/);
-  if (retryMatch) maxRetries = parseInt(retryMatch[1], 10);
-  else if (s.indexOf('منع الإعادة') !== -1) maxRetries = 0;
-  else if (s.indexOf('غير محدود') !== -1) maxRetries = -1;
-  return { repeatCount: repeatCount, maxRetries: maxRetries, allowRetry: maxRetries !== 0 };
+function getARRewardsSheetExact(ss) {
+  let sheet = ss.getSheetByName(WRITING_AR_REWARDS_SHEET);
+  if (!sheet) {
+    const all = ss.getSheets();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].getName().trim().toLowerCase() === 'ar rewards') {
+        sheet = all[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(WRITING_AR_REWARDS_SHEET);
+  }
+  if (sheet.getLastRow() === 0) {
+    const headers = ['المعرف', 'العنوان', 'من درجة', 'إلى درجة', 'التصميم الجاهز', 'رابط الصورة', 'الحجم', 'الإزاحة', 'مفعّل'];
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#1e293b').setFontColor('#f8fafc').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
 }
 
-function buildWritingRepeatMetaGS(l) {
-  const repeatCount = Math.max(1, Number(l.repeatCount) || 3);
+function readWritingARRewardsGS(ss) {
+  const arSheet = getARRewardsSheetExact(ss);
+  const arData = arSheet.getDataRange().getValues();
+  const rewards = [];
+  for (let i = 1; i < arData.length; i++) {
+    const row = arData[i];
+    const id = String(row[0] || '').trim();
+    const title = String(row[1] || '').trim();
+    const presetId = String(row[4] || '').trim();
+    const imageUrl = String(row[5] || '').trim();
+    if (!id && !title && !presetId && !imageUrl) continue;
+    rewards.push({
+      id: id || ('tier_' + i),
+      title: title,
+      minScore: Number(row[2]) || 0,
+      maxScore: row[3] !== '' && row[3] !== null && row[3] !== undefined ? Number(row[3]) : 100,
+      presetId: presetId || undefined,
+      imageUrl: imageUrl,
+      scaleRatio: Number(row[6]) || 1.35,
+      offsetYRatio: row[7] !== '' && row[7] !== null && row[7] !== undefined ? Number(row[7]) : -0.45,
+      enabled: String(row[8] !== undefined ? row[8] : 'true').toLowerCase() !== 'false' && String(row[8]) !== '0'
+    });
+  }
+  return rewards;
+}
+
+function parseWritingDifficultyMetaGS(rawLevel, rawRepeat) {
+  const s = String(rawLevel || 'سهل').trim();
+  const repStr = String(rawRepeat || '').trim();
+  const numMatch = repStr.match(/^\\s*(\\d+)/);
+  const repeatCount = numMatch ? Math.max(1, parseInt(numMatch[1], 10)) : 1;
+  const hideDots = s.indexOf('بدون_نقاط') !== -1 || s.indexOf('إخفاء_النقاط') !== -1 || s.indexOf('no_dots') !== -1;
+  const hideImage = s.indexOf('بدون_صورة') !== -1 || s.indexOf('اختبار_ذاكرة') !== -1 || s.indexOf('no_image') !== -1;
+  let difficultyLevel = 'easy';
+  if (s.indexOf('متقدم') !== -1 || s.indexOf('hard') !== -1 || s.indexOf('صعب') !== -1) difficultyLevel = 'hard';
+  else if (s.indexOf('متوسط') !== -1 || s.indexOf('medium') !== -1 || s.indexOf('normal') !== -1) difficultyLevel = 'medium';
+  const combined = s + ' ' + repStr;
+  let maxRetries = 3;
+  if (combined.indexOf('منع_الإعادة') !== -1 || combined.indexOf('منع الإعادة') !== -1 || combined.indexOf('منع_الاعادة') !== -1 || combined.indexOf('no_retry') !== -1) {
+    maxRetries = 0;
+  } else if (combined.indexOf('غير_محدود') !== -1 || combined.indexOf('غير محدود') !== -1 || combined.indexOf('إعادة_مفتوحة') !== -1 || combined.indexOf('unlimited') !== -1) {
+    maxRetries = -1;
+  } else {
+    const rm = combined.match(/(?:الإعادة|إعادة|اعادة|محاولات|retry)\\s*[:：=]?\\s*(\\d+)/i);
+    if (rm) maxRetries = Math.max(0, parseInt(rm[1], 10));
+  }
+  return {
+    repeatCount: repeatCount,
+    difficultyLevel: difficultyLevel,
+    hideDots: hideDots,
+    hideImage: hideImage,
+    maxRetries: maxRetries,
+    allowRetry: maxRetries !== 0
+  };
+}
+
+function buildWritingDifficultyMetaGS(l) {
+  const base = l.difficultyLevel === 'hard' ? 'متقدم' : (l.difficultyLevel === 'medium' ? 'متوسط' : 'سهل');
+  const tags = [base];
+  if (l.hideDots) tags.push('بدون_نقاط');
+  if (l.hideImage) tags.push('بدون_صورة');
   const retryVal = l.allowRetry === false ? 0 : (l.maxRetries === undefined ? 3 : Number(l.maxRetries));
-  if (retryVal === 3 && l.allowRetry !== false) return String(repeatCount);
-  const retryStr = retryVal < 0 ? 'عدد الإعادة: غير محدود' : (retryVal === 0 ? 'منع الإعادة' : 'عدد الإعادة: ' + retryVal);
-  return repeatCount + ' | ' + retryStr;
+  if (retryVal === 0) tags.push('منع_الإعادة');
+  else if (retryVal < 0) tags.push('غير_محدود');
+  else tags.push('إعادة:' + retryVal);
+  return tags.join(' | ');
+}
+
+function parseWritingStepsGS(raw) {
+  const s = String(raw || '').trim();
+  if (!s || (s.charAt(0) !== '[' && s.charAt(0) !== '{')) return [];
+  try {
+    const parsed = JSON.parse(s);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && Array.isArray(parsed.steps)) return parsed.steps;
+  } catch (err) {}
+  return [];
 }
 
 function readAllWritingSubjectsGS(ss) {
@@ -3496,23 +3635,23 @@ function readAllWritingSubjectsGS(ss) {
         const imageUrl = String(row[c + 1] || '').trim();
         const title = String(row[c + 2] || '').trim();
         const autoReadText = String(row[c + 3] || '').trim();
-        const meta = parseWritingRepeatMetaGS(row[c + 4]);
-        const levelRaw = String(row[c + 5] || '').trim();
+        const meta = parseWritingDifficultyMetaGS(row[c + 5], row[c + 4]);
         const strokeSteps = String(row[c + 6] || '').trim();
+        const steps = parseWritingStepsGS(strokeSteps);
         if (title || imageUrl || autoReadText) {
-          let difficultyLevel = 'medium';
-          if (levelRaw.indexOf('سهل') !== -1 || levelRaw.indexOf('easy') !== -1) difficultyLevel = 'easy';
-          else if (levelRaw.indexOf('متقدم') !== -1 || levelRaw.indexOf('hard') !== -1) difficultyLevel = 'hard';
           lessons.push({
             id: 'writing-r' + (r + 2) + '-l' + lNum,
             lessonNumber: lNum,
-            category: category || 'حرف',
+            category: category || 'حروف',
             imageUrl: imageUrl,
             title: title || autoReadText || ('درس ' + lNum),
             autoReadText: autoReadText || title,
             repeatCount: meta.repeatCount,
-            difficultyLevel: difficultyLevel,
+            difficultyLevel: meta.difficultyLevel,
+            hideDots: meta.hideDots,
+            hideImage: meta.hideImage,
             strokeSteps: strokeSteps,
+            steps: steps,
             maxRetries: meta.maxRetries,
             allowRetry: meta.allowRetry
           });

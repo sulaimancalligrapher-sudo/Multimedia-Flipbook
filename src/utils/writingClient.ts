@@ -241,3 +241,125 @@ export async function submitWritingDrawing(
   });
   return (await res.json()) as { success: boolean; imageLink?: string; error?: string };
 }
+
+export async function fetchWritingARRewards(): Promise<{
+  success: boolean;
+  rewards: import('../types/flipbook').ARRewardTier[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/writing?action=arRewards');
+    const data = (await res.json()) as {
+      success?: boolean;
+      rewards?: import('../types/flipbook').ARRewardTier[];
+      error?: string;
+    };
+    return {
+      success: Boolean(data.success),
+      rewards: Array.isArray(data.rewards) ? data.rewards : [],
+      error: data.error,
+    };
+  } catch {
+    return { success: false, rewards: [], error: 'تعذر جلب مكافآت الواقع المعزز' };
+  }
+}
+
+export async function saveWritingARRewardsAdmin(
+  adminToken: string,
+  rewards: import('../types/flipbook').ARRewardTier[]
+): Promise<{
+  success: boolean;
+  rewards?: import('../types/flipbook').ARRewardTier[];
+  error?: string;
+  reauthRequired?: boolean;
+}> {
+  const res = await fetch('/api/writing', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ action: 'saveARRewards', rewards }),
+  });
+  return (await res.json()) as {
+    success: boolean;
+    rewards?: import('../types/flipbook').ARRewardTier[];
+    error?: string;
+    reauthRequired?: boolean;
+  };
+}
+
+export function getArabicStepOrdinal(num: number): string {
+  const ordinals: Record<number, string> = {
+    1: 'الخطوة الأولى',
+    2: 'الخطوة الثانية',
+    3: 'الخطوة الثالثة',
+    4: 'الخطوة الرابعة',
+    5: 'الخطوة الخامسة',
+    6: 'الخطوة السادسة',
+    7: 'الخطوة السابعة',
+    8: 'الخطوة الثامنة',
+    9: 'الخطوة التاسعة',
+    10: 'الخطوة العاشرة',
+    11: 'الخطوة الحادية عشرة',
+    12: 'الخطوة الثانية عشرة',
+  };
+  return ordinals[num] || `الخطوة ${num}`;
+}
+
+export function parseWritingStepsSafe(
+  raw?: string | import('../types/flipbook').WritingLessonStep[]
+): import('../types/flipbook').WritingLessonStep[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  const trimmed = String(raw).trim();
+  if (!trimmed || (trimmed[0] !== '[' && trimmed[0] !== '{')) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && Array.isArray(parsed.steps)) return parsed.steps;
+  } catch {
+    // ignore invalid JSON (may be plain text hint)
+  }
+  return [];
+}
+
+export interface WritingBoardPreferences {
+  defaultBoardStyle: import('../types/flipbook').WritingBoardStyle;
+  defaultGuideColor: 'yellow' | 'green' | 'white' | 'cyan' | 'black';
+  compositeCameraInSubmission: boolean; // default true per user decision
+}
+
+const BOARD_PREFS_KEY = 'flipbook_writing_board_prefs_v1';
+
+export const DEFAULT_WRITING_BOARD_PREFS: WritingBoardPreferences = {
+  defaultBoardStyle: 'grid',
+  defaultGuideColor: 'yellow',
+  compositeCameraInSubmission: true,
+};
+
+export function loadWritingBoardPrefs(): WritingBoardPreferences {
+  try {
+    const raw = localStorage.getItem(BOARD_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_WRITING_BOARD_PREFS };
+    const parsed = JSON.parse(raw) as Partial<WritingBoardPreferences>;
+    return {
+      defaultBoardStyle: parsed.defaultBoardStyle || 'grid',
+      defaultGuideColor: parsed.defaultGuideColor || 'yellow',
+      compositeCameraInSubmission:
+        typeof parsed.compositeCameraInSubmission === 'boolean'
+          ? parsed.compositeCameraInSubmission
+          : true,
+    };
+  } catch {
+    return { ...DEFAULT_WRITING_BOARD_PREFS };
+  }
+}
+
+export function saveWritingBoardPrefs(prefs: WritingBoardPreferences): void {
+  try {
+    localStorage.setItem(BOARD_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}

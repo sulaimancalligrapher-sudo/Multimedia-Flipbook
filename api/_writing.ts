@@ -89,6 +89,24 @@ export async function handleWritingRequest(req: ApiRequest, res: ApiResponse): P
       return;
     }
 
+    if (action === 'arRewards') {
+      try {
+        const result = await callOwnAppsScriptGet('getWritingARRewards');
+        res.status(200).json({
+          success: Boolean(result.success),
+          rewards: Array.isArray(result.rewards) ? result.rewards : [],
+          error: result.success ? undefined : String(result.error || ''),
+        });
+      } catch (err) {
+        res.status(502).json({
+          success: false,
+          rewards: [],
+          error: err instanceof Error ? err.message : 'تعذر جلب إعدادات مكافآت الواقع المعزز',
+        });
+      }
+      return;
+    }
+
     res.status(400).json({ success: false, error: `Unknown writing GET action: ${action}` });
     return;
   }
@@ -167,6 +185,59 @@ export async function handleWritingRequest(req: ApiRequest, res: ApiResponse): P
       res.status(502).json({
         success: false,
         error: err instanceof Error ? err.message : 'تعذر حفظ فئات الكتابة',
+      });
+    }
+    return;
+  }
+
+  if (action === 'saveARRewards') {
+    if (!verifyAdminToken(req)) {
+      res.status(401).json({
+        success: false,
+        reauthRequired: true,
+        error: 'يتطلب صلاحية المشرف.',
+      });
+      return;
+    }
+    try {
+      const inputRewards = Array.isArray(body.rewards) ? body.rewards : [];
+      const prepared = [];
+      for (let i = 0; i < inputRewards.length; i++) {
+        const item = (inputRewards[i] || {}) as Record<string, unknown>;
+        const rawImg = String(item.imageUrl || '').trim();
+        const presetId = String(item.presetId || '').trim();
+        let resolvedUrl = presetId ? '' : rawImg;
+        if (!presetId && rawImg.startsWith('data:image/')) {
+          const commaIdx = rawImg.indexOf(',');
+          const mimeMatch = rawImg.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+          if (commaIdx > 0 && mimeMatch) {
+            const base64Data = rawImg.slice(commaIdx + 1);
+            const mimeType = mimeMatch[1];
+            const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
+            const uploadRes = await callOwnAppsScriptPost({
+              action: 'uploadMedia',
+              fileName: `ar_reward_${String(item.id || i + 1)}.${ext}`,
+              mimeType,
+              base64Data,
+              folderTarget: 'admin',
+              folderName: 'Flipbook_AR_Rewards',
+            });
+            if (uploadRes.success) {
+              resolvedUrl = String(uploadRes.directUrl || uploadRes.viewUrl || '');
+            }
+          }
+        }
+        prepared.push({ ...item, imageUrl: resolvedUrl });
+      }
+      const result = await callOwnAppsScriptPost({
+        action: 'saveWritingARRewards',
+        rewards: prepared,
+      });
+      res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر حفظ مكافآت الواقع المعزز في ورقة AR Rewards',
       });
     }
     return;

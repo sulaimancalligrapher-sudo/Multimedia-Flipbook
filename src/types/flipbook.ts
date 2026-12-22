@@ -602,8 +602,22 @@ export interface CatchHistoryItem {
   updatedAt: string;
 }
 
-/** Arabic Writing AR Module (standalone: exact spoke-2 horizontal sheets ArabicLessons / answers 4) */
+/** Arabic Writing AR Module (standalone: exact spoke-2 horizontal sheets ArabicLessons / answers 4 / AR Rewards) */
 export type WritingDifficultyLevel = 'easy' | 'medium' | 'hard';
+export type WritingBoardStyle = 'white' | 'dark' | 'green' | 'grid' | 'ar_camera';
+export type WritingPenType = 'calligraphy' | 'marker' | 'brush' | 'eraser';
+export type WritingHandTrackingMode = 'finger_only' | 'one_hand' | 'two_hands' | 'off';
+
+export interface WritingLessonStep {
+  id: string;
+  stepNumber: number;
+  title: string;
+  startX: number; // Normalized [0, 1]
+  startY: number; // Normalized [0, 1]
+  endX: number;   // Normalized [0, 1]
+  endY: number;   // Normalized [0, 1]
+  audioHint?: string;
+}
 
 export interface WritingLesson {
   id: string;
@@ -612,9 +626,12 @@ export interface WritingLesson {
   imageUrl?: string; // Col "الدرس i - رابط الصورة"
   title: string; // Col "الدرس i - عنوان الصورة"
   autoReadText?: string; // Col "الدرس i - نص للقراءة الالية"
-  repeatCount?: number; // Col "الدرس i - عدد التكرار" (may carry retry meta)
-  difficultyLevel?: WritingDifficultyLevel; // Col "الدرس i - المستوى"
-  strokeSteps?: string; // Col "الدرس i - خطوات الحرف"
+  repeatCount?: number; // Col "الدرس i - عدد التكرار"
+  difficultyLevel?: WritingDifficultyLevel; // Col "الدرس i - المستوى" (carries level + flags + retries)
+  hideDots?: boolean; // إخفاء نقاط البداية الخضراء والنهاية الحمراء
+  hideImage?: boolean; // إخفاء صورة الحرف تماماً (اختبار الذاكرة)
+  strokeSteps?: string; // Col "الدرس i - خطوات الحرف" (JSON array of WritingLessonStep or text)
+  steps?: WritingLessonStep[];
   maxRetries?: number; // -1 = unlimited, 0 = disabled, >0 = cap
   allowRetry?: boolean;
 }
@@ -637,4 +654,16 @@ export interface WritingHistoryItem {
   details: string;
   status: string;
   updatedAt: string;
+}
+
+export interface ARRewardTier {
+  id: string;
+  title: string;
+  minScore: number;
+  maxScore: number;
+  presetId?: string;
+  imageUrl: string;
+  scaleRatio: number;
+  offsetYRatio: number;
+  enabled: boolean;
 }
