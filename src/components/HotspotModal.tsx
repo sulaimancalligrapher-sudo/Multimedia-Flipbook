@@ -92,6 +92,47 @@ export default function HotspotModal({
     progress: null,
     error: null,
   });
+  const [adminTestSave, setAdminTestSave] = useState(false);
+
+  const canToggleAdminTest = Boolean(adminToken && !subscriberToken);
+  const effectiveSubscriberToken =
+    subscriberToken || (canToggleAdminTest && adminTestSave ? adminToken : null);
+  const effectiveSubscriber: SubscriberProfile | null | undefined =
+    subscriber ||
+    (canToggleAdminTest && adminTestSave
+      ? {
+          id: 'ADMIN',
+          name: 'الإدارة (اختبار)',
+          programId: '',
+          classroomId: '',
+          preferredLang: 'ar',
+          photoUrl: '',
+        }
+      : subscriber);
+
+  const renderAdminTestBar = () => {
+    if (!canToggleAdminTest) return null;
+    return (
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2 bg-amber-50 border-b border-amber-200 text-xs">
+        <span className="font-bold text-amber-900">
+          {adminTestSave
+            ? 'وضع اختبار الإدارة مفعّل — سيُحفظ في الشيت باسم «الإدارة (اختبار)» وتُرسل رسالتا الإدارة والمشترك على تيليغرام.'
+            : 'وضع المعاينة فقط — بدون حفظ في الشيت أو إرسال تيليغرام.'}
+        </span>
+        <button
+          type="button"
+          onClick={() => setAdminTestSave((v) => !v)}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer shrink-0 ${
+            adminTestSave
+              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+              : 'bg-white border border-amber-300 text-amber-900 hover:bg-amber-100'
+          }`}
+        >
+          <span>{adminTestSave ? '✓ اختبار حقيقي (حفظ + تيليغرام)' : 'تفعيل الاختبار الحقيقي'}</span>
+        </button>
+      </div>
+    );
+  };
 
   const modelViewerRef = useRef<Model3DViewerHandle | null>(null);
   const abortController = useMemo(() => new AbortController(), [hotspot?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -416,12 +457,14 @@ export default function HotspotModal({
             </button>
           </div>
 
+          {renderAdminTestBar()}
+
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedVideoLesson ? (
               <InteractiveVideoPlayer
                 lesson={matchedVideoLesson}
-                subscriber={subscriber}
-                subscriberToken={subscriberToken}
+                subscriber={effectiveSubscriber}
+                subscriberToken={effectiveSubscriberToken}
                 adminToken={adminToken}
                 mode={playerMode}
               />
@@ -474,13 +517,15 @@ export default function HotspotModal({
             </button>
           </div>
 
+          {renderAdminTestBar()}
+
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedMatchingEntry ? (
               <WordMatchingArena
                 subject={matchedMatchingEntry.subject}
                 exercise={matchedMatchingEntry.exercise}
-                subscriber={subscriber}
-                subscriberToken={subscriberToken}
+                subscriber={effectiveSubscriber}
+                subscriberToken={effectiveSubscriberToken}
                 adminToken={adminToken}
               />
             ) : (
@@ -530,13 +575,15 @@ export default function HotspotModal({
               <X className="w-4 h-4" />
             </button>
           </div>
+          {renderAdminTestBar()}
+
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedDictationEntry ? (
               <DictationArena
                 subject={matchedDictationEntry.subject}
                 exercise={matchedDictationEntry.exercise}
-                subscriber={subscriber}
-                subscriberToken={subscriberToken}
+                subscriber={effectiveSubscriber}
+                subscriberToken={effectiveSubscriberToken}
                 adminToken={adminToken}
               />
             ) : (
@@ -586,13 +633,15 @@ export default function HotspotModal({
               <X className="w-4 h-4" />
             </button>
           </div>
+          {renderAdminTestBar()}
+
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedPronunciationEntry ? (
               <PronunciationArena
                 subject={matchedPronunciationEntry.subject}
                 card={matchedPronunciationEntry.card}
-                subscriber={subscriber}
-                subscriberToken={subscriberToken}
+                subscriber={effectiveSubscriber}
+                subscriberToken={effectiveSubscriberToken}
                 adminToken={adminToken}
               />
             ) : (

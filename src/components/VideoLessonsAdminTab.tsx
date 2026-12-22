@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
+  Eye,
   Film,
   Headphones,
   Pencil,
@@ -32,6 +33,7 @@ interface VideoLessonsAdminTabProps {
   onNotice: (type: 'success' | 'error', text: string) => void;
   onLessonsUpdated: (lessons: VideoLesson[]) => void;
   onUploadMedia?: (file: File) => Promise<{ url: string | null; error?: string }>;
+  onPreviewLesson?: (lesson: VideoLesson) => void;
 }
 
 function createEmptyLesson(): VideoLesson {
@@ -79,6 +81,7 @@ export default function VideoLessonsAdminTab({
   onNotice,
   onLessonsUpdated,
   onUploadMedia,
+  onPreviewLesson,
 }: VideoLessonsAdminTabProps) {
   const [subTab, setSubTab] = useState<'lessons' | 'submissions'>('lessons');
   const [lessons, setLessons] = useState<VideoLesson[]>([]);
@@ -721,6 +724,17 @@ export default function VideoLessonsAdminTab({
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {onPreviewLesson && (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewLesson(l)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
+                            title="معاينة / اختبار باسم الإدارة"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>اختبار</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {

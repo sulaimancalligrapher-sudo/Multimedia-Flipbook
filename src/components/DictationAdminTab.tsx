@@ -30,6 +30,7 @@ interface DictationAdminTabProps {
   onSessionExpired: (message?: string) => void;
   onSubjectsUpdated: (subjects: DictationLessonSubject[]) => void;
   onUploadMedia?: (file: File) => Promise<string | null>;
+  onPreviewExercise?: (subject: DictationLessonSubject, exercise: DictationExercise) => void;
 }
 
 const EMPTY_EXERCISE = (num = 1): DictationExercise => ({
@@ -52,6 +53,7 @@ export default function DictationAdminTab({
   onSessionExpired,
   onSubjectsUpdated,
   onUploadMedia,
+  onPreviewExercise,
 }: DictationAdminTabProps) {
   const [subTab, setSubTab] = useState<'manage' | 'results'>('manage');
   const [subjects, setSubjects] = useState<DictationLessonSubject[]>([]);
@@ -482,6 +484,17 @@ export default function DictationAdminTab({
                               </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
+                              {onPreviewExercise && (
+                                <button
+                                  type="button"
+                                  onClick={() => onPreviewExercise(subj, ex)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
+                                  title="معاينة / اختبار باسم الإدارة"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>اختبار</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {

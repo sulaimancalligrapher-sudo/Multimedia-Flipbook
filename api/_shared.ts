@@ -843,6 +843,29 @@ export function verifySubscriberToken(req: ApiRequest): SubscriberTokenPayload |
   }
 }
 
+export const ADMIN_TEST_SUBSCRIBER: SubscriberTokenPayload = {
+  role: 'subscriber',
+  id: 'ADMIN',
+  name: 'الإدارة (اختبار)',
+  programId: '',
+  classroomId: '',
+  preferredLang: 'ar',
+  photoUrl: '',
+  exp: 0,
+};
+
+export function resolveSubscriberOrAdminTest(req: ApiRequest): SubscriberTokenPayload | null {
+  const subscriber = verifySubscriberToken(req);
+  if (subscriber) return subscriber;
+  if (verifyAdminToken(req)) {
+    return {
+      ...ADMIN_TEST_SUBSCRIBER,
+      exp: Date.now() + 1000 * 60 * 60,
+    };
+  }
+  return null;
+}
+
 function getOwnSheetsScriptUrl(): string | null {
   const envUrl = process.env.SHEETS_WEBAPP_URL?.trim() || DEFAULT_SHEETS_WEBAPP_URL;
   return validateAppsScriptUrl(envUrl);
@@ -1553,8 +1576,8 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
     return;
   }
 
-  // Subscriber-only actions: identity strictly sourced from verified token
-  const subscriber = verifySubscriberToken(req);
+  // Subscriber (or authenticated Admin Test Mode) actions
+  const subscriber = resolveSubscriberOrAdminTest(req);
   if (!subscriber) {
     res.status(401).json({
       success: false,

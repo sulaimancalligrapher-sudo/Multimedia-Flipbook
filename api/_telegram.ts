@@ -244,16 +244,23 @@ export async function notifyHomeworkMediaSubmitted(params: {
 
     const tasks: Promise<unknown>[] = [];
 
-    if (linked?.chatId) {
-      const studentKey = params.kind === 'image' ? 'student_image_received' : 'student_audio_received';
-      const studentMsg = renderTemplate(cfg, studentKey, {
-        studentName: studentNameEsc,
-        studentId: studentIdEsc,
-        lessonTitle: lessonTitleEsc,
-      });
-      if (studentMsg) {
-        tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, studentMsg));
-      }
+    const isAdminTest = String(params.studentId || '').toUpperCase() === 'ADMIN';
+    const studentKey = params.kind === 'image' ? 'student_image_received' : 'student_audio_received';
+    const studentMsg = renderTemplate(cfg, studentKey, {
+      studentName: studentNameEsc,
+      studentId: studentIdEsc,
+      lessonTitle: lessonTitleEsc,
+    });
+    if (linked?.chatId && studentMsg) {
+      tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, studentMsg));
+    } else if (isAdminTest && cfg.adminChatId && studentMsg) {
+      tasks.push(
+        sendTelegramMessageDirect(
+          cfg.botToken,
+          cfg.adminChatId,
+          `🧪 <i>[نسخة تجربة — رسالة المشترك]</i>\n\n${studentMsg}`
+        )
+      );
     }
 
     if (cfg.adminChatId) {
@@ -314,9 +321,18 @@ export async function notifyVideoCompleted(params: {
 
     const tasks: Promise<unknown>[] = [];
 
-    if (linked?.chatId) {
-      const sText = renderTemplate(cfg, 'student_video_completed', vars);
-      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    const isAdminTest = String(params.studentId || '').toUpperCase() === 'ADMIN';
+    const sText = renderTemplate(cfg, 'student_video_completed', vars);
+    if (linked?.chatId && sText) {
+      tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    } else if (isAdminTest && cfg.adminChatId && sText) {
+      tasks.push(
+        sendTelegramMessageDirect(
+          cfg.botToken,
+          cfg.adminChatId,
+          `🧪 <i>[نسخة تجربة — رسالة المشترك]</i>\n\n${sText}`
+        )
+      );
     }
 
     if (cfg.adminChatId) {
@@ -372,9 +388,18 @@ export async function notifyMatchingExerciseCompleted(params: {
 
     const tasks: Promise<unknown>[] = [];
 
-    if (linked?.chatId) {
-      const sText = renderTemplate(cfg, 'student_matching_completed', vars);
-      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    const isAdminTest = String(params.studentId || '').toUpperCase() === 'ADMIN';
+    const sText = renderTemplate(cfg, 'student_matching_completed', vars);
+    if (linked?.chatId && sText) {
+      tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    } else if (isAdminTest && cfg.adminChatId && sText) {
+      tasks.push(
+        sendTelegramMessageDirect(
+          cfg.botToken,
+          cfg.adminChatId,
+          `🧪 <i>[نسخة تجربة — رسالة المشترك]</i>\n\n${sText}`
+        )
+      );
     }
 
     if (cfg.adminChatId) {
@@ -426,9 +451,18 @@ export async function notifyDictationExerciseCompleted(params: {
     };
 
     const tasks: Promise<unknown>[] = [];
-    if (linked?.chatId) {
-      const sText = renderTemplate(cfg, 'student_dictation_completed', vars);
-      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    const isAdminTest = String(params.studentId || '').toUpperCase() === 'ADMIN';
+    const sText = renderTemplate(cfg, 'student_dictation_completed', vars);
+    if (linked?.chatId && sText) {
+      tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    } else if (isAdminTest && cfg.adminChatId && sText) {
+      tasks.push(
+        sendTelegramMessageDirect(
+          cfg.botToken,
+          cfg.adminChatId,
+          `🧪 <i>[نسخة تجربة — رسالة المشترك]</i>\n\n${sText}`
+        )
+      );
     }
     if (cfg.adminChatId) {
       const aText = renderTemplate(cfg, 'admin_dictation_completed', vars);
@@ -470,9 +504,18 @@ export async function notifyPronunciationSubmitted(params: {
     };
 
     const tasks: Promise<unknown>[] = [];
-    if (linked?.chatId) {
-      const sText = renderTemplate(cfg, 'student_pronunciation_submitted', vars);
-      if (sText) tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    const isAdminTest = String(params.studentId || '').toUpperCase() === 'ADMIN';
+    const sText = renderTemplate(cfg, 'student_pronunciation_submitted', vars);
+    if (linked?.chatId && sText) {
+      tasks.push(sendTelegramMessageDirect(cfg.botToken, linked.chatId, sText));
+    } else if (isAdminTest && cfg.adminChatId && sText) {
+      tasks.push(
+        sendTelegramMessageDirect(
+          cfg.botToken,
+          cfg.adminChatId,
+          `🧪 <i>[نسخة تجربة — رسالة المشترك]</i>\n\n${sText}`
+        )
+      );
     }
     if (cfg.adminChatId) {
       const aCaption = renderTemplate(cfg, 'admin_pronunciation_submitted', vars);

@@ -28,6 +28,7 @@ interface PronunciationAdminTabProps {
   onSessionExpired: (message?: string) => void;
   onSubjectsUpdated: (subjects: PronunciationLessonSubject[]) => void;
   onUploadMedia?: (file: File) => Promise<string | null>;
+  onPreviewCard?: (subject: PronunciationLessonSubject, card: PronunciationCard) => void;
 }
 
 const EMPTY_CARD = (num = 1): PronunciationCard => ({
@@ -51,6 +52,7 @@ export default function PronunciationAdminTab({
   onSessionExpired,
   onSubjectsUpdated,
   onUploadMedia,
+  onPreviewCard,
 }: PronunciationAdminTabProps) {
   const [subTab, setSubTab] = useState<'manage' | 'results'>('manage');
   const [subjects, setSubjects] = useState<PronunciationLessonSubject[]>([]);
@@ -494,6 +496,17 @@ export default function PronunciationAdminTab({
                               )}
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
+                              {onPreviewCard && (
+                                <button
+                                  type="button"
+                                  onClick={() => onPreviewCard(subj, c)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
+                                  title="معاينة / اختبار باسم الإدارة"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>اختبار</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {

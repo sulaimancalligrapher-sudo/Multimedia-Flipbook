@@ -3,6 +3,7 @@ import {
   callOwnAppsScriptPost,
   normalizeDigits,
   readJsonBody,
+  resolveSubscriberOrAdminTest,
   verifyAdminToken,
   verifySubscriberToken,
   type ApiRequest,
@@ -111,7 +112,7 @@ export async function handlePronunciationRequest(req: ApiRequest, res: ApiRespon
   }
 
   if (action === 'submitRecording') {
-    const subscriber = verifySubscriberToken(req);
+    const subscriber = resolveSubscriberOrAdminTest(req);
     if (!subscriber) {
       res.status(401).json({
         success: false,

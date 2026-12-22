@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
+  Eye,
   Plus,
   Puzzle,
   RefreshCw,
@@ -57,6 +58,7 @@ interface MatchingAdminTabProps {
   onSessionExpired: (message?: string) => void;
   onSubjectsUpdated: (subjects: MatchingLessonSubject[]) => void;
   onUploadMedia?: (file: File) => Promise<{ url: string | null; error?: string }>;
+  onPreviewExercise?: (subject: MatchingLessonSubject, exercise: MatchingExercise) => void;
 }
 
 export default function MatchingAdminTab({
@@ -64,6 +66,7 @@ export default function MatchingAdminTab({
   onSessionExpired,
   onSubjectsUpdated,
   onUploadMedia,
+  onPreviewExercise,
 }: MatchingAdminTabProps) {
   const [subView, setSubView] = useState<'exercises' | 'results'>('exercises');
   const [subjects, setSubjects] = useState<MatchingLessonSubject[]>([]);
@@ -667,6 +670,17 @@ export default function MatchingAdminTab({
                             </div>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
+                            {onPreviewExercise && (
+                              <button
+                                type="button"
+                                onClick={() => onPreviewExercise(subj, ex)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
+                                title="معاينة / اختبار باسم الإدارة"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>اختبار</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => loadExerciseIntoForm(subj, ex)}

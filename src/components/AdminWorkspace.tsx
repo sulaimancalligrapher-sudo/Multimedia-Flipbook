@@ -3,6 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   Activity,
   AlertTriangle,
+  BookOpen,
   BookPlus,
   Check,
   Copy,
@@ -86,6 +87,7 @@ import { fetchCourseSchedule } from '../utils/scheduleClient';
 import { fetchVideoLessons } from '../utils/videoClient';
 import AiUsageMonitorPanel from './AiUsageMonitorPanel';
 import DictationAdminTab from './DictationAdminTab';
+import FlipbookStage from './FlipbookStage';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
 import MatchingAdminTab from './MatchingAdminTab';
@@ -237,6 +239,8 @@ export default function AdminWorkspace({
   // Editor & draft state
   const [editorPage, setEditorPage] = useState(1);
   const [previewHotspot, setPreviewHotspot] = useState<HotspotItem | null>(null);
+  const [previewBookOpen, setPreviewBookOpen] = useState(false);
+  const [previewBookSinglePage, setPreviewBookSinglePage] = useState(false);
   const [localRendered, setLocalRendered] = useState<Record<number, string>>({});
   const [hasUnsavedHotspots, setHasUnsavedHotspots] = useState(false);
   const [pendingDraftRestore, setPendingDraftRestore] = useState<{
@@ -252,25 +256,34 @@ export default function AdminWorkspace({
   );
 
 
-  // Ensure current editor page is rendered when stepping inside admin
+  // Ensure current editor page (and neighbors when previewing the full book) are rendered
   useEffect(() => {
     if (tab !== 'editor' || !activePdfDoc || activeNumPages === 0) return;
-    if (mergedRendered[editorPage]) return;
+    const candidates = previewBookOpen
+      ? [editorPage - 1, editorPage, editorPage + 1, editorPage + 2]
+      : [editorPage];
+    const missing = candidates.filter(
+      (p) => p >= 1 && p <= activeNumPages && !mergedRendered[p]
+    );
+    if (missing.length === 0) return;
 
     let cancelled = false;
-    renderPdfPageToImage(activePdfDoc, editorPage, 960)
-      .then((url) => {
-        if (!cancelled) {
-          setLocalRendered((prev) => ({ ...prev, [editorPage]: url }));
+    void Promise.all(
+      missing.map(async (p) => {
+        try {
+          const url = await renderPdfPageToImage(activePdfDoc, p, 960);
+          if (!cancelled) {
+            setLocalRendered((prev) => (prev[p] ? prev : { ...prev, [p]: url }));
+          }
+        } catch {
+          // ignore
         }
       })
-      .catch(() => {
-        // ignore
-      });
+    );
     return () => {
       cancelled = true;
     };
-  }, [tab, activePdfDoc, activeNumPages, editorPage, mergedRendered]);
+  }, [tab, previewBookOpen, activePdfDoc, activeNumPages, editorPage, mergedRendered]);
 
   const handleSessionExpired = useCallback(
     (message?: string) => {
@@ -2027,6 +2040,17 @@ export default function AdminWorkspace({
 
                 <button
                   type="button"
+                  disabled={!activePdfDoc || !activeConfig}
+                  onClick={() => setPreviewBookOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 disabled:opacity-40 cursor-pointer"
+                  title="معاينة الكتاب وتجربة النقاط التفاعلية دون الخروج من محرر التفاعلات"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>معاينة الكتاب</span>
+                </button>
+
+                <button
+                  type="button"
                   disabled={
                     sheetsBusy ||
                     !activeConfig ||
@@ -2112,6 +2136,21 @@ export default function AdminWorkspace({
             onNotice={(type, text) => setStatusBanner({ type, text })}
             onLessonsUpdated={setVideoLessons}
             onUploadMedia={handleUploadMediaFromEditor}
+            onPreviewLesson={(lesson) =>
+              setPreviewHotspot({
+                id: `admin-test-video-${lesson.id}`,
+                pageNumber: 1,
+                x: 0.1,
+                y: 0.1,
+                width: 0.1,
+                height: 0.1,
+                kind: 'interactive_video',
+                indicatorStyle: 'badge',
+                title: lesson.title || 'اختبار درس فيديو تفاعلي',
+                description: lesson.instruction || '',
+                videoLessonId: lesson.id,
+              })
+            }
           />
         )}
 
@@ -2122,6 +2161,22 @@ export default function AdminWorkspace({
             onSessionExpired={handleSessionExpired}
             onSubjectsUpdated={setMatchingSubjects}
             onUploadMedia={handleUploadMediaFromEditor}
+            onPreviewExercise={(subject, exercise) =>
+              setPreviewHotspot({
+                id: `admin-test-matching-${subject.id}-${exercise.exerciseNumber}`,
+                pageNumber: 1,
+                x: 0.1,
+                y: 0.1,
+                width: 0.1,
+                height: 0.1,
+                kind: 'matching',
+                indicatorStyle: 'badge',
+                title: `${subject.subjectName} — تمرين #${exercise.exerciseNumber}`,
+                description: '',
+                matchingSubjectId: subject.id,
+                matchingExerciseNumber: exercise.exerciseNumber,
+              })
+            }
           />
         )}
 
@@ -2132,6 +2187,22 @@ export default function AdminWorkspace({
             onSessionExpired={handleSessionExpired}
             onSubjectsUpdated={setDictationSubjects}
             onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+            onPreviewExercise={(subject, exercise) =>
+              setPreviewHotspot({
+                id: `admin-test-dictation-${subject.id}-${exercise.exerciseNumber}`,
+                pageNumber: 1,
+                x: 0.1,
+                y: 0.1,
+                width: 0.1,
+                height: 0.1,
+                kind: 'dictation',
+                indicatorStyle: 'badge',
+                title: `${subject.subjectName} — تمرين #${exercise.exerciseNumber}`,
+                description: '',
+                dictationSubjectId: subject.id,
+                dictationExerciseNumber: exercise.exerciseNumber,
+              })
+            }
           />
         )}
 
@@ -2142,6 +2213,22 @@ export default function AdminWorkspace({
             onSessionExpired={handleSessionExpired}
             onSubjectsUpdated={setPronunciationSubjects}
             onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+            onPreviewCard={(subject, card) =>
+              setPreviewHotspot({
+                id: `admin-test-pron-${subject.id}-${card.cardNumber}`,
+                pageNumber: 1,
+                x: 0.1,
+                y: 0.1,
+                width: 0.1,
+                height: 0.1,
+                kind: 'pronunciation',
+                indicatorStyle: 'badge',
+                title: `${subject.subjectName} — ${card.word}`,
+                description: '',
+                pronunciationSubjectId: subject.id,
+                pronunciationCardNumber: card.cardNumber,
+              })
+            }
           />
         )}
 
@@ -2626,6 +2713,63 @@ export default function AdminWorkspace({
           </div>
         )}
       </main>
+
+      {/* Admin Book Preview Overlay inside Hotspot Editor (does not clutter public Library) */}
+      {previewBookOpen && activePdfDoc && activeConfig && (
+        <div
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-40 flex flex-col bg-slate-950/90"
+        >
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white border-b border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <BookOpen className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="text-sm font-bold text-slate-900 truncate">
+                معاينة الكتاب (وضع الإدارة): {activeConfig.title}
+              </span>
+              <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                ص. {editorPage} / {activeNumPages}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPreviewBookSinglePage((v) => !v)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                {previewBookSinglePage ? 'صفحتان' : 'صفحة واحدة'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewBookOpen(false)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>إغلاق المعاينة</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto p-3 sm:p-6">
+            <FlipbookStage
+              bookId={activeConfig.id}
+              numPages={activeNumPages}
+              aspectRatio={0.72}
+              renderedPages={mergedRendered}
+              hotspots={activeConfig.hotspots}
+              direction={activeConfig.direction}
+              singlePageMode={previewBookSinglePage}
+              zoom={1}
+              showHotspots={true}
+              currentPage={editorPage}
+              onPageChange={setEditorPage}
+              onSelectHotspot={(spot) => setPreviewHotspot(spot)}
+            />
+          </div>
+        </div>
+      )}
 
       <HotspotModal
         key={previewHotspot?.id || 'admin-preview'}
