@@ -146,6 +146,7 @@ export async function handlePronunciationRequest(req: ApiRequest, res: ApiRespon
         fileName,
         mimeType,
         base64Data,
+        folderTarget: 'student',
         folderName: 'Flipbook_Pronunciation_Audio',
       });
       if (!uploadRes.success) {

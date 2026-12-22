@@ -110,6 +110,7 @@ export async function evaluateAudioOnServer(params: {
   blob: Blob;
   targetWord?: string;
   candidates?: string[];
+  repeatCount?: number;
   feature?: 'pronunciation' | 'matching';
   subscriberToken?: string | null;
   adminToken?: string | null;
@@ -133,6 +134,7 @@ export async function evaluateAudioOnServer(params: {
       audioMimeType: params.blob.type || 'audio/webm',
       targetWord: params.targetWord || '',
       candidates: params.candidates || [],
+      repeatCount: params.repeatCount && params.repeatCount > 0 ? params.repeatCount : 1,
       feature: params.feature || 'pronunciation',
     }),
   });

@@ -124,6 +124,7 @@ export interface SiteSettings {
   siteTitle: string;
   logoUrl: string;
   driveFolderId?: string;
+  studentDriveFolderId?: string;
   defaultShowHotspots: boolean;
   defaultDirection: ReadingDirection;
   socialLinks: SocialLinkItem[];

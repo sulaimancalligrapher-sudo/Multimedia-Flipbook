@@ -1123,6 +1123,7 @@ function readSettingsObject(ss) {
     siteTitle: String(map.siteTitle || 'الكتاب التفاعلي'),
     logoUrl: String(map.logoUrl || ''),
     driveFolderId: String(map.driveFolderId || ''),
+    studentDriveFolderId: String(map.studentDriveFolderId || ''),
     defaultShowHotspots:
       map.defaultShowHotspots === undefined
         ? true
@@ -1264,7 +1265,11 @@ function upsertRowByKeys(sheet, headers, keyPairs, valueByHeader) {
 
 function resolveUploadFolder(body, ss) {
   const settings = readSettingsObject(ss);
-  const rawFolderId = extractDriveFolderId(body.folderId || settings.driveFolderId || '');
+  const isStudentTarget = String(body.folderTarget || '').trim() === 'student';
+  const fallbackSettingFolder = isStudentTarget
+    ? (settings.studentDriveFolderId || settings.driveFolderId || '')
+    : (settings.driveFolderId || '');
+  const rawFolderId = extractDriveFolderId(body.folderId || fallbackSettingFolder || '');
   if (rawFolderId) {
     try {
       return DriveApp.getFolderById(rawFolderId);
@@ -1272,7 +1277,7 @@ function resolveUploadFolder(body, ss) {
       throw new Error('تعذر الوصول لمجلد Drive بالمعرّف المحدد (' + rawFolderId + '). تأكد من صحة المعرّف ومن صلاحية authorizeDrive.');
     }
   }
-  const folderName = String(body.folderName || 'Flipbook_Media');
+  const folderName = String(body.folderName || (isStudentTarget ? 'Flipbook_Student_Uploads' : 'Flipbook_Media'));
   const folders = DriveApp.getFoldersByName(folderName);
   return folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
 }
@@ -1468,6 +1473,7 @@ function doPost(e) {
         ['siteTitle', String(settings.siteTitle || 'الكتاب التفاعلي'), now],
         ['logoUrl', String(settings.logoUrl || ''), now],
         ['driveFolderId', extractDriveFolderId(settings.driveFolderId || ''), now],
+        ['studentDriveFolderId', extractDriveFolderId(settings.studentDriveFolderId || ''), now],
         ['defaultShowHotspots', settings.defaultShowHotspots !== false ? 'true' : 'false', now],
         ['defaultDirection', String(settings.defaultDirection || 'rtl') === 'ltr' ? 'ltr' : 'rtl', now],
         ['socialLinksJson', JSON.stringify(Array.isArray(settings.socialLinks) ? settings.socialLinks : []), now],

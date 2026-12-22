@@ -16,13 +16,15 @@ import type {
   SubscriberProfile,
 } from '../types/flipbook';
 import {
-  computeDictationScore,
+  detectDictationType,
   fetchDictationHistory,
   formatDictationFormulaString,
-  getDictationModeLabel,
+  getDictationTypeLabel,
+  parseAnswerWithBlanks,
   parseScrambledPoolEntries,
   splitDictationTokens,
   submitDictationAnswerOnServer,
+  verifyDictationAnswer,
 } from '../utils/dictationClient';
 import { playArabicLessonAudio, stopAllAudio } from '../utils/arabicAudio';
 
@@ -56,7 +58,23 @@ export default function DictationArena({
   subscriberToken,
   adminToken,
 }: DictationArenaProps) {
+  // Auto-detect exact spoke-2 question type (5 modes) even if sheet omits "النمط:"
+  const questionType = useMemo(
+    () => detectDictationType(exercise.scrambledPool || '', exercise.targetText, exercise.mode),
+    [exercise.scrambledPool, exercise.targetText, exercise.mode]
+  );
+  const parsedBlanks = useMemo(
+    () => parseAnswerWithBlanks(exercise.targetText),
+    [exercise.targetText]
+  );
+  const isDirectMode = exercise.mode === 'type_dictation';
+  const expectedDisplay = useMemo(
+    () => exercise.targetText.replace(/\|/g, '').replace(/\u0640/g, '').replace(/\s+/g, ' ').trim(),
+    [exercise.targetText]
+  );
+
   const initialTokens = useMemo<TokenTile[]>(() => {
+    if (isDirectMode) return [];
     if (exercise.scrambledPool && exercise.scrambledPool.trim()) {
       const parsed = parseScrambledPoolEntries(exercise.scrambledPool);
       if (parsed.length > 0) {
@@ -68,16 +86,37 @@ export default function DictationArena({
         return poolTiles.length <= 1 ? poolTiles : shuffleArray(poolTiles);
       }
     }
-    const parts = splitDictationTokens(exercise.targetText, exercise.mode);
+    if (parsedBlanks.hasBlanks) {
+      return shuffleArray(
+        parsedBlanks.expectedBlanks.map((txt, idx) => ({
+          id: `blank-${idx}-${txt}`,
+          label: txt,
+        }))
+      );
+    }
+    const effectiveSplitMode =
+      questionType === 'words_sentence' ? 'arrange_words' : 'arrange_letters';
+    const parts = splitDictationTokens(exercise.targetText, effectiveSplitMode);
     const tiles = parts.map((label, idx) => ({ id: `${idx}-${label}`, label }));
     if (tiles.length <= 1) return tiles;
     const shuffled = shuffleArray(tiles);
     const isSame = shuffled.every((t, i) => t.label === tiles[i].label);
     return isSame ? [...shuffled.slice(1), shuffled[0]] : shuffled;
-  }, [exercise.scrambledPool, exercise.targetText, exercise.mode, exercise.id]);
+  }, [
+    isDirectMode,
+    exercise.scrambledPool,
+    exercise.targetText,
+    parsedBlanks.hasBlanks,
+    parsedBlanks.expectedBlanks,
+    questionType,
+    exercise.id,
+  ]);
 
   const [pool, setPool] = useState<TokenTile[]>(initialTokens);
   const [selected, setSelected] = useState<TokenTile[]>([]);
+  const [blankAssignments, setBlankAssignments] = useState<Record<number, TokenTile | null>>({});
+  const [directBlanks, setDirectBlanks] = useState<Record<number, string>>({});
+  const [activeBlankIdx, setActiveBlankIdx] = useState<number>(0);
   const [typedAnswer, setTypedAnswer] = useState('');
   const [showHint, setShowHint] = useState(false);
   const [playingAudio, setPlayingAudio] = useState<'none' | 'normal' | 'slow'>('none');
@@ -85,11 +124,13 @@ export default function DictationArena({
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [attemptsUsed, setAttemptsUsed] = useState(0);
+  const [wrongAttempts, setWrongAttempts] = useState(0);
   const [history, setHistory] = useState<DictationHistoryItem[]>([]);
   const [result, setResult] = useState<{
     percentage: number;
     isExact: boolean;
     studentAnswer: string;
+    expectedDisplay: string;
     savedMessage?: string;
     error?: string;
   } | null>(null);
@@ -97,10 +138,15 @@ export default function DictationArena({
   useEffect(() => {
     setPool(initialTokens);
     setSelected([]);
+    setBlankAssignments({});
+    setDirectBlanks({});
+    setActiveBlankIdx(0);
     setTypedAnswer('');
     setShowHint(false);
+    setAudioNotice(null);
     setResult(null);
     setAttemptsUsed(0);
+    setWrongAttempts(0);
   }, [initialTokens, exercise.exerciseNumber]);
 
   useEffect(() => {
@@ -127,6 +173,14 @@ export default function DictationArena({
     [history, subject.subjectName, exercise.exerciseNumber]
   );
 
+  const usedBlankTileIds = useMemo(() => {
+    const s = new Set<string>();
+    Object.values(blankAssignments).forEach((t) => {
+      if (t) s.add(t.id);
+    });
+    return s;
+  }, [blankAssignments]);
+
   const maxAllowed =
     exercise.allowRetry === false
       ? 1
@@ -135,11 +189,16 @@ export default function DictationArena({
         : Math.max(1, Number(exercise.maxRetries || 3));
   const canSubmit = attemptsUsed < maxAllowed;
 
-  const currentAnswerText = useMemo(() => {
-    if (exercise.mode === 'type_dictation') return typedAnswer.trim();
-    if (exercise.mode === 'arrange_letters') return selected.map((t) => t.label).join('');
-    return selected.map((t) => t.label).join(' ');
-  }, [exercise.mode, typedAnswer, selected]);
+  const hasAnyAnswer = useMemo(() => {
+    if (parsedBlanks.hasBlanks) {
+      if (isDirectMode) {
+        return parsedBlanks.expectedBlanks.every((_, idx) => Boolean((directBlanks[idx] || '').trim()));
+      }
+      return parsedBlanks.expectedBlanks.every((_, idx) => Boolean(blankAssignments[idx]));
+    }
+    if (isDirectMode) return Boolean(typedAnswer.trim());
+    return selected.length > 0;
+  }, [parsedBlanks, isDirectMode, directBlanks, blankAssignments, typedAnswer, selected]);
 
   const handlePlayAudio = useCallback(
     (slow = false) => {
@@ -154,7 +213,7 @@ export default function DictationArena({
       setLoadingAudio(true);
       void playArabicLessonAudio({
         audioUrl: exercise.audioUrl,
-        text: exercise.targetText,
+        text: expectedDisplay,
         slow,
         callbacks: {
           onStart: () => {
@@ -176,24 +235,65 @@ export default function DictationArena({
         },
       });
     },
-    [exercise.audioUrl, exercise.targetText, playingAudio, loadingAudio]
+    [exercise.audioUrl, expectedDisplay, playingAudio, loadingAudio]
   );
+
+  const handleSelectTileForBlank = (tile: TokenTile) => {
+    if (!parsedBlanks.hasBlanks) return;
+    const total = parsedBlanks.expectedBlanks.length;
+    if (total === 0) return;
+    let targetIdx = activeBlankIdx;
+    if (blankAssignments[targetIdx]) {
+      const nextEmpty = parsedBlanks.expectedBlanks.findIndex((_, i) => !blankAssignments[i]);
+      targetIdx = nextEmpty >= 0 ? nextEmpty : activeBlankIdx;
+    }
+    const nextMap = { ...blankAssignments, [targetIdx]: tile };
+    setBlankAssignments(nextMap);
+    const afterEmpty = parsedBlanks.expectedBlanks.findIndex((_, i) => !nextMap[i]);
+    if (afterEmpty >= 0) setActiveBlankIdx(afterEmpty);
+    if (result) setResult(null);
+  };
+
+  const handleClearBlank = (idx: number) => {
+    setBlankAssignments((prev) => ({ ...prev, [idx]: null }));
+    setActiveBlankIdx(idx);
+    if (result) setResult(null);
+  };
 
   const handleReset = () => {
     setPool(shuffleArray(initialTokens));
     setSelected([]);
+    setBlankAssignments({});
+    setDirectBlanks({});
+    setActiveBlankIdx(0);
     setTypedAnswer('');
     setResult(null);
   };
 
   const handleCheckAndSubmit = async () => {
-    if (!currentAnswerText || submitting || !canSubmit) return;
-    const score = computeDictationScore(
-      currentAnswerText,
-      exercise.targetText,
-      exercise.mode,
-      exercise.ignoreDiacritics
-    );
+    if (!hasAnyAnswer || submitting || !canSubmit) return;
+
+    const blankTexts: Record<number, string> = {};
+    if (parsedBlanks.hasBlanks) {
+      parsedBlanks.expectedBlanks.forEach((_, idx) => {
+        blankTexts[idx] = isDirectMode
+          ? (directBlanks[idx] || '').trim()
+          : (blankAssignments[idx]?.label || '').trim();
+      });
+    }
+
+    const verification = verifyDictationAnswer({
+      questionType,
+      correctAnswer: exercise.targetText,
+      scrambledPool: exercise.scrambledPool,
+      ignoreDiacritics: exercise.ignoreDiacritics,
+      isDirectMode,
+      selectedTexts: selected.map((t) => t.label),
+      blankTexts,
+      directText: typedAnswer.trim(),
+    });
+
+    const nextWrong = verification.isExact ? wrongAttempts : wrongAttempts + 1;
     setSubmitting(true);
     try {
       let savedMessage: string | undefined;
@@ -213,21 +313,24 @@ export default function DictationArena({
             const prev = otherExercises.get(exN) ?? -1;
             if (h.percentage > prev) otherExercises.set(exN, h.percentage);
           });
-        const allScores = [...Array.from(otherExercises.values()), score.percentage];
+        const allScores = [...Array.from(otherExercises.values()), verification.percentage];
         const overallPercentage = Math.round(
           allScores.reduce((acc, v) => acc + v, 0) / Math.max(1, allScores.length)
         );
         const completedCount = otherExercises.size + 1;
 
-        const formulaString = formatDictationFormulaString(score.percentage, attemptsUsed);
+        const formulaString = formatDictationFormulaString(
+          verification.percentage,
+          verification.isExact ? wrongAttempts : nextWrong
+        );
         const res = await submitDictationAnswerOnServer(subscriberToken, {
           subjectName: subject.subjectName,
           exerciseNumber: exercise.exerciseNumber,
-          targetText: exercise.targetText,
-          studentAnswer: currentAnswerText,
-          percentage: score.percentage,
+          targetText: verification.expectedDisplay,
+          studentAnswer: verification.assembledAnswer,
+          percentage: verification.percentage,
           mode: exercise.mode,
-          modeLabel: getDictationModeLabel(exercise.mode),
+          modeLabel: getDictationTypeLabel(questionType),
           completedCountInSubject: completedCount,
           totalExercisesInSubject: totalInSubject,
           overallPercentage,
@@ -237,17 +340,18 @@ export default function DictationArena({
         if (res.success) {
           savedMessage = 'تم حفظ إجابتك في ورقة answers 3 بنجاح!';
           setAttemptsUsed((prev) => prev + 1);
+          if (!verification.isExact) setWrongAttempts(nextWrong);
           setHistory((prev) => [
             {
               studentId: subscriber?.id || '',
               studentName: subscriber?.name || '',
               subjectName: subject.subjectName,
               exerciseNumber: exercise.exerciseNumber,
-              percentage: score.percentage,
+              percentage: verification.percentage,
               formulaString: res.formulaString || formulaString,
               studentAnswer: res.formulaString || formulaString,
-              targetText: exercise.targetText,
-              mode: getDictationModeLabel(exercise.mode),
+              targetText: verification.expectedDisplay,
+              mode: getDictationTypeLabel(questionType),
               completionStatus: res.completionStatus || `${completedCount} من ${totalInSubject}`,
               updatedAt: new Date().toISOString(),
             },
@@ -258,13 +362,15 @@ export default function DictationArena({
         }
       } else {
         setAttemptsUsed((prev) => prev + 1);
+        if (!verification.isExact) setWrongAttempts(nextWrong);
         savedMessage = 'وضع المعاينة: سجّل دخولك كمشترك لحفظ نتيجتك في الشيت.';
       }
 
       setResult({
-        percentage: score.percentage,
-        isExact: score.isExact,
-        studentAnswer: currentAnswerText,
+        percentage: verification.percentage,
+        isExact: verification.isExact,
+        studentAnswer: verification.assembledAnswer,
+        expectedDisplay: verification.expectedDisplay,
         savedMessage,
         error,
       });
@@ -272,6 +378,12 @@ export default function DictationArena({
       setSubmitting(false);
     }
   };
+
+  const isLetterOrdering =
+    questionType === 'letters_word' || questionType === 'letters_sentence';
+  const assembledPreview = isLetterOrdering
+    ? selected.map((t) => t.label).join('')
+    : selected.map((t) => t.label).join(' ');
 
   return (
     <div dir="rtl" className="max-w-3xl mx-auto p-4 sm:p-6 space-y-5">
@@ -281,13 +393,15 @@ export default function DictationArena({
           <div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
               <Keyboard className="w-3.5 h-3.5" />
-              <span>{getDictationModeLabel(exercise.mode)}</span>
+              <span>{getDictationTypeLabel(questionType)}</span>
             </span>
             <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-2">
               {exercise.questionText ||
-                (exercise.mode === 'type_dictation'
+                (isDirectMode
                   ? 'استمع ثم اكتب ما سمعته بدقة'
-                  : 'رتّب البطاقات لتكوين الإجابة الصحيحة')}
+                  : parsedBlanks.hasBlanks
+                    ? 'اختر الحرف أو الكلمة المناسبة لإكمال الفراغ'
+                    : 'رتّب البطاقات لتكوين الإجابة الصحيحة')}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               الموضوع: {subject.subjectName} — تمرين #{exercise.exerciseNumber}
@@ -300,7 +414,9 @@ export default function DictationArena({
               onClick={() => handlePlayAudio(false)}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
-              <Volume2 className={`w-4 h-4 ${playingAudio === 'normal' || loadingAudio ? 'animate-pulse' : ''}`} />
+              <Volume2
+                className={`w-4 h-4 ${playingAudio === 'normal' || loadingAudio ? 'animate-pulse' : ''}`}
+              />
               <span>
                 {loadingAudio
                   ? 'جارٍ التحضير...'
@@ -347,11 +463,106 @@ export default function DictationArena({
 
       {/* Interactive Area */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-        {exercise.mode === 'type_dictation' ? (
+        {parsedBlanks.hasBlanks ? (
+          <div className="space-y-4">
+            {/* Word / Sentence Template with Blanks (exact spoke-2 style!) */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-bold text-slate-700">
+                {questionType === 'fill_letter'
+                  ? 'أكمل الحرف الناقص داخل الكلمة:'
+                  : 'أكمل الكلمة الناقصة داخل الجملة:'}
+              </span>
+              <div
+                className={`min-h-[88px] p-4 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 flex flex-wrap items-center justify-center ${
+                  questionType === 'fill_letter' ? 'gap-0.5 text-3xl sm:text-4xl' : 'gap-2 text-lg sm:text-2xl'
+                } font-bold text-slate-900 leading-relaxed`}
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                {parsedBlanks.segments.map((seg, sIdx) => {
+                  if (seg.kind === 'fixed') {
+                    return (
+                      <span key={`fixed-${sIdx}`} className="leading-relaxed whitespace-pre-wrap">
+                        {seg.text}
+                      </span>
+                    );
+                  }
+                  const bIdx = seg.blankIndex ?? 0;
+                  if (isDirectMode) {
+                    return (
+                      <input
+                        key={`dblank-${sIdx}`}
+                        type="text"
+                        value={directBlanks[bIdx] || ''}
+                        onChange={(e) => {
+                          setDirectBlanks((prev) => ({ ...prev, [bIdx]: e.target.value }));
+                          if (result) setResult(null);
+                        }}
+                        placeholder="؟"
+                        className={`${
+                          questionType === 'fill_letter' ? 'w-14 text-2xl' : 'w-28 text-base'
+                        } text-center px-2 py-1 mx-0.5 rounded-xl border-2 border-indigo-500 bg-white text-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-300`}
+                      />
+                    );
+                  }
+                  const filled = blankAssignments[bIdx];
+                  const isActive = activeBlankIdx === bIdx;
+                  return (
+                    <button
+                      key={`blank-${sIdx}`}
+                      type="button"
+                      onClick={() => (filled ? handleClearBlank(bIdx) : setActiveBlankIdx(bIdx))}
+                      className={`inline-flex items-center justify-center px-2.5 py-1 mx-0.5 rounded-xl border-2 transition-colors cursor-pointer ${
+                        questionType === 'fill_letter' ? 'min-w-[46px] text-2xl sm:text-3xl' : 'min-w-[84px] text-base sm:text-xl'
+                      } ${
+                        filled
+                          ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs hover:bg-indigo-700'
+                          : isActive
+                            ? 'bg-white border-indigo-600 text-indigo-600 ring-2 ring-indigo-200'
+                            : 'bg-white border-dashed border-indigo-300 text-slate-400 hover:border-indigo-500'
+                      }`}
+                      title={filled ? 'اضغط لإزالة الاختيار' : 'اضغط لتحديد هذا الفراغ'}
+                    >
+                      {filled ? filled.label : '___'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {!isDirectMode && (
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold text-slate-700">اختر من الخيارات التالية:</span>
+                <div className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap gap-2 items-center justify-center">
+                  {pool.map((tile) => {
+                    const isUsed = usedBlankTileIds.has(tile.id);
+                    return (
+                      <button
+                        key={tile.id}
+                        type="button"
+                        disabled={isUsed}
+                        onClick={() => handleSelectTileForBlank(tile)}
+                        className={`px-4 py-2.5 rounded-xl border text-base sm:text-lg font-bold transition-colors inline-flex items-center gap-1.5 ${
+                          isUsed
+                            ? 'bg-slate-100 border-slate-200 text-slate-400 opacity-50 cursor-not-allowed'
+                            : 'bg-white border-slate-300 text-slate-900 hover:border-indigo-500 hover:bg-indigo-50 shadow-2xs cursor-pointer'
+                        }`}
+                      >
+                        <span>{tile.label}</span>
+                        {tile.positionHint && (
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            ({tile.positionHint})
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : isDirectMode ? (
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-slate-700">
-              اكتب الإجابة هنا:
-            </label>
+            <label className="block text-xs font-bold text-slate-700">اكتب الإجابة هنا:</label>
             <textarea
               rows={3}
               value={typedAnswer}
@@ -402,6 +613,11 @@ export default function DictationArena({
                   ))
                 )}
               </div>
+              {isLetterOrdering && selected.length > 0 && (
+                <div className="text-center text-lg sm:text-2xl font-bold text-indigo-800 bg-indigo-50/70 border border-indigo-100 rounded-xl py-2 px-3">
+                  {assembledPreview}
+                </div>
+              )}
             </div>
 
             {/* Shuffled Pool */}
@@ -456,7 +672,7 @@ export default function DictationArena({
             </button>
             <button
               type="button"
-              disabled={!currentAnswerText || submitting || !canSubmit}
+              disabled={!hasAnyAnswer || submitting || !canSubmit}
               onClick={() => void handleCheckAndSubmit()}
               className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
             >
@@ -471,7 +687,7 @@ export default function DictationArena({
       {result && (
         <div
           className={`rounded-2xl border p-4 space-y-2 ${
-            result.percentage >= 90
+            result.isExact
               ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
               : result.percentage >= 50
                 ? 'bg-amber-50 border-amber-200 text-amber-950'
@@ -480,7 +696,7 @@ export default function DictationArena({
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-sm">
-              {result.percentage >= 90 ? (
+              {result.isExact ? (
                 <CheckCircle2 className="w-5 h-5 text-emerald-600" />
               ) : (
                 <XCircle className="w-5 h-5 text-rose-600" />
@@ -498,7 +714,7 @@ export default function DictationArena({
           {!result.isExact && (
             <div className="text-xs opacity-90">
               <span className="font-semibold">الإجابة الصحيحة: </span>
-              <span className="font-bold">{exercise.targetText}</span>
+              <span className="font-bold">{result.expectedDisplay}</span>
             </div>
           )}
           {result.savedMessage && (

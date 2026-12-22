@@ -2332,23 +2332,47 @@ export default function AdminWorkspace({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  معرّف مجلد حفظ الملفات في Google Drive (اختياري)
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={settingsDraft.driveFolderId || ''}
-                  onChange={(e) =>
-                    setSettingsDraft((prev) => ({ ...prev, driveFolderId: e.target.value }))
-                  }
-                  placeholder="مثال: 1AbCdEfGhIjKlMnOpQrStUvWxYz أو رابط المجلد"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
-                />
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  عند إدخال معرّف المجلد (أو رابطه)، تُرفع جميع الأغلفة والصور والصوتيات وملفات 3D داخله مباشرة. وإن تركته فارغاً يُستخدم مجلد <span className="font-mono">Flipbook_Media</span> تلقائياً.
-                </p>
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    معرّف مجلد الإدارة والمعلم في Google Drive (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={settingsDraft.driveFolderId || ''}
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({ ...prev, driveFolderId: e.target.value }))
+                    }
+                    placeholder="مثال: 1AbCdEfGhIjKlMnOpQrStUvWxYz أو رابط المجلد"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-sky-600"
+                  />
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    مخصص لملفات الإدارة والمعلم: الأغلفة، الصور التعليمية، تسجيلات صوت المعلم، وملفات 3D. وإن تركته فارغاً يُستخدم مجلد <span className="font-mono">Flipbook_Media</span> تلقائياً.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    معرّف مجلد واجبات وتسجيلات المشتركين في Google Drive (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={settingsDraft.studentDriveFolderId || ''}
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({
+                        ...prev,
+                        studentDriveFolderId: e.target.value,
+                      }))
+                    }
+                    placeholder="مثال: 1XyZ... أو رابط مجلد المشتركين"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-emerald-600"
+                  />
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    مخصص لملفات الطلاب فقط: صور وواجبات الفيديو التفاعلي، وتسجيلات النطق الصوتي. وإن تركته فارغاً تُحفظ مؤقتاً في مجلد الإدارة الأول.
+                  </p>
+                </div>
               </div>
 
 

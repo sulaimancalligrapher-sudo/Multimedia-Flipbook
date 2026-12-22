@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbyUDVE75A6bv9uZ_uyzqIk3BedUhRqdDtslzhedgjm7gf0-La2UKZrcaLMf8mIkzU4f/exec';
+  'https://script.google.com/macros/s/AKfycbyr6AemLYJI6h0BZ7yQ9Ldw-t11AVUiUkJSAMesa4RdJ5HmSQx91PfViCXXMromfqyv/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -1653,6 +1653,7 @@ export async function handleVideoRequest(req: ApiRequest, res: ApiResponse): Pro
         fileName,
         mimeType,
         base64Data,
+        folderTarget: 'student',
         folderName: 'Flipbook_Video_Homework',
       });
       if (result.success && (mimeType.startsWith('image/') || mimeType.startsWith('audio/'))) {

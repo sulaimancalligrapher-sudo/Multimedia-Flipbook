@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   CheckCircle2,
   ExternalLink,
+  Headphones,
   Mic,
   Send,
   Square,
@@ -14,7 +16,12 @@ import type {
   PronunciationLessonSubject,
   SubscriberProfile,
 } from '../types/flipbook';
-import { playArabicLessonAudio, stopAllAudio } from '../utils/arabicAudio';
+import {
+  compareStudentToTeacherAudio,
+  playArabicLessonAudio,
+  stopAllAudio,
+  type AcousticComparisonResult,
+} from '../utils/arabicAudio';
 import {
   evaluateAudioOnServer,
   type ServerAudioEvaluationResponse,
@@ -33,6 +40,19 @@ interface PronunciationArenaProps {
   adminToken?: string | null;
 }
 
+interface HybridEvalState {
+  transcript: string;
+  finalScore: number;
+  textMatchScore: number;
+  grade: string;
+  feedback: string;
+  repetitionsDetected: number;
+  requiredRepetitions: number;
+  acoustic?: AcousticComparisonResult | null;
+  evaluation?: ServerAudioEvaluationResponse['evaluation'];
+  error?: string;
+}
+
 export default function PronunciationArena({
   subject,
   card,
@@ -48,11 +68,8 @@ export default function PronunciationArena({
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [aiEval, setAiEval] = useState<{
-    transcript: string;
-    evaluation?: ServerAudioEvaluationResponse['evaluation'];
-    error?: string;
-  } | null>(null);
+  const [evalTab, setEvalTab] = useState<'result' | 'acoustic' | 'visual'>('result');
+  const [aiEval, setAiEval] = useState<HybridEvalState | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [history, setHistory] = useState<PronunciationHistoryItem[]>([]);
@@ -63,6 +80,7 @@ export default function PronunciationArena({
   const chunksRef = useRef<Blob[]>([]);
 
   const maxSec = Math.max(5, Math.min(180, Number(card.maxRecordingSeconds) || 30));
+  const targetRepeats = Math.max(1, Number(card.repeatCount) || 1);
 
   const stopTimer = () => {
     if (timerRef.current !== null) {
@@ -78,6 +96,13 @@ export default function PronunciationArena({
       streamRef.current = null;
     }
   };
+
+  useEffect(() => {
+    setAiEval(null);
+    setEvalTab('result');
+    setModelNotice(null);
+    setNotice(null);
+  }, [card.id, card.cardNumber, card.word]);
 
   useEffect(() => {
     return () => {
@@ -149,6 +174,7 @@ export default function PronunciationArena({
 
   const startRecording = async () => {
     setNotice(null);
+    setAiEval(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setNotice({ ok: false, text: 'المتصفح لا يدعم تسجيل الصوت.' });
       return;
@@ -200,37 +226,98 @@ export default function PronunciationArena({
     setAudioBlob(null);
     setAudioPreviewUrl(null);
     setAiEval(null);
+    setEvalTab('result');
     setSeconds(0);
     setNotice(null);
+  };
+
+  /**
+   * Run spoke-2 hybrid evaluation:
+   * - Server ASR transcription + diacritics/repetition grading
+   * - Optional physical acoustic DTW comparison with teacher recording (50% text + 50% acoustic!)
+   */
+  const runHybridEvaluation = async (blob: Blob): Promise<HybridEvalState> => {
+    const evalPromise = evaluateAudioOnServer({
+      blob,
+      targetWord: card.word,
+      repeatCount: targetRepeats,
+      feature: 'pronunciation',
+      subscriberToken,
+      adminToken,
+    });
+    const acousticPromise = card.audioUrl?.trim()
+      ? compareStudentToTeacherAudio(blob, card.audioUrl).catch(() => null)
+      : Promise.resolve(null);
+
+    const [evalRes, acoustic] = await Promise.all([evalPromise, acousticPromise]);
+
+    if (!evalRes.success || !evalRes.evaluation) {
+      return {
+        transcript: '',
+        finalScore: 0,
+        textMatchScore: 0,
+        grade: 'تعذر التقييم',
+        feedback: '',
+        repetitionsDetected: 0,
+        requiredRepetitions: targetRepeats,
+        acoustic,
+        error: evalRes.error || 'تعذر تقييم النطق حالياً.',
+      };
+    }
+
+    const ev = evalRes.evaluation;
+    const textScore = ev.score;
+    let finalScore = textScore;
+    let feedback = ev.feedback;
+
+    if (acoustic && typeof acoustic.similarityScore === 'number') {
+      finalScore = Math.round(textScore * 0.5 + acoustic.similarityScore * 0.5);
+      feedback = `${ev.feedback} | مقارنة صوت المعلم: ${acoustic.feedback} (تطابق طيفي: ${acoustic.similarityScore}%)`;
+    }
+
+    const finalGrade =
+      finalScore >= 88
+        ? 'ممتاز'
+        : finalScore >= 70
+          ? 'جيد جداً'
+          : finalScore >= 50
+            ? 'قريب — يحتاج إعادة'
+            : ev.grade;
+
+    return {
+      transcript: evalRes.transcript || ev.detectedWord || '',
+      finalScore,
+      textMatchScore: textScore,
+      grade: ev.repetitionsDetected < targetRepeats && targetRepeats > 1 ? ev.grade : finalGrade,
+      feedback,
+      repetitionsDetected: ev.repetitionsDetected,
+      requiredRepetitions: ev.requiredRepetitions || targetRepeats,
+      acoustic,
+      evaluation: ev,
+    };
   };
 
   const handleEvaluatePronunciation = async () => {
     if (!audioBlob || evaluating) return;
     if (!subscriberToken && !adminToken) {
-      setAiEval({ transcript: '', error: 'سجّل الدخول لتشغيل التحقق الذكي من النطق.' });
+      setAiEval({
+        transcript: '',
+        finalScore: 0,
+        textMatchScore: 0,
+        grade: '',
+        feedback: '',
+        repetitionsDetected: 0,
+        requiredRepetitions: targetRepeats,
+        error: 'سجّل الدخول لتشغيل التحقق الذكي من النطق.',
+      });
       return;
     }
     setEvaluating(true);
     setAiEval(null);
+    setEvalTab('result');
     try {
-      const evalRes = await evaluateAudioOnServer({
-        blob: audioBlob,
-        targetWord: card.word,
-        feature: 'pronunciation',
-        subscriberToken,
-        adminToken,
-      });
-      if (!evalRes.success) {
-        setAiEval({
-          transcript: '',
-          error: evalRes.error || 'تعذر تقييم النطق حالياً.',
-        });
-      } else {
-        setAiEval({
-          transcript: evalRes.transcript || evalRes.evaluation?.detectedWord || '',
-          evaluation: evalRes.evaluation,
-        });
-      }
+      const hybrid = await runHybridEvaluation(audioBlob);
+      setAiEval(hybrid);
     } finally {
       setEvaluating(false);
     }
@@ -247,25 +334,13 @@ export default function PronunciationArena({
     try {
       let currentEval = aiEval;
       if (!currentEval?.evaluation) {
-        const evalRes = await evaluateAudioOnServer({
-          blob: audioBlob,
-          targetWord: card.word,
-          feature: 'pronunciation',
-          subscriberToken,
-          adminToken,
-        });
-        if (evalRes.success && evalRes.evaluation) {
-          currentEval = {
-            transcript: evalRes.transcript || evalRes.evaluation.detectedWord || '',
-            evaluation: evalRes.evaluation,
-          };
-          setAiEval(currentEval);
-        }
+        currentEval = await runHybridEvaluation(audioBlob);
+        setAiEval(currentEval);
       }
 
-      const spokenText = currentEval?.transcript || currentEval?.evaluation?.detectedWord || '';
-      const selfScore = currentEval?.evaluation?.score ?? 0;
-      const grade = currentEval?.evaluation?.grade || 'تم الإرسال';
+      const spokenText = currentEval.transcript || currentEval.evaluation?.detectedWord || '';
+      const selfScore = currentEval.finalScore || 0;
+      const grade = currentEval.grade && !currentEval.error ? currentEval.grade : 'تم الإرسال';
 
       const res = await submitPronunciationRecording(subscriberToken, {
         subjectName: subject.subjectName,
@@ -275,7 +350,7 @@ export default function PronunciationArena({
         spokenText,
         selfScore,
         grade,
-        notes: spokenText,
+        notes: currentEval.feedback || spokenText,
       });
       if (res.success) {
         setNotice({
@@ -329,11 +404,11 @@ export default function PronunciationArena({
 
         <div className="p-6 text-center space-y-3">
           <div className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded-full">
-            <span>{subject.subjectName} — بطاقة #{card.cardNumber}</span>
+            <span>
+              {subject.subjectName} — بطاقة #{card.cardNumber}
+            </span>
             {card.category && <span>· {card.category}</span>}
-            {card.repeatCount && card.repeatCount > 1 && (
-              <span>· التكرار: {card.repeatCount}</span>
-            )}
+            {targetRepeats > 1 && <span>· التكرار المطلوب: {targetRepeats}</span>}
           </div>
 
           <h3
@@ -343,9 +418,7 @@ export default function PronunciationArena({
             {card.word}
           </h3>
 
-          {card.meaning && (
-            <p className="text-sm font-semibold text-slate-600">{card.meaning}</p>
-          )}
+          {card.meaning && <p className="text-sm font-semibold text-slate-600">{card.meaning}</p>}
 
           {(card.autoReadText || card.exampleSentence) && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800">
@@ -365,7 +438,9 @@ export default function PronunciationArena({
               onClick={() => handlePlayModel(false)}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-600 text-white hover:bg-teal-700 text-xs font-bold shadow-xs cursor-pointer"
             >
-              <Volume2 className={`w-4 h-4 ${playingModel === 'normal' || loadingModel ? 'animate-pulse' : ''}`} />
+              <Volume2
+                className={`w-4 h-4 ${playingModel === 'normal' || loadingModel ? 'animate-pulse' : ''}`}
+              />
               <span>
                 {loadingModel
                   ? 'جارٍ التحضير...'
@@ -463,32 +538,164 @@ export default function PronunciationArena({
           )}
         </div>
 
+        {/* 3-Tab Hybrid Evaluation Card (matched to spoke-2 EvaluationCard!) */}
         {aiEval && (
           <div
-            className={`rounded-xl border px-3.5 py-3 text-xs space-y-1 ${
+            className={`rounded-2xl border overflow-hidden ${
               aiEval.error
                 ? 'bg-rose-50 border-rose-200 text-rose-800'
-                : (aiEval.evaluation?.score ?? 0) >= 70
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-amber-50 border-amber-200 text-amber-900'
+                : aiEval.finalScore >= 70
+                  ? 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
+                  : 'bg-amber-50/60 border-amber-200 text-amber-950'
             }`}
           >
             {aiEval.error ? (
-              <p className="font-semibold">{aiEval.error}</p>
+              <p className="px-4 py-3 text-xs font-semibold">{aiEval.error}</p>
             ) : (
               <>
-                <div className="flex items-center justify-between gap-2 font-bold">
-                  <span>التقدير: {aiEval.evaluation?.grade || '—'}</span>
-                  <span className="tabular-nums text-sm">{aiEval.evaluation?.score ?? 0}%</span>
+                {/* Tab Bar */}
+                <div className="flex items-center gap-1 p-1.5 bg-white/70 border-b border-slate-200/70">
+                  <button
+                    type="button"
+                    onClick={() => setEvalTab('result')}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      evalTab === 'result' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>النتيجة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEvalTab('acoustic')}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      evalTab === 'acoustic' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span>مقارنة صوتية</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEvalTab('visual')}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      evalTab === 'visual' ? 'bg-purple-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>مقارنة بصرية</span>
+                  </button>
                 </div>
-                {aiEval.transcript && (
-                  <p>
-                    <span className="font-semibold">النطق المسموع: </span>
-                    <span>{aiEval.transcript}</span>
-                  </p>
+
+                {/* Tab 1: Result */}
+                {evalTab === 'result' && (
+                  <div className="p-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-sm">التقدير: {aiEval.grade}</div>
+                        {aiEval.requiredRepetitions > 1 && (
+                          <div className="text-[11px] opacity-80">
+                            التكرار: {aiEval.repetitionsDetected} / {aiEval.requiredRepetitions}
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-2xl font-extrabold tabular-nums">{aiEval.finalScore}%</span>
+                    </div>
+                    {aiEval.transcript && (
+                      <div className="bg-white/80 rounded-xl border border-slate-200/70 px-3 py-2 text-center">
+                        <span className="block text-[10px] text-slate-500">النطق المسموع</span>
+                        <span
+                          className="text-xl font-bold text-emerald-700"
+                          style={{ fontFamily: 'var(--font-display)' }}
+                        >
+                          {aiEval.transcript}
+                        </span>
+                      </div>
+                    )}
+                    {aiEval.feedback && <p className="leading-relaxed opacity-90">{aiEval.feedback}</p>}
+                    {(card.makhrajTip || card.notes) && (
+                      <p className="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5">
+                        نصيحة المخرج: {card.makhrajTip || card.notes}
+                      </p>
+                    )}
+                  </div>
                 )}
-                {aiEval.evaluation?.feedback && (
-                  <p className="opacity-90">{aiEval.evaluation.feedback}</p>
+
+                {/* Tab 2: Hybrid Acoustic Comparison */}
+                {evalTab === 'acoustic' && (
+                  <div className="p-4 space-y-3 text-xs bg-white/60">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="bg-white p-3 rounded-xl border border-indigo-100 text-center">
+                        <span className="block text-[10px] text-slate-500 mb-0.5">مطابقة النص والتشكيل</span>
+                        <span className="text-lg font-extrabold text-indigo-700 tabular-nums">
+                          {aiEval.textMatchScore}%
+                        </span>
+                      </div>
+                      <div className="bg-white p-3 rounded-xl border border-purple-100 text-center">
+                        <span className="block text-[10px] text-slate-500 mb-0.5">تطابق البصمة مع المعلم</span>
+                        <span className="text-lg font-extrabold text-purple-700 tabular-nums">
+                          {aiEval.acoustic ? `${aiEval.acoustic.similarityScore}%` : 'غير متوفر'}
+                        </span>
+                      </div>
+                    </div>
+                    {aiEval.acoustic ? (
+                      <div className="space-y-1.5 bg-white rounded-xl border border-slate-200/80 p-3">
+                        <div className="flex items-center justify-between text-[11px] text-slate-700 tabular-nums">
+                          <span>مدة صوت المعلم: {aiEval.acoustic.teacherDuration} ث</span>
+                          <span>مدة نطقك: {aiEval.acoustic.studentDuration} ث</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600">{aiEval.acoustic.feedback}</p>
+                        <p className="text-[10px] text-indigo-700 font-semibold">
+                          الدرجة النهائية هجينة: 50% مطابقة النص + 50% تطابق البصمة الصوتية مع المعلم.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 text-center py-2">
+                        لا يوجد تسجيل صوتي للمعلم في هذه البطاقة لإجراء المقارنة الطيفية — تم الاعتماد على التحليل الذكي للنص والتشكيل بنسبة 100%.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Tab 3: Visual Envelope Comparison */}
+                {evalTab === 'visual' && (
+                  <div className="p-4 space-y-3 text-xs bg-white/60">
+                    {aiEval.acoustic ? (
+                      <>
+                        <div className="flex items-center justify-between text-[10px] font-bold">
+                          <span className="text-teal-700">● صوت المعلم (النموذجي)</span>
+                          <span className="text-indigo-700">● نطق المشترك</span>
+                        </div>
+                        <div className="space-y-2 bg-white rounded-xl border border-slate-200 p-3">
+                          <div className="h-12 flex items-end gap-1" aria-label="طيف صوت المعلم">
+                            {aiEval.acoustic.teacherEnvelope.map((val, idx) => (
+                              <div
+                                key={`t-${idx}`}
+                                className="flex-1 bg-teal-500/85 rounded-t-sm"
+                                style={{ height: `${Math.round(val * 100)}%` }}
+                              />
+                            ))}
+                          </div>
+                          <div className="h-12 flex items-end gap-1" aria-label="طيف صوت المشترك">
+                            {aiEval.acoustic.studentEnvelope.map((val, idx) => (
+                              <div
+                                key={`s-${idx}`}
+                                className="flex-1 bg-indigo-500/85 rounded-t-sm"
+                                style={{ height: `${Math.round(val * 100)}%` }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-600 text-center">
+                          نسبة الإيقاع الزمني: {Math.round(aiEval.acoustic.durationRatio * 100)}% مقارنة بصوت المعلم.
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 text-center py-4">
+                        المقارنة البصرية للطيف الترددي تتوفر تلقائياً عند إضافة تسجيل صوتي للمعلم في البطاقة.
+                      </p>
+                    )}
+                  </div>
                 )}
               </>
             )}
