@@ -12,6 +12,7 @@ import {
   Plus,
   Trash2,
   Edit3,
+  Eye,
   Volume2,
   AlertCircle,
   CheckCircle2,
@@ -65,6 +66,7 @@ interface SettingsViewProps {
   arIntroReward?: ARRewardTier;
   onUpdateARIntroReward?: (intro: ARRewardTier) => boolean | void;
   onPreviewARReward?: (tier: ARRewardTier) => void;
+  onPreviewLesson?: (lesson: DrawingTemplate) => void;
   embedded?: boolean;
   webhookUrl?: string;
 }
@@ -86,6 +88,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   arIntroReward,
   onUpdateARIntroReward,
   onPreviewARReward,
+  onPreviewLesson,
   embedded = false,
   webhookUrl,
 }) => {
@@ -966,6 +969,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <Volume2 className="w-4 h-4" />
                       </button>
 
+                      {/* 2.5 Preview Lesson */}
+                      {onPreviewLesson && (
+                        <button
+                          onClick={() => onPreviewLesson(tpl)}
+                          title="معاينة هذا الدرس"
+                          className="p-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 border border-emerald-500/30 cursor-pointer transition-colors"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                      )}
+
                       {/* 3. Edit */}
                       <button
                         onClick={() => handleOpenEdit(tpl)}
@@ -1109,6 +1123,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </td>
                           <td className="p-3.5">
                             <div className="flex items-center justify-center gap-1.5">
+                              {onPreviewLesson && (
+                                <button
+                                  onClick={() => onPreviewLesson(l)}
+                                  className="p-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 border border-emerald-500/30 cursor-pointer"
+                                  title="معاينة هذا الدرس"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               <button
                                 onClick={() => handleOpenEdit(l)}
                                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-300 cursor-pointer"

@@ -143,19 +143,29 @@ export default function WritingAdminTab({
     return saveStoredARIntroReward(intro);
   }, []);
 
+  const handlePreviewSpecificLesson = useCallback(
+    (tpl: DrawingTemplate) => {
+      const topic = tpl.topic || 'خط النسخ';
+      const lesson = templateToLesson(tpl, tpl.slotIndex || 1);
+      const topicLessons = templates
+        .filter((t) => (t.topic || 'خط النسخ') === topic)
+        .map((t, i) => templateToLesson(t, t.slotIndex || i + 1));
+      const subj: WritingLessonSubject = {
+        id: `ws_${topic}`,
+        subjectName: topic,
+        lessons: topicLessons.length > 0 ? topicLessons : [lesson],
+      };
+      if (onPreviewLesson) onPreviewLesson(subj, lesson);
+      else setPreviewModal({ subject: subj, lesson });
+    },
+    [templates, onPreviewLesson]
+  );
+
   const handleOpenPreview = useCallback(() => {
     const first = templates[0];
     if (!first) return;
-    const topic = first.topic || 'خط النسخ';
-    const lesson = templateToLesson(first, first.slotIndex || 1);
-    const subj: WritingLessonSubject = {
-      id: `ws_${topic}`,
-      subjectName: topic,
-      lessons: [lesson],
-    };
-    if (onPreviewLesson) onPreviewLesson(subj, lesson);
-    else setPreviewModal({ subject: subj, lesson });
-  }, [templates, onPreviewLesson]);
+    handlePreviewSpecificLesson(first);
+  }, [templates, handlePreviewSpecificLesson]);
 
   return (
     <div className="space-y-4 rounded-3xl bg-slate-950 p-2 sm:p-4" dir="rtl">
@@ -163,6 +173,7 @@ export default function WritingAdminTab({
         embedded
         webhookUrl="/api/writing"
         onBackToWhiteboard={handleOpenPreview}
+        onPreviewLesson={handlePreviewSpecificLesson}
         templates={templates}
         onUpdateTemplates={handleUpdateTemplates}
         boardStyle={boardStyle}
