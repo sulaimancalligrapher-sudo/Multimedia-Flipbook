@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   Activity,
@@ -6,6 +6,7 @@ import {
   BookOpen,
   BookPlus,
   Check,
+  ClipboardCheck,
   Copy,
   Crosshair,
   Database,
@@ -107,6 +108,8 @@ import TelegramAdminTab from './TelegramAdminTab';
 import VideoLessonsAdminTab from './VideoLessonsAdminTab';
 import WritingAdminTab from './WritingAdminTab';
 
+const MarkingAdminTab = lazy(() => import('./MarkingAdminTab'));
+
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
 
 function readHotspotsDraft(bookId: string): HotspotItem[] | null {
@@ -169,7 +172,7 @@ interface AdminWorkspaceProps {
   onNavigateLibrary: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'telegram' | 'ai' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'telegram' | 'ai' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -1193,6 +1196,18 @@ export default function AdminWorkspace({
             >
               <PenTool className="w-3.5 h-3.5" />
               <span>الكتابة AR</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('marking'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'marking'
+                  ? 'border-emerald-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              <span>التصحيح والمتابعة</span>
             </button>
             <button
               type="button"
@@ -2332,6 +2347,28 @@ export default function AdminWorkspace({
               })
             }
           />
+        )}
+
+        {/* TAB: MARKING & CORRECTION (تصحيح_الواجبات / فيديو_التصحيح) */}
+        {tab === 'marking' && adminToken && (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                جاري تحميل منصة التصحيح والمتابعة...
+              </div>
+            }
+          >
+            <MarkingAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              videoLessons={videoLessons}
+              writingSubjects={writingSubjects}
+              pronunciationSubjects={pronunciationSubjects}
+              courseSchedule={courseSchedule}
+              platformTitle={siteSettings.siteTitle}
+              homeLogoUrl={siteSettings.logoUrl}
+            />
+          </Suspense>
         )}
 
         {/* TAB: TELEGRAM BOT & NOTIFICATIONS */}

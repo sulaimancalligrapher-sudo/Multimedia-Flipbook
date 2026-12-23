@@ -5,6 +5,7 @@ import {
 } from './_aiUsage.js';
 import { handleCatchRequest } from './_catch.js';
 import { handleDictationRequest } from './_dictation.js';
+import { handleMarkingRequest } from './_marking.js';
 import { handleMatchingRequest } from './_matching.js';
 import { handlePronunciationRequest } from './_pronunciation.js';
 import { handleScheduleRequest } from './_schedule.js';
@@ -93,6 +94,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'dictation') {
     await handleDictationRequest(req, res);
+    return;
+  }
+  if (route === 'marking') {
+    await handleMarkingRequest(req, res);
     return;
   }
   if (route === 'pronunciation') {
