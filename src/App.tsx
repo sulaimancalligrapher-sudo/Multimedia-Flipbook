@@ -174,6 +174,8 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const renderingQueueRef = useRef<Set<number>>(new Set());
+  const renderedPagesRef = useRef<Record<number, string>>({});
+  const loadingBookIdRef = useRef<string | null>(null);
   const sampleAudioUrlsRef = useRef<{ warm: string; cadence: string } | null>(null);
   const indexPopoverRef = useRef<HTMLDivElement | null>(null);
   const settingsLoadedRef = useRef<boolean>(false);
@@ -285,6 +287,9 @@ export default function App() {
   }, []);
 
   const loadSampleBook = useCallback(async () => {
+    const sampleId = 'sample-arabic-calligraphy-book';
+    if (loadingBookIdRef.current === sampleId) return;
+    loadingBookIdRef.current = sampleId;
     setLoadError(null);
     setLoadingStatus('جارٍ تحميل الكتاب التعليمي التفاعلي...');
     try {
@@ -296,6 +301,7 @@ export default function App() {
       }
       const bytes = await generateSamplePdfBytes();
       const loaded = await loadPdfFromBytes(bytes);
+      renderedPagesRef.current = {};
       setRenderedPages({});
       renderingQueueRef.current.clear();
       setPdfDoc(loaded.doc);
@@ -311,11 +317,16 @@ export default function App() {
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'تعذر تجهيز الكتاب');
     } finally {
+      if (loadingBookIdRef.current === sampleId) {
+        loadingBookIdRef.current = null;
+      }
       setLoadingStatus('');
     }
   }, []);
 
   const loadRemoteBookFromSheets = useCallback(async (bookId: string, initialPage?: number | null) => {
+    if (loadingBookIdRef.current === bookId) return;
+    loadingBookIdRef.current = bookId;
     setLoadError(null);
     setLoadingStatus('جارٍ جلب بيانات الكتاب...');
     try {
@@ -337,6 +348,7 @@ export default function App() {
       }
       const buf = await pdfResp.arrayBuffer();
       const loaded = await loadPdfFromBytes(new Uint8Array(buf));
+      renderedPagesRef.current = {};
       setRenderedPages({});
       renderingQueueRef.current.clear();
       setPdfDoc(loaded.doc);
@@ -355,6 +367,9 @@ export default function App() {
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'تعذر فتح الكتاب');
     } finally {
+      if (loadingBookIdRef.current === bookId) {
+        loadingBookIdRef.current = null;
+      }
       setLoadingStatus('');
     }
   }, []);
@@ -451,6 +466,9 @@ export default function App() {
     setConfig(null);
     setPdfDoc(null);
     setNumPages(0);
+    renderedPagesRef.current = {};
+    renderingQueueRef.current.clear();
+    loadingBookIdRef.current = null;
     setRenderedPages({});
     setIsFullscreen(false);
     navigate('/');
@@ -553,25 +571,21 @@ export default function App() {
 
       // Reader route (/read?book=...) for logged-in subscriber OR admin preview
       if (route.view === 'reader' && route.bookId === 'sample-arabic-calligraphy-book') {
-        if (config?.id !== 'sample-arabic-calligraphy-book') {
+        if (
+          config?.id !== 'sample-arabic-calligraphy-book' &&
+          loadingBookIdRef.current !== 'sample-arabic-calligraphy-book'
+        ) {
           await loadSampleBook();
         }
         return;
       }
 
       if (route.view === 'reader' && route.bookId) {
-        if (config?.id !== route.bookId) {
+        if (config?.id !== route.bookId && loadingBookIdRef.current !== route.bookId) {
           await loadRemoteBookFromSheets(route.bookId, route.page);
         } else if (route.page && route.page >= 1 && numPages > 0) {
           setCurrentPage(Math.min(route.page, numPages));
         }
-        void fetchVideoLessons()
-          .then((videoRes) => {
-            if (active && videoRes.success) setVideoLessons(videoRes.lessons);
-          })
-          .catch(() => {
-            // ignore
-          });
         return;
       }
     }
@@ -694,24 +708,25 @@ export default function App() {
     if (!pdfDoc || numPages === 0 || !showingBookReader) return;
 
     let cancelled = false;
+    // Render only a sliding window around currentPage so page flips stay instant and main thread stays free
     const priorityOrder: number[] = [];
     for (let offset = 0; offset <= 3; offset++) {
       if (currentPage + offset <= numPages) priorityOrder.push(currentPage + offset);
       if (offset > 0 && currentPage - offset >= 1) priorityOrder.push(currentPage - offset);
     }
-    for (let p = 1; p <= numPages; p++) {
-      if (!priorityOrder.includes(p)) priorityOrder.push(p);
-    }
 
-    const renderMissing = async () => {
+    const renderWindow = async () => {
       for (const pageNum of priorityOrder) {
         if (cancelled) return;
-        if (renderedPages[pageNum] || renderingQueueRef.current.has(pageNum)) continue;
+        if (renderedPagesRef.current[pageNum] || renderingQueueRef.current.has(pageNum)) continue;
         renderingQueueRef.current.add(pageNum);
         try {
           const dataUrl = await renderPdfPageToImage(pdfDoc, pageNum, 960);
           if (!cancelled) {
-            setRenderedPages((prev) => ({ ...prev, [pageNum]: dataUrl }));
+            renderedPagesRef.current[pageNum] = dataUrl;
+            setRenderedPages((prev) =>
+              prev[pageNum] ? prev : { ...prev, [pageNum]: dataUrl }
+            );
           }
         } catch {
           // skip
@@ -721,11 +736,11 @@ export default function App() {
       }
     };
 
-    void renderMissing();
+    void renderWindow();
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, numPages, currentPage, showingBookReader, renderedPages]);
+  }, [pdfDoc, numPages, currentPage, showingBookReader]);
 
   const hotspotCountsByPage = useMemo(() => {
     const map: Record<number, number> = {};

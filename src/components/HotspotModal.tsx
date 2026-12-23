@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Calendar,
@@ -34,17 +34,27 @@ import type {
 } from '../types/flipbook';
 import { evaluateHotspotScheduleAccess } from '../utils/courseSchedule';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
-import CatchArena from './CatchArena';
-import DictationArena from './DictationArena';
-import InteractiveVideoPlayer from './InteractiveVideoPlayer';
 import Model3DViewer, {
   type Model3DLoadingState,
   type Model3DViewerHandle,
 } from './Model3DViewer';
-import PronunciationArena from './PronunciationArena';
 import ResilientImage from './ResilientImage';
 import WordMatchingArena from './WordMatchingArena';
-import WritingArena from './WritingArena';
+
+const CatchArena = lazy(() => import('./CatchArena'));
+const DictationArena = lazy(() => import('./DictationArena'));
+const InteractiveVideoPlayer = lazy(() => import('./InteractiveVideoPlayer'));
+const PronunciationArena = lazy(() => import('./PronunciationArena'));
+const WritingArena = lazy(() => import('./WritingArena'));
+
+function ExerciseLazyFallback({ label = 'جارٍ تحميل التمرين...' }: { label?: string }) {
+  return (
+    <div className="h-full min-h-[260px] flex flex-col items-center justify-center gap-3 p-6 text-slate-600">
+      <div className="w-9 h-9 rounded-full border-3 border-slate-200 border-t-sky-600 animate-spin" />
+      <p className="text-xs sm:text-sm font-bold text-slate-700">{label}</p>
+    </div>
+  );
+}
 
 interface HotspotModalProps {
   hotspot: HotspotItem | null;
@@ -503,13 +513,15 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedVideoLesson ? (
-              <InteractiveVideoPlayer
-                lesson={matchedVideoLesson}
-                subscriber={effectiveSubscriber}
-                subscriberToken={effectiveSubscriberToken}
-                adminToken={adminToken}
-                mode={playerMode}
-              />
+              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل مشغل الفيديو التفاعلي..." />}>
+                <InteractiveVideoPlayer
+                  lesson={matchedVideoLesson}
+                  subscriber={effectiveSubscriber}
+                  subscriberToken={effectiveSubscriberToken}
+                  adminToken={adminToken}
+                  mode={playerMode}
+                />
+              </Suspense>
             ) : (
               <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
                 <MonitorPlay className="w-10 h-10 text-slate-300" />
@@ -621,13 +633,15 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedDictationEntry ? (
-              <DictationArena
-                subject={matchedDictationEntry.subject}
-                exercise={matchedDictationEntry.exercise}
-                subscriber={effectiveSubscriber}
-                subscriberToken={effectiveSubscriberToken}
-                adminToken={adminToken}
-              />
+              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل تمرين الإملاء..." />}>
+                <DictationArena
+                  subject={matchedDictationEntry.subject}
+                  exercise={matchedDictationEntry.exercise}
+                  subscriber={effectiveSubscriber}
+                  subscriberToken={effectiveSubscriberToken}
+                  adminToken={adminToken}
+                />
+              </Suspense>
             ) : (
               <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
                 <Keyboard className="w-10 h-10 text-slate-300" />
@@ -679,13 +693,15 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedPronunciationEntry ? (
-              <PronunciationArena
-                subject={matchedPronunciationEntry.subject}
-                card={matchedPronunciationEntry.card}
-                subscriber={effectiveSubscriber}
-                subscriberToken={effectiveSubscriberToken}
-                adminToken={adminToken}
-              />
+              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل بطاقة النطق..." />}>
+                <PronunciationArena
+                  subject={matchedPronunciationEntry.subject}
+                  card={matchedPronunciationEntry.card}
+                  subscriber={effectiveSubscriber}
+                  subscriberToken={effectiveSubscriberToken}
+                  adminToken={adminToken}
+                />
+              </Suspense>
             ) : (
               <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
                 <Mic className="w-10 h-10 text-slate-300" />
@@ -737,13 +753,15 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 bg-slate-50">
             {matchedCatchEntry ? (
-              <CatchArena
-                subject={matchedCatchEntry.subject}
-                exercise={matchedCatchEntry.exercise}
-                subscriber={effectiveSubscriber}
-                subscriberToken={effectiveSubscriberToken}
-                isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
-              />
+              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل تحدي الصيد AR..." />}>
+                <CatchArena
+                  subject={matchedCatchEntry.subject}
+                  exercise={matchedCatchEntry.exercise}
+                  subscriber={effectiveSubscriber}
+                  subscriberToken={effectiveSubscriberToken}
+                  isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
+                />
+              </Suspense>
             ) : (
               <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
                 <Crosshair className="w-10 h-10 text-slate-300" />
@@ -795,13 +813,15 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 bg-slate-50">
             {matchedWritingEntry ? (
-              <WritingArena
-                subject={matchedWritingEntry.subject}
-                lesson={matchedWritingEntry.lesson}
-                subscriber={effectiveSubscriber}
-                subscriberToken={effectiveSubscriberToken}
-                isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
-              />
+              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل لوحة الكتابة AR..." />}>
+                <WritingArena
+                  subject={matchedWritingEntry.subject}
+                  lesson={matchedWritingEntry.lesson}
+                  subscriber={effectiveSubscriber}
+                  subscriberToken={effectiveSubscriberToken}
+                  isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
+                />
+              </Suspense>
             ) : (
               <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
                 <PenTool className="w-10 h-10 text-slate-300" />

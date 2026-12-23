@@ -72,6 +72,7 @@ import {
   Camera,
   Share2,
   Target,
+  Eye,
 } from 'lucide-react';
 
 interface CatchAdminManagerProps {
@@ -84,6 +85,7 @@ interface CatchAdminManagerProps {
   arIntroReward?: ARRewardTier;
   onUpdateArIntroReward?: (intro: ARRewardTier) => boolean | void;
   onPreviewArReward?: (tier: ARRewardTier) => void;
+  onPreviewExercise?: (subject: CatchLessonSubject, exercise: CatchExercise) => void;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -109,6 +111,7 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
   arIntroReward = getDefaultCatchARIntroReward(),
   onUpdateArIntroReward = () => {},
   onPreviewArReward,
+  onPreviewExercise,
 }) => {
   const [subTab, setSubTab] = useState<'list' | 'add' | 'ar_rewards'>('list');
 
@@ -1160,6 +1163,16 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {onPreviewExercise && (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewExercise(subj, ex)}
+                              className="p-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl transition-colors cursor-pointer"
+                              title="معاينة التمرين"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleStartEdit(subj, ex)}

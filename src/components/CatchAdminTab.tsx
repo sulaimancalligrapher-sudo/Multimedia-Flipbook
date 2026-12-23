@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type {
   CatchExercise,
   CatchLessonSubject,
@@ -99,28 +99,6 @@ export default function CatchAdminTab({
 
   return (
     <div className="space-y-4 rounded-3xl bg-slate-950 p-2 sm:p-4" dir="rtl">
-      {/* Quick Per-Exercise Preview Bar */}
-      {subjects.some((s) => s.exercises.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 px-3 py-2.5">
-          <span className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
-            <Eye className="h-4 w-4" />
-            معاينة سريعة للتمارين:
-          </span>
-          {subjects.flatMap((subj) =>
-            subj.exercises.map((ex) => (
-              <button
-                key={`${subj.id}-${ex.exerciseNumber}`}
-                type="button"
-                onClick={() => openPreview(subj, ex)}
-                className="cursor-pointer rounded-xl border border-emerald-500/30 bg-emerald-600/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500 hover:text-slate-950"
-              >
-                {subj.subjectName} #{ex.exerciseNumber}
-              </button>
-            ))
-          )}
-        </div>
-      )}
-
       <CatchAdminManager
         subjects={bridgeSubjects}
         onUpdateSubjects={handleUpdateSubjects}
@@ -142,6 +120,15 @@ export default function CatchAdminTab({
         onPreviewArReward={() => {
           const firstSubj = subjects.find((s) => s.exercises.length > 0);
           if (firstSubj) openPreview(firstSubj, firstSubj.exercises[0]);
+        }}
+        onPreviewExercise={(bridgeSubj, bridgeEx) => {
+          const convertedSubj = subjectsToApp([bridgeSubj])[0];
+          if (!convertedSubj) return;
+          const convertedEx =
+            convertedSubj.exercises.find(
+              (item) => Number(item.exerciseNumber) === Number(bridgeEx.exerciseNumber)
+            ) || convertedSubj.exercises[0];
+          if (convertedEx) openPreview(convertedSubj, convertedEx);
         }}
       />
 

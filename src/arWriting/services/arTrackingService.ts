@@ -86,6 +86,7 @@ class ARTrackingService {
   }> = new Map();
   private missedHandFrames: number = 0;
   private readonly MAX_MISSED_HAND_FRAMES = 5;
+  private lastHandSeenAt: number = 0;
   private pendingPinchStartAnchor: { x: number; y: number } | null = null;
 
   public setMirrored(mirrored: boolean) {
@@ -174,6 +175,7 @@ class ARTrackingService {
         await this.ensureScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js');
         if ((window as any).Hands && !this.handsInstance) {
           const isMobile = this.isMobileDevice();
+          const isPhone = isPhoneDevice();
           const HandsClass = (window as any).Hands;
           const instance = new HandsClass({
             locateFile: (file: string) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
@@ -181,8 +183,8 @@ class ARTrackingService {
           instance.setOptions({
             maxNumHands: this.maxHands,
             modelComplexity: isMobile ? 0 : 1,
-            minDetectionConfidence: 0.7,
-            minTrackingConfidence: 0.68
+            minDetectionConfidence: isPhone ? 0.5 : isMobile ? 0.55 : 0.68,
+            minTrackingConfidence: isPhone ? 0.45 : isMobile ? 0.5 : 0.62
           });
           instance.onResults(this.onHandsResults.bind(this));
           this.handsInstance = instance;
@@ -231,18 +233,22 @@ class ARTrackingService {
   }
 
   /**
-   * Produces a downscaled 416px-wide frame on mobile/tablet so MediaPipe WebGL uploads
-   * significantly fewer pixels while keeping faces crisp enough at normal desk distance.
+   * Produces a balanced downscaled frame on phone (480px) and tablet (576px) so MediaPipe
+   * stays smooth while keeping fingers crisp enough for reliable detection at normal distance.
    */
   private getInferenceSource(video: HTMLVideoElement, isMobile: boolean): HTMLVideoElement | HTMLCanvasElement {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
-    if (!isMobile || vw <= 0 || vh <= 0 || vw <= 440) {
+    if (!isMobile || vw <= 0 || vh <= 0) {
       return video;
     }
 
-    const targetW = 416;
-    const targetH = Math.max(234, Math.round((vh / vw) * targetW));
+    const isPhone = isPhoneDevice();
+    const targetW = isPhone ? 480 : 576;
+    if (vw <= targetW + 24) {
+      return video;
+    }
+    const targetH = Math.max(240, Math.round((vh / vw) * targetW));
 
     if (!this.inferCanvas) {
       this.inferCanvas = document.createElement('canvas');
@@ -281,14 +287,15 @@ class ARTrackingService {
     try {
       let stream: MediaStream | null = null;
       const isMobile = this.isMobileDevice();
+      const isPhone = isPhoneDevice();
 
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: this.facingMode,
-            width: { ideal: isMobile ? 640 : 1280 },
-            height: { ideal: isMobile ? 480 : 720 },
-            frameRate: { ideal: isMobile ? 24 : 30, max: 30 }
+            width: { ideal: isPhone ? 640 : isMobile ? 960 : 1280 },
+            height: { ideal: isPhone ? 480 : isMobile ? 720 : 720 },
+            frameRate: { ideal: isPhone ? 24 : 30, max: 30 }
           },
           audio: false
         });
@@ -342,8 +349,14 @@ class ARTrackingService {
       const video = this.videoElement;
       if (!this.isModelBusy && video.readyState >= 2 && video.videoWidth > 0) {
         const isMobile = this.isMobileDevice();
-        const handInterval = isMobile ? 45 : 30;
-        const faceInterval = isMobile ? 200 : 85;
+        const isPhone = isPhoneDevice();
+        const handInterval = isMobile ? 33 : 28;
+        const handRecentlyActive = this.lastHandSeenAt > 0 && timestamp - this.lastHandSeenAt < 1200;
+        const faceInterval = isPhone
+          ? handRecentlyActive ? 450 : 340
+          : isMobile
+            ? handRecentlyActive ? 320 : 240
+            : 85;
 
         const handsDue =
           this.trackHands &&
@@ -355,8 +368,7 @@ class ARTrackingService {
           Boolean(this.faceMeshInstance) &&
           timestamp - lastFaceProcess >= faceInterval;
 
-        // Fair turn-taking: run at most ONE model per frame so Hands and FaceMesh never collide
-        // and guarantee FaceMesh gets its periodic turn even when Hands is busy on mobile.
+        // Fair turn-taking with hand priority on mobile/tablet so FaceMesh never starves hand tracking
         const runFaceNow =
           faceDue && (!handsDue || lastTurn === 'hands' || lastFaceProcess === 0);
 
@@ -402,12 +414,16 @@ class ARTrackingService {
     const parsedHands: SingleHandData[] = [];
 
     const isPhone = isPhoneDevice();
+    const isMobile = this.isMobileDevice();
+    const minHandScore = isMobile ? 0.5 : 0.7;
+    const minPalmLength = isMobile ? 0.032 : 0.05;
+    const minKnuckleSpan = isMobile ? 0.01 : 0.015;
     let freshPinchAnchor: { x: number; y: number } | null = null;
 
     for (let hIdx = 0; hIdx < rawList.length; hIdx++) {
-      // 1. Per-hand classification confidence filter (reject phantom hands < 72%)
+      // 1. Per-hand classification confidence filter (relaxed on mobile/tablet for real-world lighting)
       const handednessInfo = results.multiHandedness?.[hIdx];
-      if (handednessInfo && typeof handednessInfo.score === 'number' && handednessInfo.score < 0.72) {
+      if (handednessInfo && typeof handednessInfo.score === 'number' && handednessInfo.score < minHandScore) {
         continue;
       }
 
@@ -420,10 +436,10 @@ class ARTrackingService {
       const indexMcp = rawLandmarks[5];
       const middleKnuckle = rawLandmarks[9];
 
-      // 2. Logical palm size filter (reject tiny noise blobs on face/shirt/background)
+      // 2. Logical palm size filter (allows slightly farther hands on phones/tablets)
       const palmLength = Math.hypot(middleKnuckle.x - wrist.x, middleKnuckle.y - wrist.y);
       const knuckleSpan = Math.hypot(middleKnuckle.x - indexMcp.x, middleKnuckle.y - indexMcp.y);
-      if (!isFinite(palmLength) || palmLength < 0.055 || palmLength > 0.65 || knuckleSpan < 0.015) {
+      if (!isFinite(palmLength) || palmLength < minPalmLength || palmLength > 0.75 || knuckleSpan < minKnuckleSpan) {
         continue;
       }
 
@@ -533,6 +549,7 @@ class ARTrackingService {
 
     // Valid hand(s) present -> reset missed frame counter & prune unused indices
     this.missedHandFrames = 0;
+    this.lastHandSeenAt = now;
     for (const key of Array.from(this.handPresenceMap.keys())) {
       if (key >= rawList.length) {
         this.handPresenceMap.delete(key);
