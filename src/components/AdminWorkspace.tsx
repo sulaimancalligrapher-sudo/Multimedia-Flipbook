@@ -170,6 +170,7 @@ interface AdminWorkspaceProps {
   onUpdateHotspots: (hotspots: HotspotItem[]) => void;
   onNavigateReader: (bookId?: string) => void;
   onNavigateLibrary: () => void;
+  onNavigateStandaloneMarking?: () => void;
 }
 
 type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'telegram' | 'ai' | 'display' | 'settings';
@@ -187,6 +188,7 @@ export default function AdminWorkspace({
   onUpdateHotspots,
   onNavigateReader,
   onNavigateLibrary,
+  onNavigateStandaloneMarking,
 }: AdminWorkspaceProps) {
   const [authStatus, setAuthStatus] = useState<AdminAuthStatus | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -2367,6 +2369,7 @@ export default function AdminWorkspace({
               courseSchedule={courseSchedule}
               platformTitle={siteSettings.siteTitle}
               homeLogoUrl={siteSettings.logoUrl}
+              onOpenStandalone={onNavigateStandaloneMarking}
             />
           </Suspense>
         )}

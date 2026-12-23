@@ -21,6 +21,7 @@ export interface MarkingAdminTabProps {
   courseSchedule: CourseScheduleData | null;
   platformTitle?: string;
   homeLogoUrl?: string;
+  onOpenStandalone?: () => void;
 }
 
 export default function MarkingAdminTab({
@@ -32,6 +33,7 @@ export default function MarkingAdminTab({
   courseSchedule,
   platformTitle,
   homeLogoUrl,
+  onOpenStandalone,
 }: MarkingAdminTabProps) {
   // Sync auth context immediately so initial fetches carry the admin JWT.
   setMarkingAuthContext({
@@ -94,6 +96,7 @@ export default function MarkingAdminTab({
         courseSchedule={normalizedSchedule}
         platformTitle={platformTitle}
         homeLogoUrl={homeLogoUrl}
+        onOpenStandalone={onOpenStandalone}
       />
     </div>
   );

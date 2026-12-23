@@ -4,6 +4,7 @@ import {
   handleEvaluateAudio,
 } from './_aiUsage.js';
 import { handleCatchRequest } from './_catch.js';
+import { handleCloudinaryDelete, handleCloudinaryResources } from './_cloudinary.js';
 import { handleDictationRequest } from './_dictation.js';
 import { handleMarkingRequest } from './_marking.js';
 import { handleMatchingRequest } from './_matching.js';
@@ -98,6 +99,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'marking') {
     await handleMarkingRequest(req, res);
+    return;
+  }
+  if (route === 'cloudinary/resources') {
+    await handleCloudinaryResources(req, res);
+    return;
+  }
+  if (route === 'cloudinary/delete') {
+    await handleCloudinaryDelete(req, res);
     return;
   }
   if (route === 'pronunciation') {

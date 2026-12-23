@@ -21,13 +21,15 @@ export function setMarkingAuthContext(ctx: MarkingAuthContext): void {
   markingAuth = { ...markingAuth, ...ctx };
 }
 
-function getAuthHeaders(includeJson = false): Record<string, string> {
+export function getMarkingAuthHeaders(includeJson = false): Record<string, string> {
   const headers: Record<string, string> = {};
   if (includeJson) headers['Content-Type'] = 'application/json';
   const token = markingAuth.adminToken || markingAuth.subscriberToken;
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 }
+
+const getAuthHeaders = getMarkingAuthHeaders;
 
 export async function fetchMarkingGet(
   action: string,

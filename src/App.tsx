@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   ArrowRight,
@@ -19,6 +19,8 @@ import LibraryView from './components/LibraryView';
 import ResilientImage from './components/ResilientImage';
 import SocialFooter from './components/SocialFooter';
 import SubscriberLoginView from './components/SubscriberLoginView';
+
+const StandaloneMarkingPage = lazy(() => import('./components/StandaloneMarkingPage'));
 import type {
   BookSummary,
   CourseScheduleData,
@@ -101,16 +103,30 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
 };
 
 function parseRouteFromLocation(): {
-  view: 'library' | 'reader' | 'admin';
+  view: 'library' | 'reader' | 'admin' | 'marking';
   bookId: string | null;
   page: number | null;
   lessonType: string | null;
   lessonId: string | null;
   subject: string | null;
   topic: string | null;
+  sub: string | null;
 } {
   const path = window.location.pathname.toLowerCase();
   const params = new URLSearchParams(window.location.search);
+  const rawPageParam = (params.get('page') || '').trim().toLowerCase();
+  if (rawPageParam === 'marking' || path.startsWith('/marking')) {
+    return {
+      view: 'marking',
+      bookId: null,
+      page: null,
+      lessonType: null,
+      lessonId: null,
+      subject: null,
+      topic: null,
+      sub: params.get('sub'),
+    };
+  }
   const bookParam = params.get('book');
   const rawPage = Number(params.get('page'));
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : null;
@@ -120,12 +136,12 @@ function parseRouteFromLocation(): {
   const topic = params.get('topic');
 
   if (path.startsWith('/admin') || params.get('admin') === '1') {
-    return { view: 'admin', bookId: bookParam, page, lessonType, lessonId, subject, topic };
+    return { view: 'admin', bookId: bookParam, page, lessonType, lessonId, subject, topic, sub: null };
   }
   if (path.startsWith('/read') || bookParam) {
-    return { view: 'reader', bookId: bookParam, page, lessonType, lessonId, subject, topic };
+    return { view: 'reader', bookId: bookParam, page, lessonType, lessonId, subject, topic, sub: null };
   }
-  return { view: 'library', bookId: null, page: null, lessonType: null, lessonId: null, subject: null, topic: null };
+  return { view: 'library', bookId: null, page: null, lessonType: null, lessonId: null, subject: null, topic: null, sub: null };
 }
 
 export default function App() {
@@ -786,6 +802,32 @@ export default function App() {
     setCurrentPage(1);
   };
 
+  // Standalone teacher marking portal route (?page=marking)
+  if (route.view === 'marking') {
+    return (
+      <Suspense
+        fallback={
+          <div dir="rtl" className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600">
+            جاري تحميل صفحة التصحيح المستقلة...
+          </div>
+        }
+      >
+        <StandaloneMarkingPage
+          adminToken={adminToken}
+          onSetAdminToken={setAdminToken}
+          initialSubmissionKey={route.sub || undefined}
+          platformTitle={siteSettings.siteTitle}
+          homeLogoUrl={siteSettings.logoUrl}
+          onBackToHome={() => navigate('/admin')}
+          videoLessons={videoLessons}
+          writingSubjects={writingSubjects}
+          pronunciationSubjects={pronunciationSubjects}
+          courseSchedule={courseSchedule}
+        />
+      </Suspense>
+    );
+  }
+
   // Admin panel route
   if (route.view === 'admin') {
     return (
@@ -812,6 +854,7 @@ export default function App() {
           }
         }}
         onNavigateLibrary={() => navigate('/')}
+        onNavigateStandaloneMarking={() => navigate('/?page=marking')}
       />
     );
   }

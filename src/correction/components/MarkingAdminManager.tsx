@@ -62,6 +62,7 @@ interface MarkingAdminManagerProps {
   platformTitle?: string;
   homeLogoUrl?: string;
   quickWorkspaceOnly?: boolean;
+  onOpenStandalone?: () => void;
 }
 
 export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
@@ -74,6 +75,7 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
   platformTitle,
   homeLogoUrl,
   quickWorkspaceOnly = false,
+  onOpenStandalone,
 }) => {
   const [subTab, setSubTab] = useState<'workspace' | 'settings' | 'media'>('workspace');
   const [config, setConfig] = useState<MarkingConfig>(() => getLocalMarkingConfig());
@@ -446,7 +448,7 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
               <span>رابط صفحة التصحيح المستقلة للمعلمين (?page=marking)</span>
             </div>
             <div className="text-[11px] text-slate-500 font-semibold">
-              يفتح صفحة مستقلة تماماً ومحمية ببيانات دخول المعلم من ورقة «الرئيسية» (الأعمدة D:F).
+              يفتح صفحة تصحيح مستقلة ومحمية برمز دخول المشرف. أما إعدادات التخزين السحابي (Google Drive و Cloudinary) والعلامة المائية والنصوص والاستيكرات وتيليغرام فتجدها في زر «الإعدادات والنصوص والاستيكرات» أعلاه.
             </div>
             <div
               dir="ltr"
@@ -473,7 +475,11 @@ export const MarkingAdminManager: React.FC<MarkingAdminManagerProps> = ({
             <button
               type="button"
               onClick={() => {
-                window.location.href = shareUrl;
+                if (onOpenStandalone) {
+                  onOpenStandalone();
+                } else {
+                  window.location.href = shareUrl;
+                }
               }}
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >

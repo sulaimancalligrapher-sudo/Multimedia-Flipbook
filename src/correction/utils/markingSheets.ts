@@ -13,7 +13,7 @@ import {
 import { DrawingTemplate } from '../../arWriting/types/drawing';
 import { VideoLesson } from '../bridge/types';
 import { CourseClassroom, CourseProgram } from '../bridge/types';
-import { DEFAULT_WEBHOOK_URL, callGoogleSheetsPost, fetchMarkingGet } from '../bridge/markingApi';
+import { DEFAULT_WEBHOOK_URL, callGoogleSheetsPost, fetchMarkingGet, getMarkingAuthHeaders } from '../bridge/markingApi';
 import { getDirectImageUrl } from './mediaUrl';
 import { DEFAULT_WATERMARK_SETTINGS } from './markingCanvasUtils';
 
@@ -1212,7 +1212,7 @@ export async function fetchCloudinaryLibraryResources(params?: {
   try {
     const res = await fetch('/api/cloudinary/resources', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getMarkingAuthHeaders(true),
       body: JSON.stringify({
         cloudName: params?.cloudName || '',
       }),
@@ -1244,7 +1244,7 @@ export async function deleteCloudinaryLibraryResource(params: {
   try {
     const res = await fetch('/api/cloudinary/delete', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getMarkingAuthHeaders(true),
       body: JSON.stringify(params),
     });
     const data = await res.json().catch(() => null);

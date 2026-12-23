@@ -369,11 +369,11 @@ export const MarkingMediaLibrary: React.FC<MarkingMediaLibraryProps> = ({
           <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-950 text-[11px] font-bold flex items-start gap-2">
             <Cloud className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
             <div>
-              تُعرض هنا روابط Cloudinary المحفوظة في الشيت ويمكن إزالة ارتباطها من الشيت مباشرة. للحذف الدائم من خادم Cloudinary نفسه، أضف{' '}
+              <strong>معلومة اختيارية (خاصة بـ Cloudinary فقط):</strong> إذا كنت تخزّن ملفاتك على Google Drive فيمكنك تجاهل هذه الملاحظة تماماً. أما إذا فعّلت Cloudinary من تبويب «الإعدادات والنصوص والاستيكرات»، فستظهر الروابط هنا ويمكن إزالتها من الشيت، وللحذف الدائم من خادم Cloudinary نفسه أضف مفاتيح{' '}
               <span dir="ltr" className="font-mono bg-white px-1.5 py-0.5 rounded border border-sky-200">
                 CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET
               </span>{' '}
-              في إعدادات الأسرار (.env) للخادم.
+              في إعدادات الخادم (.env).
             </div>
           </div>
         )}
