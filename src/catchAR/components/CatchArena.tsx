@@ -20,6 +20,7 @@ import {
   getDirectImageUrl,
 } from '../utils/matchingMedia';
 import { getAlternativeAudioUrls } from '../utils/mediaUrl';
+import { parseCatchSettingsString } from '../utils/catchArRewards';
 import {
   DictationTile,
   detectDictationType,
@@ -308,15 +309,30 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
   }>({ handsCount: 0, isPinching: false, faceDetected: false, fps: 0 });
   const [activePreviewReward, setActivePreviewReward] = useState<ARRewardTier | null>(null);
 
+  const isArHiddenForExercise = useMemo(
+    () =>
+      Boolean(activeExercise?.hideAr) ||
+      parseCatchSettingsString(activeExercise?.settingsString).hideAr,
+    [activeExercise?.hideAr, activeExercise?.settingsString]
+  );
+  const effectiveCameraEnabled = !isArHiddenForExercise && isCameraEnabled;
+
   useEffect(() => {
-    if (previewRewardRequest) {
+    if (isArHiddenForExercise) {
+      setIsArSettingsOpen(false);
+      arTrackingService.stop();
+    }
+  }, [isArHiddenForExercise]);
+
+  useEffect(() => {
+    if (previewRewardRequest && !isArHiddenForExercise) {
       setIsCameraEnabled(true);
       setFacingMode('user');
       setIsMirrored(true);
       setShowCrownPref(true);
       setActivePreviewReward(previewRewardRequest.tier);
     }
-  }, [previewRewardRequest]);
+  }, [previewRewardRequest, isArHiddenForExercise]);
 
   // Mobile/Tablet landscape auto-fullscreen + collapsible toolbar & clean unmount stop of AR tracking
   useEffect(() => {
@@ -1271,7 +1287,7 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
   }, [activePreviewReward, isCompleted, finalScore, arRewards, arIntroReward]);
 
   const showCrownOverlay = Boolean(
-    isCameraEnabled &&
+    effectiveCameraEnabled &&
       showCrownPref &&
       (activePreviewReward || isCompleted || (arIntroReward && arIntroReward.enabled)) &&
       earnedRewardTier
@@ -1413,25 +1429,27 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
 
           {/* Center / End Controls: AR Mode + Settings + Motion + Hand Status + Admin + Fullscreen */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Toggle AR Camera vs Dark Backdrop */}
-            <button
-              type="button"
-              onClick={() => setIsCameraEnabled((prev) => !prev)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                isCameraEnabled
-                  ? 'bg-sky-500 text-slate-950 border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                  : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 border-slate-700'
-              }`}
-              title={isCameraEnabled ? tr('catch_camera_on', 'كاميرا AR مفعلة') : tr('catch_touch_mode', 'وضع اللمس والفأرة')}
-            >
-              {isCameraEnabled ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
-              <span className="hidden md:inline">
-                {isCameraEnabled ? tr('catch_ar_on_short', 'كاميرا AR') : tr('catch_ar_off_short', 'خلفية داكنة')}
-              </span>
-            </button>
+            {/* Toggle AR Camera vs Dark Backdrop (hidden when admin disables AR for this exercise) */}
+            {!isArHiddenForExercise && (
+              <button
+                type="button"
+                onClick={() => setIsCameraEnabled((prev) => !prev)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  effectiveCameraEnabled
+                    ? 'bg-sky-500 text-slate-950 border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                    : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 border-slate-700'
+                }`}
+                title={effectiveCameraEnabled ? tr('catch_camera_on', 'كاميرا AR مفعلة') : tr('catch_touch_mode', 'وضع اللمس والفأرة')}
+              >
+                {effectiveCameraEnabled ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
+                <span className="hidden md:inline">
+                  {effectiveCameraEnabled ? tr('catch_ar_on_short', 'كاميرا AR') : tr('catch_ar_off_short', 'خلفية داكنة')}
+                </span>
+              </button>
+            )}
 
             {/* AR Settings Popover Trigger (shows active catch mode pill on larger screens) */}
-            {isCameraEnabled && (
+            {effectiveCameraEnabled && (
               <button
                 type="button"
                 onClick={() => setIsArSettingsOpen((prev) => !prev)}
@@ -1478,7 +1496,7 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
             </button>
 
             {/* Hand Tracking Live Status Indicator */}
-            {isCameraEnabled && (
+            {effectiveCameraEnabled && (
               <div
                 className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${
                   arStatus.handsCount > 0
@@ -1528,7 +1546,7 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
         </div>
 
         {/* AR Settings Popover Dropdown */}
-        {isArSettingsOpen && isCameraEnabled && (
+        {isArSettingsOpen && effectiveCameraEnabled && (
           <div className="absolute top-full left-2 sm:left-6 mt-1.5 w-[min(92vw,340px)] bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-2xl shadow-2xl p-3.5 z-50 space-y-3 text-xs animate-in fade-in slide-in-from-top-1 duration-150">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="font-extrabold text-sky-300 flex items-center gap-1.5">
@@ -1696,7 +1714,7 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
           }`}
         >
           {/* Ambient Non-Camera Backdrop (when AR Camera is toggled OFF) */}
-          {!isCameraEnabled && (
+          {!effectiveCameraEnabled && (
             <div className="absolute inset-0 bg-linear-to-br from-slate-950 via-sky-950 to-slate-900 pointer-events-none z-0">
               <div className="absolute top-10 right-10 w-64 h-64 rounded-full bg-sky-500/15 blur-3xl" />
               <div className="absolute bottom-10 left-10 w-72 h-72 rounded-full bg-cyan-500/15 blur-3xl" />
@@ -1705,7 +1723,7 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
 
           {/* Layer 0: Live AR Camera + Hand Skeleton + Royal Crown */}
           <ARCameraOverlay
-            isARMode={isCameraEnabled}
+            isARMode={effectiveCameraEnabled}
             trackingMode={trackingMode}
             showCrown={showCrownOverlay}
             activeReward={earnedRewardTier}
@@ -2449,7 +2467,7 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
           {/* ============================================================ */}
           {/* LAYER 5: 60FPS AR HAND CURSOR & DWELL PROGRESS RING          */}
           {/* ============================================================ */}
-          {isCameraEnabled && (
+          {effectiveCameraEnabled && (
             <>
               <div
                 ref={arCursorDomRef}

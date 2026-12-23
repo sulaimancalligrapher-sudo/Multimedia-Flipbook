@@ -61,9 +61,10 @@ export default function WritingArena({
   const [selectedTemplate, setSelectedTemplate] = useState<DrawingTemplate | null>(() =>
     lessonToTemplate(subject.subjectName, lesson)
   );
-  const [boardStyle, setBoardStyle] = useState<BoardStyle>(
-    (initialPrefs.defaultBoardStyle as BoardStyle) || 'grid'
-  );
+  const [boardStyle, setBoardStyle] = useState<BoardStyle>(() => {
+    const preferred = (initialPrefs.defaultBoardStyle as BoardStyle) || 'grid';
+    return lesson.hideAr && preferred === 'ar_camera' ? 'grid' : preferred;
+  });
   const [guideColor, setGuideColor] = useState<GuideColor>(
     (initialPrefs.defaultGuideColor as GuideColor) || 'yellow'
   );

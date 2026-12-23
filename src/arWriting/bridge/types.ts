@@ -70,6 +70,7 @@ export function lessonToTemplate(topic: string, lesson: WritingLesson): DrawingT
     difficulty: mapDifficultyFromApp(lesson.difficultyLevel),
     hideDots: Boolean(lesson.hideDots),
     hideImage: Boolean(lesson.hideImage),
+    hideAr: Boolean(lesson.hideAr),
     allowRetry: lesson.allowRetry !== false,
     maxRetries:
       typeof lesson.maxRetries === 'number'
@@ -97,6 +98,7 @@ export function templateToLesson(tpl: DrawingTemplate, fallbackNumber = 1): Writ
     difficultyLevel: mapDifficultyToApp(tpl.difficulty),
     hideDots: Boolean(tpl.hideDots),
     hideImage: Boolean(tpl.hideImage),
+    hideAr: Boolean(tpl.hideAr),
     strokeSteps: steps.length > 0 ? JSON.stringify(steps) : tpl.stepsData || '',
     steps,
     allowRetry: tpl.allowRetry !== false && tpl.maxRetries !== 0,

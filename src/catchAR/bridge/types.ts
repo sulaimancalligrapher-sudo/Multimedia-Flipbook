@@ -4,6 +4,7 @@ import type {
   CatchHistoryItem as FlipbookCatchHistoryItem,
   CatchLessonSubject as FlipbookCatchLessonSubject,
 } from '../../types/flipbook';
+import { formatCatchSettingsString, parseCatchSettingsString } from '../utils/catchArRewards';
 
 export type DifficultyLevel = 'easy' | 'normal' | 'strict' | 'medium' | 'hard';
 export type DictationQuestionType =
@@ -54,6 +55,7 @@ export interface CatchExercise {
   correctAnswer: string;
   settingsString?: string;
   lockOnMistake?: boolean;
+  hideAr?: boolean;
   allowRetry?: boolean;
   maxRetries?: number;
 }
@@ -103,6 +105,7 @@ export function subjectsFromApp(subjects: FlipbookCatchLessonSubject[]): CatchLe
       correctAnswer: ex.targetText || '',
       settingsString: ex.settingsString,
       lockOnMistake: Boolean(ex.lockOnMistake),
+      hideAr: Boolean(ex.hideAr) || parseCatchSettingsString(ex.settingsString).hideAr,
       allowRetry: ex.allowRetry !== false && ex.maxRetries !== 0,
       maxRetries:
         typeof ex.maxRetries === 'number'
@@ -118,22 +121,36 @@ export function subjectsToApp(subjects: CatchLessonSubject[]): FlipbookCatchLess
   return subjects.map((s) => ({
     id: s.id,
     subjectName: s.subjectName,
-    exercises: (s.exercises || []).map((ex) => ({
-      id: ex.id,
-      exerciseNumber: ex.exerciseNumber,
-      questionText: ex.questionText || '',
-      scrambledPool: ex.scrambledPool || '',
-      targetText: ex.correctAnswer || '',
-      settingsString: ex.settingsString,
-      lockOnMistake: Boolean(ex.lockOnMistake),
-      allowRetry: ex.allowRetry !== false && ex.maxRetries !== 0,
-      maxRetries:
+    exercises: (s.exercises || []).map((ex) => {
+      const hideAr = Boolean(ex.hideAr) || parseCatchSettingsString(ex.settingsString).hideAr;
+      const allowRetry = ex.allowRetry !== false && ex.maxRetries !== 0;
+      const maxRetries =
         typeof ex.maxRetries === 'number'
           ? ex.maxRetries
           : ex.allowRetry === false
             ? 0
-            : -1,
-    })),
+            : -1;
+      const settingsString =
+        ex.settingsString ||
+        formatCatchSettingsString({
+          lockOnMistake: Boolean(ex.lockOnMistake),
+          hideAr,
+          allowRetry,
+          maxRetries,
+        });
+      return {
+        id: ex.id,
+        exerciseNumber: ex.exerciseNumber,
+        questionText: ex.questionText || '',
+        scrambledPool: ex.scrambledPool || '',
+        targetText: ex.correctAnswer || '',
+        settingsString,
+        lockOnMistake: Boolean(ex.lockOnMistake),
+        hideAr,
+        allowRetry,
+        maxRetries,
+      };
+    }),
   }));
 }
 

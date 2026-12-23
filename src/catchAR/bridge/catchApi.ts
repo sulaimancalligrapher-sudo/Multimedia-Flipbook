@@ -64,7 +64,9 @@ export async function saveCatchExerciseToSheets(
     questionText: string;
     scrambledPool: string;
     correctAnswer: string;
+    settingsString?: string;
     lockOnMistake?: boolean;
+    hideAr?: boolean;
     allowRetry?: boolean;
     maxRetries?: number;
   }
@@ -78,7 +80,9 @@ export async function saveCatchExerciseToSheets(
     questionText: payload.questionText,
     scrambledPool: payload.scrambledPool,
     targetText: payload.correctAnswer,
+    settingsString: payload.settingsString,
     lockOnMistake: Boolean(payload.lockOnMistake),
+    hideAr: Boolean(payload.hideAr),
     allowRetry: payload.allowRetry !== false && payload.maxRetries !== 0,
     maxRetries: typeof payload.maxRetries === 'number' ? payload.maxRetries : -1,
   });
@@ -104,7 +108,9 @@ export async function exportAllCatchCurriculumToSheets(
         questionText: ex.questionText,
         scrambledPool: ex.scrambledPool,
         targetText: ex.correctAnswer,
+        settingsString: ex.settingsString,
         lockOnMistake: Boolean(ex.lockOnMistake),
+        hideAr: Boolean(ex.hideAr),
         allowRetry: ex.allowRetry !== false && ex.maxRetries !== 0,
         maxRetries: typeof ex.maxRetries === 'number' ? ex.maxRetries : -1,
       });

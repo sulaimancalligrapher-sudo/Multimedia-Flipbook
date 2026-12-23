@@ -234,9 +234,20 @@ export const WritingArena: React.FC<WritingArenaProps> = ({
     onSelectBoardStyle('ar_camera');
   }, [previewRewardRequest, onSelectBoardStyle]);
 
+  const isArHiddenForLesson = Boolean(selectedTemplate?.hideAr);
+
+  // Enforce per-lesson AR hide setting: exit AR camera cleanly whenever disabled by admin
+  useEffect(() => {
+    if (isArHiddenForLesson && boardStyle === 'ar_camera') {
+      setShowCrown(false);
+      arTrackingService.stop();
+      onSelectBoardStyle('grid');
+    }
+  }, [isArHiddenForLesson, boardStyle, onSelectBoardStyle]);
+
   // Refresh AR rewards when entering AR camera mode
   useEffect(() => {
-    if (boardStyle === 'ar_camera') {
+    if (!isArHiddenForLesson && boardStyle === 'ar_camera') {
       if (lastArScore === null) {
         setShowCrown(arIntroReward.enabled);
       }
@@ -244,7 +255,7 @@ export const WritingArena: React.FC<WritingArenaProps> = ({
     } else {
       arTrackingService.stop();
     }
-  }, [boardStyle]);
+  }, [boardStyle, isArHiddenForLesson]);
 
   const syncHistoryState = useCallback(() => {
     if (canvasRef.current) {
@@ -462,6 +473,7 @@ export const WritingArena: React.FC<WritingArenaProps> = ({
         <WhiteboardToolbar
           boardStyle={boardStyle}
           onSelectBoardStyle={(style) => {
+            if (isArHiddenForLesson && style === 'ar_camera') return;
             onSelectBoardStyle(style);
             if (style === 'ar_camera') {
               setLastArScore(null);
@@ -507,6 +519,7 @@ export const WritingArena: React.FC<WritingArenaProps> = ({
           onToggleAirPenLock={handleToggleAirPenLock}
           activeRewardTitle={activeRewardTitle}
           isMobileLandscape={isMobileLandscape}
+          hideAr={isArHiddenForLesson}
           currentLang={currentLang}
           translations={translations}
         />
@@ -524,7 +537,7 @@ export const WritingArena: React.FC<WritingArenaProps> = ({
           }`}
         >
           <ARCameraOverlay
-            isARMode={boardStyle === 'ar_camera'}
+            isARMode={!isArHiddenForLesson && boardStyle === 'ar_camera'}
             trackingMode={trackingMode}
             showCrown={showCrown}
             activeReward={activeReward}

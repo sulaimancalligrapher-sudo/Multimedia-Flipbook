@@ -80,6 +80,7 @@ interface WhiteboardToolbarProps {
   onToggleAirPenLock?: () => void;
   activeRewardTitle?: string;
   isMobileLandscape?: boolean;
+  hideAr?: boolean;
   currentLang?: SupportedLang;
   translations?: TranslationItem[];
 }
@@ -125,6 +126,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = React.memo(({
   onToggleAirPenLock,
   activeRewardTitle,
   isMobileLandscape = false,
+  hideAr = false,
   currentLang = 'ar',
   translations = DEFAULT_TRANSLATIONS,
 }) => {
@@ -172,6 +174,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = React.memo(({
 
   // Toggle AR mode vs standard board
   const handleToggleAR = () => {
+    if (hideAr) return;
     setIsMobileMenuOpen(false);
     if (boardStyle === 'ar_camera') {
       onSelectBoardStyle(lastStandardBoard || 'grid');
@@ -264,28 +267,30 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = React.memo(({
           </button>
 
           {/* 5. AR Camera Button */}
-          <button
-            onClick={handleToggleAR}
-            title={
-              boardStyle === 'ar_camera'
-                ? tr('writing_toolbar_ar_off_tooltip', 'إيقاف واقع المعزز AR والعودة للسبورة')
-                : tr('writing_toolbar_ar_on_tooltip', 'تشغيل كاميرا الواقع المعزز AR وتتبع اليد بالهواء')
-            }
-            className={`p-2 sm:p-2.5 rounded-xl border transition-all active:scale-95 cursor-pointer relative ${
-              boardStyle === 'ar_camera'
-                ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-400 shadow-[0_0_14px_rgba(245,158,11,0.5)]'
-                : 'bg-slate-800/90 hover:bg-slate-700 text-amber-400 border-slate-700'
-            }`}
-            aria-label={tr('writing_toolbar_ar_label', 'واقع معزز')}
-          >
-            <Camera className="w-5 h-5" />
-            {boardStyle === 'ar_camera' && (
-              <span className="absolute top-1 left-1 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            )}
-          </button>
+          {!hideAr && (
+            <button
+              onClick={handleToggleAR}
+              title={
+                boardStyle === 'ar_camera'
+                  ? tr('writing_toolbar_ar_off_tooltip', 'إيقاف واقع المعزز AR والعودة للسبورة')
+                  : tr('writing_toolbar_ar_on_tooltip', 'تشغيل كاميرا الواقع المعزز AR وتتبع اليد بالهواء')
+              }
+              className={`p-2 sm:p-2.5 rounded-xl border transition-all active:scale-95 cursor-pointer relative ${
+                boardStyle === 'ar_camera'
+                  ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-400 shadow-[0_0_14px_rgba(245,158,11,0.5)]'
+                  : 'bg-slate-800/90 hover:bg-slate-700 text-amber-400 border-slate-700'
+              }`}
+              aria-label={tr('writing_toolbar_ar_label', 'واقع معزز')}
+            >
+              <Camera className="w-5 h-5" />
+              {boardStyle === 'ar_camera' && (
+                <span className="absolute top-1 left-1 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+              )}
+            </button>
+          )}
 
           {/* 6. AR Tracking Options Popover Button */}
-          {boardStyle === 'ar_camera' && (
+          {!hideAr && boardStyle === 'ar_camera' && (
             <button
               onClick={() => togglePopover('ar_settings')}
               title={tr('writing_toolbar_ar_options_tooltip', 'إعدادات وخيارات تتبع اليدين والتاج الملكي والكاميرا')}
@@ -516,26 +521,28 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = React.memo(({
             </button>
 
             {/* 5. الواقع المعزز AR */}
-            <button
-              onClick={() => {
-                setIsMobileMenuOpen(false);
-                handleToggleAR();
-              }}
-              className={`flex flex-col items-center justify-center p-2.5 rounded-xl border active:scale-95 transition-all cursor-pointer relative ${
-                boardStyle === 'ar_camera'
-                  ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-400 font-bold'
-                  : 'bg-slate-800/90 hover:bg-slate-750 text-amber-400 border-slate-700'
-              }`}
-            >
-              <Camera className="w-5 h-5 mb-1" />
-              <span className="text-[11px] font-bold">{tr('writing_toolbar_ar_label', 'واقع معزز')}</span>
-              {boardStyle === 'ar_camera' && (
-                <span className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-              )}
-            </button>
+            {!hideAr && (
+              <button
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  handleToggleAR();
+                }}
+                className={`flex flex-col items-center justify-center p-2.5 rounded-xl border active:scale-95 transition-all cursor-pointer relative ${
+                  boardStyle === 'ar_camera'
+                    ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-400 font-bold'
+                    : 'bg-slate-800/90 hover:bg-slate-750 text-amber-400 border-slate-700'
+                }`}
+              >
+                <Camera className="w-5 h-5 mb-1" />
+                <span className="text-[11px] font-bold">{tr('writing_toolbar_ar_label', 'واقع معزز')}</span>
+                {boardStyle === 'ar_camera' && (
+                  <span className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                )}
+              </button>
+            )}
 
             {/* 6. خيارات الواقع المعزز أو نطق الحرف */}
-            {boardStyle === 'ar_camera' ? (
+            {!hideAr && boardStyle === 'ar_camera' ? (
               <button
                 onClick={() => {
                   setIsMobileMenuOpen(false);

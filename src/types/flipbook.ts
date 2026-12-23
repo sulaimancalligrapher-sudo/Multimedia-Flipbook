@@ -578,6 +578,7 @@ export interface CatchExercise {
   inputMode?: CatchInputMode;
   durationSeconds?: number; // default 30s
   lockOnMistake?: boolean; // true = لا يمكن التراجع | false = إتاحة المحاولة
+  hideAr?: boolean; // إخفاء الكاميرا والواقع المعزز AR عن المشترك لهذا التمرين
   speed?: 'slow' | 'normal' | 'fast';
   ignoreDiacritics?: boolean;
   allowRetry?: boolean;
@@ -630,6 +631,7 @@ export interface WritingLesson {
   difficultyLevel?: WritingDifficultyLevel; // Col "الدرس i - المستوى" (carries level + flags + retries)
   hideDots?: boolean; // إخفاء نقاط البداية الخضراء والنهاية الحمراء
   hideImage?: boolean; // إخفاء صورة الحرف تماماً (اختبار الذاكرة)
+  hideAr?: boolean; // إخفاء وضع الواقع المعزز AR عن المشترك لهذا الدرس
   strokeSteps?: string; // Col "الدرس i - خطوات الحرف" (JSON array of WritingLessonStep or text)
   steps?: WritingLessonStep[];
   maxRetries?: number; // -1 = unlimited, 0 = disabled, >0 = cap

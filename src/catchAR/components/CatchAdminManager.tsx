@@ -70,6 +70,7 @@ import {
   Wand2,
   Crown,
   Camera,
+  CameraOff,
   Share2,
   Target,
   Eye,
@@ -137,6 +138,7 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
   const [correctAnswer, setCorrectAnswer] = useState<string>('');
   const [scrambledPool, setScrambledPool] = useState<string>('');
   const [lockOnMistake, setLockOnMistake] = useState<boolean>(false);
+  const [hideAr, setHideAr] = useState<boolean>(false);
   const [maxRetries, setMaxRetries] = useState<number>(DEFAULT_MAX_RETRIES);
 
   const answerInputRef = useRef<HTMLInputElement | null>(null);
@@ -449,6 +451,7 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
     setCorrectAnswer('');
     setScrambledPool('');
     setLockOnMistake(false);
+    setHideAr(false);
     setMaxRetries(DEFAULT_MAX_RETRIES);
   };
 
@@ -475,6 +478,7 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
     setCorrectAnswer(ex.correctAnswer || '');
     setScrambledPool(ex.scrambledPool || '');
     setLockOnMistake(Boolean(ex.lockOnMistake));
+    setHideAr(Boolean(ex.hideAr));
     setMaxRetries(resolveEffectiveMaxRetries(ex));
     setEditingInfo({
       subjectId: subj.id,
@@ -543,6 +547,7 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
 
     const settingsString = formatCatchSettingsString({
       lockOnMistake,
+      hideAr,
       allowRetry: maxRetries !== 0,
       maxRetries,
     });
@@ -565,6 +570,7 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
                   correctAnswer: correctAnswer.trim(),
                   settingsString,
                   lockOnMistake,
+                  hideAr,
                   allowRetry: maxRetries !== 0,
                   maxRetries,
                 };
@@ -587,6 +593,7 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
         correctAnswer: correctAnswer.trim(),
         settingsString,
         lockOnMistake,
+        hideAr,
         allowRetry: maxRetries !== 0,
         maxRetries,
       };
@@ -621,7 +628,9 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
           questionText: finalQuestionString,
           scrambledPool: effectivePool,
           correctAnswer: correctAnswer.trim(),
+          settingsString,
           lockOnMistake,
+          hideAr,
           allowRetry: maxRetries !== 0,
           maxRetries,
         });
@@ -730,11 +739,13 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
           const effRetries = resolveEffectiveMaxRetries(ex);
           const refreshedSettings = formatCatchSettingsString({
             lockOnMistake: ex.lockOnMistake,
+            hideAr: ex.hideAr,
             allowRetry: effRetries !== 0,
             maxRetries: effRetries,
           });
           return {
             ...ex,
+            hideAr: Boolean(ex.hideAr),
             allowRetry: effRetries !== 0,
             maxRetries: effRetries,
             settingsString: refreshedSettings,
@@ -752,6 +763,49 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
       setStatusMessage({ success: false, text: 'حدث خطأ أثناء التصدير إلى ورقة صيد.' });
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  // Quick admin toggle to show/hide AR camera mode for a specific Catch exercise
+  const handleToggleExerciseAr = async (subj: CatchLessonSubject, ex: CatchExercise) => {
+    const nextHideAr = !ex.hideAr;
+    const effRetries = resolveEffectiveMaxRetries(ex);
+    const nextSettings = formatCatchSettingsString({
+      lockOnMistake: Boolean(ex.lockOnMistake),
+      hideAr: nextHideAr,
+      allowRetry: effRetries !== 0,
+      maxRetries: effRetries,
+    });
+    const updatedSubjects = subjects.map((s) =>
+      s.id === subj.id
+        ? {
+            ...s,
+            exercises: s.exercises.map((item) =>
+              item.id === ex.id
+                ? { ...item, hideAr: nextHideAr, settingsString: nextSettings }
+                : item
+            ),
+          }
+        : s
+    );
+    onUpdateSubjects(updatedSubjects);
+    try {
+      localStorage.setItem(STORAGE_KEY_CATCH_CURRICULUM, JSON.stringify(updatedSubjects));
+    } catch {}
+    const activeWebhook = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
+    if (activeWebhook) {
+      await saveCatchExerciseToSheets(activeWebhook, {
+        subjectName: subj.subjectName,
+        exerciseNumber: ex.exerciseNumber,
+        questionText: ex.questionText,
+        scrambledPool: ex.scrambledPool,
+        correctAnswer: ex.correctAnswer,
+        settingsString: nextSettings,
+        lockOnMistake: Boolean(ex.lockOnMistake),
+        hideAr: nextHideAr,
+        allowRetry: effRetries !== 0,
+        maxRetries: effRetries,
+      });
     }
   };
 
@@ -1124,6 +1178,11 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
                                 🔒 لا تراجع
                               </span>
                             )}
+                            {ex.hideAr && (
+                              <span className="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[10px]">
+                                🚫 AR مخفي
+                              </span>
+                            )}
                             {(() => {
                               const mr = resolveEffectiveMaxRetries(ex);
                               if (mr === 0) {
@@ -1163,6 +1222,19 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleExerciseAr(subj, ex)}
+                            className={`flex items-center gap-1 px-2 py-2 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                              ex.hideAr
+                                ? 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                                : 'bg-sky-50 hover:bg-sky-100 text-sky-700'
+                            }`}
+                            title={ex.hideAr ? 'إظهار كاميرا AR لهذا التمرين للمشترك' : 'إخفاء كاميرا AR لهذا التمرين عن المشترك'}
+                          >
+                            {ex.hideAr ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+                            <span className="hidden md:inline">{ex.hideAr ? 'AR مخفي' : 'AR ظاهر'}</span>
+                          </button>
                           {onPreviewExercise && (
                             <button
                               type="button"
@@ -1514,6 +1586,44 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
                   {lockOnMistake
                     ? '✓ تم القفل: لا يمكن سحب الفقاعة بعد وضعها، وإذا أخطأ عند «تحقق» تُسجل 0% وتظهر الإجابة.'
                     : 'الافتراضي: يمكن للطالب إرجاع الفقاعات وتعديل ترتيبه حتى يصل للإجابة الصحيحة.'}
+                </p>
+              </div>
+
+              {/* Control 1.5: Show / Hide AR Camera for Subscribers */}
+              <div className="p-3 bg-white rounded-xl border border-sky-200 shadow-2xs space-y-2">
+                <span className="text-[11px] font-extrabold text-slate-800 block">
+                  إظهار / إخفاء الكاميرا والواقع المعزز (AR) للمشترك:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setHideAr(false)}
+                    className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${
+                      !hideAr
+                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>إظهار AR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHideAr(true)}
+                    className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${
+                      hideAr
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <CameraOff className="w-3.5 h-3.5" />
+                    <span>إخفاء AR</span>
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-relaxed">
+                  {hideAr
+                    ? '✓ مخفي: سيعمل هذا التمرين في وضع اللمس والفأرة فقط بدون كاميرا AR للمشترك.'
+                    : 'الافتراضي: يظهر زر كاميرا AR للمشترك ويمكنه اللعب باليد أو باللمس.'}
                 </p>
               </div>
 

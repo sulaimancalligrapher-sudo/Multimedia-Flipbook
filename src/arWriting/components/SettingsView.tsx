@@ -29,6 +29,7 @@ import {
   Footprints,
   Layers,
   Camera,
+  CameraOff,
   Crown,
   Upload,
   RotateCcw,
@@ -412,6 +413,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [formDifficulty, setFormDifficulty] = useState<LessonDifficulty>('سهل');
   const [formHideDots, setFormHideDots] = useState<boolean>(false);
   const [formHideImage, setFormHideImage] = useState<boolean>(false);
+  const [formHideAr, setFormHideAr] = useState<boolean>(false);
   const [formMaxRetries, setFormMaxRetries] = useState<number>(DEFAULT_MAX_RETRIES);
   const [formSteps, setFormSteps] = useState<LessonStep[]>([]);
   const [formStepsData, setFormStepsData] = useState<string>('');
@@ -567,6 +569,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setFormDifficulty(tpl.difficulty || 'سهل');
     setFormHideDots(!!tpl.hideDots);
     setFormHideImage(!!tpl.hideImage);
+    setFormHideAr(!!tpl.hideAr);
     setFormMaxRetries(
       typeof tpl.maxRetries === 'number' && !isNaN(tpl.maxRetries)
         ? tpl.maxRetries
@@ -592,6 +595,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setFormDifficulty('سهل');
     setFormHideDots(false);
     setFormHideImage(false);
+    setFormHideAr(false);
     setFormMaxRetries(DEFAULT_MAX_RETRIES);
     setFormSteps([]);
     setFormStepsData('');
@@ -627,6 +631,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       difficulty: formDifficulty,
       hideDots: formHideDots,
       hideImage: formHideImage,
+      hideAr: formHideAr,
       allowRetry: formMaxRetries !== 0,
       maxRetries: formMaxRetries,
       svgData: editingTemplate?.svgData || '',
@@ -656,6 +661,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
 
     audioService.speakArabic('تم حفظ الدرس بنجاح');
+  };
+
+  // Quick admin toggle to show/hide AR camera mode for a specific lesson
+  const handleToggleLessonAr = async (tpl: DrawingTemplate) => {
+    const nextTpl: DrawingTemplate = { ...tpl, hideAr: !tpl.hideAr };
+    const updatedList = templates.map(t => (t.id === tpl.id ? nextTpl : t));
+    onUpdateTemplates(updatedList);
+    sheetService.saveLocalTemplates(updatedList);
+    if (sheetUrl.trim()) {
+      setIsConnecting(true);
+      await sheetService.saveLessonToSheet(nextTpl, nextTpl.title);
+      setIsConnecting(false);
+    }
   };
 
   // Save updated steps from StepMakerModal
@@ -940,6 +958,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               بدون خطوات محددة
                             </span>
                           )}
+                          {tpl.hideAr && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-bold flex items-center gap-1">
+                              <CameraOff className="w-2.5 h-2.5" />
+                              <span>AR مخفي</span>
+                            </span>
+                          )}
                         </div>
 
                         <p className="text-xs text-slate-400 mt-1 truncate">
@@ -967,6 +991,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-amber-400 cursor-pointer transition-colors"
                       >
                         <Volume2 className="w-4 h-4" />
+                      </button>
+
+                      {/* 2.4 Toggle AR visibility for this lesson (Admin only) */}
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleLessonAr(tpl)}
+                        title={tpl.hideAr ? 'إظهار وضع AR لهذا الدرس للمشترك' : 'إخفاء وضع AR لهذا الدرس عن المشترك'}
+                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+                          tpl.hideAr
+                            ? 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/30'
+                            : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/30'
+                        }`}
+                      >
+                        {tpl.hideAr ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+                        <span className="hidden md:inline">{tpl.hideAr ? 'AR مخفي' : 'AR ظاهر'}</span>
                       </button>
 
                       {/* 2.5 Preview Lesson */}
@@ -1123,6 +1162,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </td>
                           <td className="p-3.5">
                             <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleLessonAr(l)}
+                                title={l.hideAr ? 'إظهار وضع AR للمشترك' : 'إخفاء وضع AR عن المشترك'}
+                                className={`p-1.5 rounded-lg border cursor-pointer ${
+                                  l.hideAr
+                                    ? 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/30'
+                                    : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/30'
+                                }`}
+                              >
+                                {l.hideAr ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+                              </button>
                               {onPreviewLesson && (
                                 <button
                                   onClick={() => onPreviewLesson(l)}
@@ -2459,6 +2510,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     />
                     <span>إخفاء صورة الحرف (اختبار الذاكرة التام على سبورة بيضاء)</span>
                   </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-rose-200 hover:text-white">
+                    <input
+                      type="checkbox"
+                      checked={formHideAr}
+                      onChange={(e) => setFormHideAr(e.target.checked)}
+                      className="rounded border-rose-500/60 text-rose-500 focus:ring-rose-500"
+                    />
+                    <span>إخفاء وضع الواقع المعزز (AR) عن المشترك لهذا الدرس</span>
+                  </label>
                 </div>
               </div>
 
@@ -2600,6 +2661,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         difficulty: formDifficulty,
                         hideDots: formHideDots,
                         hideImage: formHideImage,
+                        hideAr: formHideAr,
                         allowRetry: formMaxRetries !== 0,
                         maxRetries: formMaxRetries,
                         svgData: editingTemplate?.svgData || '',

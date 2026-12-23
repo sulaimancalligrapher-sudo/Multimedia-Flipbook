@@ -126,6 +126,7 @@ export function parseDifficultyField(raw: unknown): {
   difficulty: LessonDifficulty;
   hideDots: boolean;
   hideImage: boolean;
+  hideAr: boolean;
   maxRetries: number;
   allowRetry: boolean;
 } {
@@ -134,6 +135,8 @@ export function parseDifficultyField(raw: unknown): {
     str.includes('بدون_نقاط') || str.includes('إخفاء_النقاط') || str.includes('no_dots');
   const hideImage =
     str.includes('بدون_صورة') || str.includes('اختبار_ذاكرة') || str.includes('no_image');
+  const hideAr =
+    str.includes('بدون_AR') || str.includes('إخفاء_AR') || str.includes('no_ar') || str.includes('بدون_كاميرا');
   let baseDifficulty: LessonDifficulty = 'سهل';
   if (str.includes('متقدم') || str.includes('advanced') || str.includes('صعب')) {
     baseDifficulty = 'متقدم';
@@ -166,6 +169,7 @@ export function parseDifficultyField(raw: unknown): {
     difficulty: baseDifficulty,
     hideDots,
     hideImage,
+    hideAr,
     maxRetries,
     allowRetry: maxRetries !== 0,
   };
@@ -175,11 +179,13 @@ export function formatDifficultyField(
   difficulty: LessonDifficulty,
   hideDots?: boolean,
   hideImage?: boolean,
-  maxRetries?: number
+  maxRetries?: number,
+  hideAr?: boolean
 ): string {
   const parts: string[] = [difficulty || 'سهل'];
   if (hideDots) parts.push('بدون_نقاط');
   if (hideImage) parts.push('بدون_صورة');
+  if (hideAr) parts.push('بدون_AR');
   const effRetries =
     typeof maxRetries === 'number' && !Number.isNaN(maxRetries)
       ? maxRetries < 0

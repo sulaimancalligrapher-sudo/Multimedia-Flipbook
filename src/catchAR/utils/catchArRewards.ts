@@ -88,22 +88,33 @@ export const saveStoredCatchARIntroReward = (intro: ARRewardTier): boolean => {
  */
 export function parseCatchSettingsString(str?: string): {
   lockOnMistake: boolean;
+  hideAr: boolean;
   allowRetry: boolean;
   maxRetries: number;
 } {
   const s = String(str || '').trim();
   const lockOnMistake =
     s.includes('لا تراجع') || s.includes('لا يمكن التراجع') || s.includes('قفل');
+  const hideAr =
+    s.includes('بدون_AR') ||
+    s.includes('إخفاء_AR') ||
+    s.includes('إخفاء AR') ||
+    s.includes('بدون AR') ||
+    s.includes('no_ar') ||
+    s.includes('بدون_كاميرا');
   const { allowRetry, maxRetries } = parseRetryCountFromSettingsText(s);
-  return { lockOnMistake, allowRetry, maxRetries };
+  return { lockOnMistake, hideAr, allowRetry, maxRetries };
 }
 
 export function formatCatchSettingsString(exercise: {
   lockOnMistake?: boolean;
+  hideAr?: boolean;
   allowRetry?: boolean;
   maxRetries?: number;
 }): string {
   const lockStr = exercise.lockOnMistake ? 'لا تراجع' : 'إتاحة المحاولة';
   const retryStr = formatRetrySettingToken(exercise.maxRetries, exercise.allowRetry);
-  return `${lockStr} | ${retryStr}`;
+  const parts = [lockStr, retryStr];
+  if (exercise.hideAr) parts.push('بدون_AR');
+  return parts.join(' | ');
 }
