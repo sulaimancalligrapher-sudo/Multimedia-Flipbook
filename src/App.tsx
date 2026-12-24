@@ -105,7 +105,7 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
 };
 
 function parseRouteFromLocation(): {
-  view: 'library' | 'reader' | 'admin' | 'marking' | 'portal';
+  view: 'library' | 'reader' | 'admin' | 'marking' | 'portal' | 'login';
   bookId: string | null;
   page: number | null;
   lessonType: string | null;
@@ -127,6 +127,18 @@ function parseRouteFromLocation(): {
       subject: null,
       topic: null,
       sub: params.get('program') || params.get('p'),
+    };
+  }
+  if (rawPageParam === 'login' || path.startsWith('/login')) {
+    return {
+      view: 'login',
+      bookId: null,
+      page: null,
+      lessonType: null,
+      lessonId: null,
+      subject: null,
+      topic: null,
+      sub: null,
     };
   }
   if (rawPageParam === 'marking' || path.startsWith('/marking')) {
@@ -478,13 +490,16 @@ export default function App() {
           return;
         }
 
-        // Otherwise show the Books Library so the subscriber chooses a book
+        // Otherwise navigate to the logged-in Home + Books Library view
+        if (route.view === 'login' || route.view === 'portal') {
+          navigate('/');
+        }
         await loadPublishedLibrary();
       } finally {
         setLoadingStatus('');
       }
     },
-    [route.view, route.bookId, route.page, loadRemoteBookFromSheets, loadSampleBook, loadPublishedLibrary]
+    [route.view, route.bookId, route.page, navigate, loadRemoteBookFromSheets, loadSampleBook, loadPublishedLibrary]
   );
 
   const handleSubscriberLogout = useCallback(() => {
@@ -816,7 +831,7 @@ export default function App() {
     setCurrentPage(1);
   };
 
-  // Public Portal & Self-Registration route (?page=portal)
+  // Public Portal & Self-Registration route (?page=portal — previewable anytime)
   if (route.view === 'portal') {
     return (
       <Suspense
@@ -827,7 +842,11 @@ export default function App() {
         }
       >
         <PortalPublicPage
-          onOpenStudentLogin={() => navigate('/')}
+          onOpenStudentLogin={() => navigate('/?page=login')}
+          onInstantEnterStudent={(stu) => {
+            void handleSubscriberLogin(stu.name, stu.id);
+          }}
+          onBackToHome={isAuthenticated ? () => navigate('/') : undefined}
           highlightedProgramSlug={route.sub || undefined}
         />
       </Suspense>
@@ -891,31 +910,53 @@ export default function App() {
     );
   }
 
-  // Gate ALL reader & library routes behind Subscriber Login first (admin preview remains allowed)
+  // Unauthenticated visitors:
+  // - ?page=login or direct /read?book=... opens SubscriberLoginView
+  // - Default "/" opens PublicPortalView FIRST (no login required), then Login enters Home + Library!
   if (!isAuthenticated) {
-    return (
-      <>
-        <SubscriberLoginView
-          siteSettings={siteSettings}
-          loading={checkingSavedSession}
-          initialError={subscriberError}
-          onLogin={handleSubscriberLogin}
-          onOpenPortal={() => navigate('/?page=portal')}
-        />
-        {loadingStatus && (
-          <div
-            dir="rtl"
-            role="status"
-            aria-live="polite"
-            className="fixed inset-0 z-[70] bg-slate-950/40 backdrop-blur-[2px] flex items-center justify-center p-4"
-          >
-            <div className="bg-white border border-slate-200 rounded-2xl shadow-xl px-6 py-5 flex items-center gap-3.5 max-w-xs w-full">
-              <div className="w-6 h-6 rounded-full border-2 border-slate-200 border-t-sky-600 animate-spin shrink-0" />
-              <span className="text-sm font-bold text-slate-800">{loadingStatus}</span>
+    if (route.view === 'login' || route.view === 'reader' || window.location.pathname.toLowerCase().startsWith('/library')) {
+      return (
+        <>
+          <SubscriberLoginView
+            siteSettings={siteSettings}
+            loading={checkingSavedSession}
+            initialError={subscriberError}
+            onLogin={handleSubscriberLogin}
+            onOpenPortal={() => navigate('/')}
+          />
+          {loadingStatus && (
+            <div
+              dir="rtl"
+              role="status"
+              aria-live="polite"
+              className="fixed inset-0 z-[70] bg-slate-950/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+            >
+              <div className="bg-white border border-slate-200 rounded-2xl shadow-xl px-6 py-5 flex items-center gap-3.5 max-w-xs w-full">
+                <div className="w-6 h-6 rounded-full border-2 border-slate-200 border-t-sky-600 animate-spin shrink-0" />
+                <span className="text-sm font-bold text-slate-800">{loadingStatus}</span>
+              </div>
             </div>
+          )}
+        </>
+      );
+    }
+
+    return (
+      <Suspense
+        fallback={
+          <div dir="rtl" className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600">
+            جاري تحميل الصفحة العامة...
           </div>
-        )}
-      </>
+        }
+      >
+        <PortalPublicPage
+          onOpenStudentLogin={() => navigate('/?page=login')}
+          onInstantEnterStudent={(stu) => {
+            void handleSubscriberLogin(stu.name, stu.id);
+          }}
+          highlightedProgramSlug={route.sub || undefined}
+        />
+      </Suspense>
     );
   }
 

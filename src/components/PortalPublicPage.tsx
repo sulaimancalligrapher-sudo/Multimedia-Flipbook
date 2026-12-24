@@ -19,11 +19,15 @@ import { ProgramRequestModal } from '../portal/components/ProgramRequestModal';
 
 interface PortalPublicPageProps {
   onOpenStudentLogin: () => void;
+  onInstantEnterStudent?: (student: { id: string; name: string }) => void;
+  onBackToHome?: () => void;
   highlightedProgramSlug?: string;
 }
 
 export default function PortalPublicPage({
   onOpenStudentLogin,
+  onInstantEnterStudent,
+  onBackToHome,
   highlightedProgramSlug,
 }: PortalPublicPageProps) {
   const [lang, setLang] = useState<SupportedLang>('ar');
@@ -68,8 +72,8 @@ export default function PortalPublicPage({
         }}
         currentLang={lang}
         onSelectLang={setLang}
-        onOpenUnifiedAccess={onOpenStudentLogin}
-        onOpenStudentLogin={onOpenStudentLogin}
+        onOpenUnifiedAccess={onBackToHome || onOpenStudentLogin}
+        onOpenStudentLogin={onBackToHome || onOpenStudentLogin}
         onOpenRegistration={(title) => {
           setRegProgramTitle(title);
           setRegOpen(true);
@@ -77,6 +81,16 @@ export default function PortalPublicPage({
         onOpenProgramRequest={(item) => setProgramRequestItem(item)}
         highlightedProgramSlug={highlightedProgramSlug}
       />
+
+      {onBackToHome && (
+        <button
+          type="button"
+          onClick={onBackToHome}
+          className="fixed bottom-4 left-4 z-[85] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-lg border border-emerald-400 cursor-pointer"
+        >
+          العودة إلى صفحتي الرئيسية والمكتبة
+        </button>
+      )}
 
       {regOpen && (
         <PortalRegistrationModal
@@ -88,9 +102,13 @@ export default function PortalPublicPage({
           preselectedProgramLabel={regProgramTitle}
           currentLang={lang}
           onSelectLang={setLang}
-          onInstantEnterStudentPage={() => {
+          onInstantEnterStudentPage={(student) => {
             setRegOpen(false);
-            onOpenStudentLogin();
+            if (onInstantEnterStudent && student?.id && student?.name) {
+              onInstantEnterStudent({ id: student.id, name: student.name });
+            } else {
+              onOpenStudentLogin();
+            }
           }}
           onOpenExistingLogin={() => {
             setRegOpen(false);

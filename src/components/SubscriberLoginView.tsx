@@ -135,7 +135,7 @@ export default function SubscriberLoginView({
               onClick={onOpenPortal}
               className="w-full py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs sm:text-sm font-bold transition-colors cursor-pointer"
             >
-              الصفحة العامة وتسجيل اشتراك جديد
+              العودة إلى الصفحة العامة والتسجيل
             </button>
           )}
 

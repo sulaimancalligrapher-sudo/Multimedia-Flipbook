@@ -1,137 +1,143 @@
 /**
  * Modular Google Apps Script handlers for Public Portal, Home Content & Self-Registration.
- * Sheets managed (exact spoke-2 style):
- * - محتوى_الرئيسية (Home content blocks + navbar controls + UI texts)
- * - إعدادات_البوابة (Public portal settings, sections, items & blocked contacts)
- * - أسئلة_التسجيل (Dynamic registration questions)
- * - طلبات_التسجيل (Submitted student registrations; approved ones create a row in ID registrants)
- * - طلبات_البرامج (Submitted program enrollment requests)
+ * 100% exact sheet names, Arabic column headers, and JSON payloads matching spoke-2:
+ * - محتوى_الرئيسية (14 columns: ID, النوع, العنوان, النص / الوصف, رابط الوسائط / الفيديو, الرابط التفاعلي, نص الزر, الوسم, اللون, مفعّل, الترتيب, الشرائح JSON, البرامج المستهدفة JSON, الترجمات JSON)
+ * - محتوى_البوابة_العامة (14 columns: المعرف, نوع السجل / القسم, العنوان, العنوان الفرعي, الوصف والمحتوى, رابط الوسائط, الرابط الإضافي, نص الزر, شارة / تصنيف, بيان إضافي 1, بيان إضافي 2, مفعّل, الترتيب, بيانات JSON)
+ * - أسئلة_التسجيل (12 columns: المعرف, السؤال (عربي), السؤال (إنجليزي), السؤال (تايلندي), نوع الحقل, إلزامي, الخيارات JSON, نص توضيحي, رابط شرح, مفعّل, الترتيب, ترجمات ووصف إضافي JSON)
+ * - طلبات_التسجيل (14 columns: تاريخ التسجيل, رقم المشترك ID, اسم المتقدم, البرنامج الحالي, المرحلة, الحالة, قنوات التواصل / تيليغرام, البريد الإلكتروني, رقم الهاتف, الإجابات JSON, المرفقات JSON, ملاحظات الإدارة, معرف الجهاز, الموقع الجغرافي)
+ * - طلبات_البرامج (13 columns: رقم الطلب, التاريخ والوقت, رقم المشترك ID, اسم المشترك, البرنامج الحالي, معرف بطاقة البرنامج, اسم البرنامج المطلوب, معرف البرنامج بالجدول, الحالة, وصف الحالة, ملاحظة المشترك, ملاحظة الإدارة, بيانات المتجر JSON)
  */
 
 export const APPS_SCRIPT_PORTAL_CONSTANTS = String.raw`
-const HOME_CONTENT_SHEET = 'محتوى_الرئيسية';
-const HOME_CONTENT_HEADERS = ['key', 'value', 'updatedAt'];
-const PORTAL_DATA_SHEET = 'إعدادات_البوابة';
-const PORTAL_DATA_HEADERS = ['key', 'value', 'updatedAt'];
-const REG_QUESTIONS_SHEET = 'أسئلة_التسجيل';
-const REG_QUESTIONS_HEADERS = ['key', 'value', 'updatedAt'];
-const REG_SUBMISSIONS_SHEET = 'طلبات_التسجيل';
-const REG_SUBMISSIONS_HEADERS = [
-  'id',
-  'stage',
-  'studentName',
-  'phone',
-  'email',
-  'country',
-  'preferredLang',
-  'assignedStudentId',
-  'assignedProgramId',
-  'assignedClassroomId',
-  'answersJson',
-  'attachmentsJson',
-  'adminNotes',
-  'submittedAt',
-  'updatedAt'
-];
-const PROGRAM_REQUESTS_SHEET = 'طلبات_البرامج';
-const PROGRAM_REQUESTS_HEADERS = [
-  'id',
-  'status',
-  'studentId',
-  'studentName',
-  'phone',
-  'email',
-  'programId',
-  'programTitle',
-  'message',
-  'adminNotes',
-  'createdAt',
-  'updatedAt'
-];
+const HOME_CONTENT_SHEET_NAME = 'محتوى_الرئيسية';
+const PORTAL_CONTENT_SHEET_NAME = 'محتوى_البوابة_العامة';
+const REG_QUESTIONS_SHEET_NAME = 'أسئلة_التسجيل';
+const REG_SUBMISSIONS_SHEET_NAME = 'طلبات_التسجيل';
+const PROGRAM_REQUESTS_SHEET_NAME = 'طلبات_البرامج';
 `;
 
 export const APPS_SCRIPT_PORTAL_INIT = String.raw`
-      ensureSheet(ss, HOME_CONTENT_SHEET, HOME_CONTENT_HEADERS);
-      ensureSheet(ss, PORTAL_DATA_SHEET, PORTAL_DATA_HEADERS);
-      ensureSheet(ss, REG_QUESTIONS_SHEET, REG_QUESTIONS_HEADERS);
-      ensureSheet(ss, REG_SUBMISSIONS_SHEET, REG_SUBMISSIONS_HEADERS);
-      ensureSheet(ss, PROGRAM_REQUESTS_SHEET, PROGRAM_REQUESTS_HEADERS);
+      getHomeContentSheetGS(ss);
+      getPortalContentSheetGS(ss);
+      getRegistrationQuestionsSheetGS(ss);
+      getRegistrationSubmissionsSheetGS(ss);
+      getProgramRequestsSheetGS(ss);
 `;
 
 export const APPS_SCRIPT_PORTAL_GET_HANDLERS = String.raw`
-    // ---- Public Portal, Home Content & Registration GET Actions ----
+    // ---- Public Portal, Home Content & Registration GET Actions (Exact spoke-2 v2 schema) ----
     if (action === 'get_home_content') {
-      const blocks = readPortalJsonKVGS(ss, HOME_CONTENT_SHEET, HOME_CONTENT_HEADERS, 'blocks_json', []);
-      return jsonResponse({ success: true, homeContentHandled: true, blocks: Array.isArray(blocks) ? blocks : [] });
+      return jsonResponse({
+        success: true,
+        homeContentHandled: true,
+        blocks: readHomeContentBlocksGS(ss)
+      });
     }
 
     if (action === 'get_portal_data') {
-      const data = readPortalJsonKVGS(ss, PORTAL_DATA_SHEET, PORTAL_DATA_HEADERS, 'portal_data_json', null);
-      return jsonResponse({ success: true, portalHandled: true, data: data || {} });
+      const pData = readPortalDataGS(ss);
+      const tgInfo = readTelegramConfigGS(ss);
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        portalSchemaVersion: 2,
+        portalData: pData,
+        botUsername: (tgInfo && tgInfo.botUsername) ? tgInfo.botUsername : ''
+      });
     }
 
     if (action === 'get_registration_questions') {
-      const questions = readPortalJsonKVGS(ss, REG_QUESTIONS_SHEET, REG_QUESTIONS_HEADERS, 'questions_json', []);
-      return jsonResponse({ success: true, portalHandled: true, questions: Array.isArray(questions) ? questions : [] });
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        questions: readRegistrationQuestionsGS(ss)
+      });
     }
 
     if (action === 'get_portal_registrants') {
-      return jsonResponse({ success: true, registrants: readAllPortalRegistrantsGS(ss) });
+      return jsonResponse({
+        success: true,
+        registrants: readAllPortalRegistrantsGS(ss)
+      });
     }
 
     if (action === 'get_registration_submissions') {
-      return jsonResponse({ success: true, portalHandled: true, submissions: readAllRegSubmissionsGS(ss) });
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        submissions: readRegistrationSubmissionsGS(ss)
+      });
     }
 
     if (action === 'get_program_requests') {
-      return jsonResponse({ success: true, portalHandled: true, requests: readAllProgramRequestsGS(ss) });
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        requests: readProgramRequestsGS(ss)
+      });
     }
 `;
 
 export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
-    // ---- Public Portal, Home Content & Registration POST Actions ----
+    // ---- Public Portal, Home Content & Registration POST Actions (Exact spoke-2 v2 schema) ----
     if (action === 'get_home_content') {
-      const blocks = readPortalJsonKVGS(ss, HOME_CONTENT_SHEET, HOME_CONTENT_HEADERS, 'blocks_json', []);
-      return jsonResponse({ success: true, homeContentHandled: true, blocks: Array.isArray(blocks) ? blocks : [] });
+      return jsonResponse({
+        success: true,
+        homeContentHandled: true,
+        blocks: readHomeContentBlocksGS(ss)
+      });
     }
 
     if (action === 'save_home_content') {
-      const blocks = Array.isArray(body.blocks) ? body.blocks : [];
-      writePortalJsonKVGS(ss, HOME_CONTENT_SHEET, HOME_CONTENT_HEADERS, 'blocks_json', blocks);
+      const hcBlocks = Array.isArray(body.blocks) ? body.blocks : [];
+      writeHomeContentBlocksGS(ss, hcBlocks);
       return jsonResponse({
         success: true,
         homeContentSaved: true,
+        blocks: readHomeContentBlocksGS(ss),
         message: 'تم حفظ ومزامنة محتوى الصفحة الرئيسية في ورقة محتوى_الرئيسية بنجاح!'
       });
     }
 
     if (action === 'get_portal_data') {
-      const data = readPortalJsonKVGS(ss, PORTAL_DATA_SHEET, PORTAL_DATA_HEADERS, 'portal_data_json', null);
-      return jsonResponse({ success: true, portalHandled: true, data: data || {} });
-    }
-
-    if (action === 'save_portal_data') {
-      const data = body.data || {};
-      writePortalJsonKVGS(ss, PORTAL_DATA_SHEET, PORTAL_DATA_HEADERS, 'portal_data_json', data);
+      const pDataPost = readPortalDataGS(ss);
+      const tgInfoPost = readTelegramConfigGS(ss);
       return jsonResponse({
         success: true,
         portalHandled: true,
-        message: 'تم حفظ إعدادات ومحتوى الصفحة العامة في ورقة إعدادات_البوابة بنجاح!'
+        portalSchemaVersion: 2,
+        portalData: pDataPost,
+        botUsername: (tgInfoPost && tgInfoPost.botUsername) ? tgInfoPost.botUsername : ''
+      });
+    }
+
+    if (action === 'save_portal_data') {
+      const payloadData = body.portalData || body.data || {};
+      writePortalDataGS(ss, payloadData);
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        portalSchemaVersion: 2,
+        portalData: readPortalDataGS(ss),
+        message: 'تم حفظ ومزامنة محتوى البوابة العامة في ورقة محتوى_البوابة_العامة بنجاح!'
       });
     }
 
     if (action === 'get_registration_questions') {
-      const questions = readPortalJsonKVGS(ss, REG_QUESTIONS_SHEET, REG_QUESTIONS_HEADERS, 'questions_json', []);
-      return jsonResponse({ success: true, portalHandled: true, questions: Array.isArray(questions) ? questions : [] });
-    }
-
-    if (action === 'save_registration_questions') {
-      const questions = Array.isArray(body.questions) ? body.questions : [];
-      writePortalJsonKVGS(ss, REG_QUESTIONS_SHEET, REG_QUESTIONS_HEADERS, 'questions_json', questions);
       return jsonResponse({
         success: true,
         portalHandled: true,
-        message: 'تم حفظ أسئلة التسجيل في ورقة أسئلة_التسجيل بنجاح!'
+        questions: readRegistrationQuestionsGS(ss)
+      });
+    }
+
+    if (action === 'save_registration_questions') {
+      writeRegistrationQuestionsGS(ss, body.questions || []);
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        questions: readRegistrationQuestionsGS(ss),
+        message: 'تم حفظ ومزامنة أسئلة التسجيل في ورقة أسئلة_التسجيل بنجاح!'
       });
     }
 
@@ -141,208 +147,483 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         return jsonResponse({ success: false, portalHandled: true, error: 'لا توجد بيانات ملف للرفع.' });
       }
       const mimeType = String(body.mimeType || 'image/png');
-      const fileName = String(body.fileName || ('portal_' + Date.now()));
-      const url = uploadPortalBase64ToDriveGS(ss, base64Data, mimeType, fileName);
+      const fileName = String(body.fileName || ('reg_attachment_' + new Date().getTime()));
+      const url = uploadPortalBase64ToDriveGS(ss, base64Data, mimeType, fileName, String(body.folderId || ''));
       return jsonResponse({ success: true, portalHandled: true, url: url });
     }
 
     if (action === 'submit_portal_registration') {
-      const sheet = ensureSheet(ss, REG_SUBMISSIONS_SHEET, REG_SUBMISSIONS_HEADERS);
-      const now = new Date().toISOString();
-      const sub = body.submission || body || {};
-      const recId = String(sub.id || ('reg_' + Date.now()));
-      const studentName = String(sub.studentName || sub.name || '').trim();
-      const phone = String(sub.phone || '').trim();
-      const email = String(sub.email || '').trim();
-      const country = String(sub.country || '').trim();
-      const preferredLang = String(sub.preferredLang || 'ar').trim();
-      const answers = sub.answers || {};
-      const attachments = Array.isArray(sub.attachments) ? sub.attachments : [];
-      upsertRowByKeys(
-        sheet,
-        REG_SUBMISSIONS_HEADERS,
-        [{ header: 'id', value: recId }],
-        {
-          id: recId,
-          stage: String(sub.stage || 'stage1_default'),
-          studentName: studentName,
-          phone: phone,
-          email: email,
-          country: country,
-          preferredLang: preferredLang,
-          assignedStudentId: String(sub.assignedStudentId || '').trim(),
-          assignedProgramId: String(sub.assignedProgramId || '').trim(),
-          assignedClassroomId: String(sub.assignedClassroomId || '').trim(),
-          answersJson: JSON.stringify(answers),
-          attachmentsJson: JSON.stringify(attachments),
-          adminNotes: String(sub.adminNotes || ''),
-          submittedAt: String(sub.submittedAt || now),
-          updatedAt: now
+      const subObj = (body.submission && typeof body.submission === 'object') ? body.submission : body;
+      const regStudentName = String(subObj.studentName || subObj.name || '').trim();
+      if (!regStudentName) {
+        return jsonResponse({
+          success: false,
+          portalHandled: true,
+          error: 'يرجى إدخال الاسم الكامل في استمارة التسجيل.'
+        });
+      }
+
+      const regEmail = String(subObj.email || '').trim();
+      const regPhone = String(subObj.phone || '').trim();
+      const regTgUser = String(subObj.telegramUsername || '').trim();
+      const regDeviceId = String(subObj.deviceId || '').trim();
+      const ansMap = (subObj.answers && typeof subObj.answers === 'object') ? subObj.answers : {};
+      const attList = Array.isArray(subObj.attachments) ? subObj.attachments : [];
+
+      // Check blocked devices / contacts list silently before creating an ID
+      try {
+        const pDataSec = readPortalDataGS(ss);
+        const settingsSec = (pDataSec && pDataSec.settings) ? pDataSec.settings : {};
+        const bDevices = Array.isArray(settingsSec.blockedDevices) ? settingsSec.blockedDevices : [];
+        const bContacts = Array.isArray(settingsSec.blockedContacts) ? settingsSec.blockedContacts : [];
+        let isBlockedReg = false;
+        if (regDeviceId) {
+          const regDevLow = regDeviceId.toLowerCase();
+          for (let bd = 0; bd < bDevices.length; bd++) {
+            if (String(bDevices[bd] || '').trim().toLowerCase() === regDevLow) {
+              isBlockedReg = true;
+              break;
+            }
+          }
         }
+        if (!isBlockedReg && bContacts.length > 0) {
+          const curPhoneNorm = normPortalPhoneGS(regPhone);
+          const curEmailNorm = regEmail.toLowerCase();
+          const curTgNorm = regTgUser.replace(/^@+/, '').toLowerCase();
+          for (let bcIdx = 0; bcIdx < bContacts.length; bcIdx++) {
+            const bc = bContacts[bcIdx];
+            if (!bc || !bc.value) continue;
+            const bcVal = String(bc.value || '').trim().toLowerCase();
+            if (bc.type === 'phone' && curPhoneNorm && curPhoneNorm === normPortalPhoneGS(bcVal)) {
+              isBlockedReg = true; break;
+            }
+            if (bc.type === 'email' && curEmailNorm && curEmailNorm === bcVal) {
+              isBlockedReg = true; break;
+            }
+            if (bc.type === 'social' && curTgNorm && curTgNorm === bcVal.replace(/^@+/, '')) {
+              isBlockedReg = true; break;
+            }
+          }
+        }
+        if (isBlockedReg) {
+          return jsonResponse({
+            success: false,
+            portalHandled: true,
+            blocked: true,
+            errorCode: 'REGISTRATION_BLOCKED',
+            error: 'BLOCKED'
+          });
+        }
+      } catch (secErr) {}
+
+      const regSheetSub = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+      const subSheet = getRegistrationSubmissionsSheetGS(ss);
+      const newRegId = generateNextRegistrantIdGS(
+        ss,
+        String(subObj.registrationIdMode || 'random'),
+        Number(subObj.registrationIdLength) || 7
       );
+      const stage1ProgramId = String(subObj.stage1DefaultProgramId || 'prog_default').trim() || 'prog_default';
+      const stage1ClassroomId = String(subObj.stage1DefaultClassroomId || '').trim();
+      const stage1ProgramName = String(subObj.stage1ProgramName || 'القسم الافتراضي (المرحلة التمهيدية)').trim();
+      const stage1ClassroomName = String(subObj.stage1DefaultClassroomName || stage1ClassroomId || '').trim();
+      const tgCfgSub = readTelegramConfigGS(ss);
+      const cleanBotUser = String((tgCfgSub && tgCfgSub.botUsername) || subObj.botUsername || '').replace(/^@/, '').trim();
+      const regLang = String(subObj.preferredLang || subObj.lang || 'ar').trim() || 'ar';
+      const tz = ss.getSpreadsheetTimeZone() || 'Asia/Riyadh';
+      const nowSub = Utilities.formatDate(new Date(), tz, 'yyyy/MM/dd HH:mm');
+      const hasGeo = subObj.lat !== undefined && subObj.lat !== null && subObj.lng !== undefined && subObj.lng !== null &&
+        String(subObj.lat) !== '' && String(subObj.lng) !== '' && !isNaN(Number(subObj.lat)) && !isNaN(Number(subObj.lng));
+      const regLocDisplay = hasGeo ? (Number(subObj.lat).toFixed(5) + ', ' + Number(subObj.lng).toFixed(5)) : '';
+      const initialDevicesList = regDeviceId
+        ? [{ deviceId: regDeviceId, location: regLocDisplay || 'تسجيل جديد', lastLogin: nowSub }]
+        : [];
+      const tgDeepLink = cleanBotUser ? ('https://t.me/' + cleanBotUser + '?start=' + newRegId) : '';
+      const tgQrUrl = tgDeepLink
+        ? ('https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(tgDeepLink))
+        : '';
+
+      // 1. Add registrant row immediately to ID registrants (16 exact columns)
+      regSheetSub.appendRow([
+        newRegId,
+        regStudentName,
+        'مفعّل',
+        1,
+        JSON.stringify(initialDevicesList),
+        'مسموح',
+        '',
+        '',
+        stage1ProgramName || stage1ProgramId,
+        tgDeepLink,
+        tgQrUrl,
+        stage1ClassroomName,
+        '',
+        '',
+        regEmail,
+        regLang
+      ]);
+      try {
+        const regRowNum = regSheetSub.getLastRow();
+        regSheetSub.getRange(regRowNum, 1).setNumberFormat('@').setValue(String(newRegId));
+      } catch (e) {}
+
+      // 2. Append submission row to طلبات_التسجيل (14 exact Arabic columns)
+      const stage1StatusLabel = 'المرحلة 1 - في القسم الافتراضي (' + stage1ProgramName + ')';
+      subSheet.appendRow([
+        nowSub,
+        newRegId,
+        regStudentName,
+        stage1ProgramId,
+        'stage1_default',
+        stage1StatusLabel,
+        regTgUser,
+        regEmail,
+        '',
+        JSON.stringify(ansMap),
+        JSON.stringify(attList),
+        '',
+        regDeviceId,
+        regLocDisplay
+      ]);
+      try {
+        const appendedSubRow = subSheet.getLastRow();
+        subSheet.getRange(appendedSubRow, 2).setNumberFormat('@').setValue(String(newRegId));
+        if (regPhone) {
+          subSheet.getRange(appendedSubRow, 9).setNumberFormat('@').setValue(String(regPhone));
+        }
+      } catch (phoneFmtErr) {}
+
       return jsonResponse({
         success: true,
         portalHandled: true,
-        submissionId: recId,
-        assignedStudentId: String(sub.assignedStudentId || '').trim(),
-        message: 'تم إرسال طلب التسجيل بنجاح! سيتم مراجعته والتواصل معك.'
+        registrationId: newRegId,
+        botUsername: cleanBotUser,
+        telegramDeepLink: tgDeepLink,
+        student: {
+          id: newRegId,
+          name: regStudentName,
+          status: 'مفعّل',
+          maxDevices: 1,
+          devices: initialDevicesList,
+          requireLocation: false,
+          programId: stage1ProgramName || stage1ProgramId,
+          classroomId: stage1ClassroomName,
+          telegramDirectUrl: tgDeepLink || undefined,
+          telegramQrImageUrl: tgQrUrl || undefined,
+          email: regEmail || undefined,
+          preferredLang: regLang
+        },
+        message: 'تم إرسال طلب التسجيل بنجاح!'
       });
     }
 
     if (action === 'get_registration_submissions') {
-      return jsonResponse({ success: true, portalHandled: true, submissions: readAllRegSubmissionsGS(ss) });
-    }
-
-    if (action === 'transfer_registration_stage') {
-      const sheet = ensureSheet(ss, REG_SUBMISSIONS_SHEET, REG_SUBMISSIONS_HEADERS);
-      const recId = String(body.submissionId || body.id || '').trim();
-      const targetStage = String(body.targetStage || body.stage || 'stage2_assigned').trim();
-      const assignedProgramId = String(body.programId || body.assignedProgramId || '').trim();
-      const assignedClassroomId = String(body.classroomId || body.assignedClassroomId || '').trim();
-      let assignedStudentId = String(body.studentId || body.assignedStudentId || '').trim();
-      const all = readAllRegSubmissionsGS(ss);
-      let target = null;
-      for (let i = 0; i < all.length; i++) {
-        if (all[i].id === recId) { target = all[i]; break; }
-      }
-      if (!target) {
-        return jsonResponse({ success: false, portalHandled: true, error: 'الطلب غير موجود.' });
-      }
-      if (targetStage === 'stage2_assigned' && !assignedStudentId) {
-        assignedStudentId = target.assignedStudentId || generateNextStudentIdGS(ss);
-      }
-      if (targetStage === 'stage2_assigned' && assignedStudentId) {
-        const regSheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
-        upsertRowByKeys(
-          regSheet,
-          REGISTRANTS_HEADERS,
-          [{ header: 'ID', value: assignedStudentId }],
-          {
-            ID: assignedStudentId,
-            Name: target.studentName,
-            Status: 'مفعل',
-            MaxDevices: '2',
-            DevicesJSON: '[]',
-            RequireLocation: 'لا',
-            ProgramId: assignedProgramId,
-            ClassroomId: assignedClassroomId,
-            Email: target.email || '',
-            PreferredLang: target.preferredLang || 'ar'
-          }
-        );
-      }
-      const now = new Date().toISOString();
-      upsertRowByKeys(
-        sheet,
-        REG_SUBMISSIONS_HEADERS,
-        [{ header: 'id', value: recId }],
-        {
-          id: recId,
-          stage: targetStage,
-          studentName: target.studentName,
-          phone: target.phone,
-          email: target.email,
-          country: target.country,
-          preferredLang: target.preferredLang,
-          assignedStudentId: assignedStudentId,
-          assignedProgramId: assignedProgramId,
-          assignedClassroomId: assignedClassroomId,
-          answersJson: JSON.stringify(target.answers || {}),
-          attachmentsJson: JSON.stringify(target.attachments || []),
-          adminNotes: String(body.adminNotes !== undefined ? body.adminNotes : target.adminNotes || ''),
-          submittedAt: target.submittedAt || now,
-          updatedAt: now
-        }
-      );
       return jsonResponse({
         success: true,
         portalHandled: true,
-        studentId: assignedStudentId,
-        message: targetStage === 'stage2_assigned'
-          ? ('تم اعتماد المشترك وإضافته في ID registrants برقم: ' + assignedStudentId)
-          : 'تم تحديث حالة الطلب بنجاح.'
+        submissions: readRegistrationSubmissionsGS(ss)
+      });
+    }
+
+    if (action === 'transfer_registration_stage') {
+      const tRegId = normRegDigitsGS(body.registrationId || body.studentId || body.submissionId || '');
+      const tProgId = String(body.targetProgramId || body.programId || 'prog_default').trim();
+      const tProgName = String(body.targetProgramName || tProgId).trim();
+      const tClsId = body.targetClassroomId !== undefined ? String(body.targetClassroomId || '').trim() : undefined;
+      const tClsName = body.targetClassroomName !== undefined ? String(body.targetClassroomName || '').trim() : '';
+      const tFullLabel = tClsName ? (tProgName + ' (' + tClsName + ')') : tProgName;
+      const tStage = String(body.stage || body.targetStage || 'stage2_assigned').trim();
+      const tStatusLabel = String(body.statusLabel || ('تم التحويل إلى: ' + tFullLabel)).trim();
+      const tAccountStatus = String(body.accountStatus || (tStage === 'paused' ? 'معطّل' : 'مفعّل')).trim();
+      const tNotes = body.adminNotes !== undefined ? String(body.adminNotes) : undefined;
+      const tSheetProgVal = tProgName || tProgId;
+      const tSheetClsVal = tClsName || (tClsId !== undefined ? tClsId : '');
+
+      const rSheetT = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+      let matchedStudentNameT = String(body.studentName || '').trim();
+      if (rSheetT.getLastRow() >= 2 && tRegId) {
+        const regRowsT = rSheetT.getRange(2, 1, rSheetT.getLastRow() - 1, Math.max(12, rSheetT.getLastColumn())).getValues();
+        for (let riT = 0; riT < regRowsT.length; riT++) {
+          if (normRegDigitsGS(regRowsT[riT][0]) === tRegId) {
+            rSheetT.getRange(riT + 2, 3).setValue(tAccountStatus);
+            rSheetT.getRange(riT + 2, 9).setValue(tSheetProgVal);
+            if (tClsId !== undefined || tClsName) {
+              rSheetT.getRange(riT + 2, 12).setValue(tSheetClsVal);
+            }
+            if (!matchedStudentNameT) matchedStudentNameT = String(regRowsT[riT][1] || '').trim();
+            break;
+          }
+        }
+      }
+
+      const sSheetT = getRegistrationSubmissionsSheetGS(ss);
+      if (sSheetT.getLastRow() >= 2 && tRegId) {
+        const sRows = sSheetT.getRange(2, 1, sSheetT.getLastRow() - 1, 12).getValues();
+        for (let si = 0; si < sRows.length; si++) {
+          if (normRegDigitsGS(sRows[si][1]) === tRegId) {
+            const rNum = si + 2;
+            sSheetT.getRange(rNum, 4).setValue(tProgId);
+            sSheetT.getRange(rNum, 5).setValue(tStage);
+            sSheetT.getRange(rNum, 6).setValue(tStatusLabel);
+            if (tNotes !== undefined) sSheetT.getRange(rNum, 12).setValue(tNotes);
+          }
+        }
+      }
+
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        message: 'تم تحويل المشترك (' + (matchedStudentNameT || tRegId) + ') إلى (' + tFullLabel + ') بنجاح!'
       });
     }
 
     if (action === 'delete_registration_submission') {
-      const recId = String(body.submissionId || body.id || '').trim();
-      deleteSheetRowByIdGS(ensureSheet(ss, REG_SUBMISSIONS_SHEET, REG_SUBMISSIONS_HEADERS), 'id', recId);
-      return jsonResponse({ success: true, portalHandled: true });
+      const delId = normRegDigitsGS(body.registrationId || body.submissionId || body.id || '');
+      const delRowIdx = Number(body.rowIndex) || 0;
+      const sSheetD = getRegistrationSubmissionsSheetGS(ss);
+      if (delRowIdx >= 2 && delRowIdx <= sSheetD.getLastRow()) {
+        sSheetD.deleteRow(delRowIdx);
+      } else if (delId && sSheetD.getLastRow() >= 2) {
+        const dRows = sSheetD.getRange(2, 1, sSheetD.getLastRow() - 1, 2).getValues();
+        for (let di = dRows.length - 1; di >= 0; di--) {
+          if (normRegDigitsGS(dRows[di][1]) === delId) {
+            sSheetD.deleteRow(di + 2);
+            break;
+          }
+        }
+      }
+      return jsonResponse({ success: true, portalHandled: true, message: 'تم حذف سجل الطلب بنجاح.' });
     }
 
     if (action === 'submit_program_request') {
-      const sheet = ensureSheet(ss, PROGRAM_REQUESTS_SHEET, PROGRAM_REQUESTS_HEADERS);
-      const now = new Date().toISOString();
-      const reqObj = body.request || body || {};
-      const recId = String(reqObj.id || ('preq_' + Date.now()));
-      upsertRowByKeys(
-        sheet,
-        PROGRAM_REQUESTS_HEADERS,
-        [{ header: 'id', value: recId }],
-        {
-          id: recId,
-          status: 'pending',
-          studentId: String(reqObj.studentId || '').trim(),
-          studentName: String(reqObj.studentName || reqObj.name || '').trim(),
-          phone: String(reqObj.phone || '').trim(),
-          email: String(reqObj.email || '').trim(),
-          programId: String(reqObj.programId || '').trim(),
-          programTitle: String(reqObj.programTitle || '').trim(),
-          message: String(reqObj.message || reqObj.notes || '').trim(),
-          adminNotes: '',
-          createdAt: now,
-          updatedAt: now
+      const reqNameIn = String(body.studentName || '').trim();
+      const reqIdIn = normRegDigitsGS(body.studentId || '');
+      const allRegsPr = readAllPortalRegistrantsGS(ss);
+      const normReqName = normRegArabicGS(reqNameIn);
+      let foundReg = null;
+      for (let pi = 0; pi < allRegsPr.length; pi++) {
+        if (normRegDigitsGS(allRegsPr[pi].id) === reqIdIn && normRegArabicGS(allRegsPr[pi].name) === normReqName) {
+          foundReg = allRegsPr[pi];
+          break;
         }
-      );
+      }
+      if (!foundReg) {
+        return jsonResponse({
+          success: false,
+          portalHandled: true,
+          notFound: true,
+          error: 'لم نتمكن من مطابقة الاسم ورقم المشترك في السجل. إذا كنت مشتركاً جديداً يرجى تعبئة استمارة التسجيل أولاً.'
+        });
+      }
+      if (isRegistrantDisabledPortalGS(foundReg.status)) {
+        return jsonResponse({
+          success: false,
+          portalHandled: true,
+          disabled: true,
+          error: 'هذا الحساب موقوف أو معلّق حالياً، يرجى التواصل مع الإدارة.'
+        });
+      }
+
+      const prSheet = getProgramRequestsSheetGS(ss);
+      const targetCardId = String(body.targetProgramCardId || '').trim();
+      const targetTitle = String(body.targetProgramTitle || '').trim();
+      const targetProgId = String(body.targetProgramId || '').trim();
+      const targetClsId = String(body.targetClassroomId || '').trim();
+      const targetClsName = String(body.targetClassroomName || '').trim();
+      const stuNote = String(body.studentNote || body.message || '').trim();
+      const reqSource = String(body.source || 'portal').trim();
+      const isWaitlistPr = Boolean(body.isWaitlist);
+
+      // Prevent duplicate requests for the same subscriber & program
+      if (prSheet.getLastRow() >= 2) {
+        const existingRowsPr = prSheet.getRange(2, 1, prSheet.getLastRow() - 1, Math.max(12, prSheet.getLastColumn())).getValues();
+        for (let ei = existingRowsPr.length - 1; ei >= 0; ei--) {
+          const eRow = existingRowsPr[ei];
+          if (normRegDigitsGS(eRow[2]) !== foundReg.id) continue;
+          const eCardId = String(eRow[5] || '').trim();
+          const eProgTitle = String(eRow[6] || '').trim();
+          const eProgId = String(eRow[7] || '').trim();
+          const sameProg =
+            (targetCardId && eCardId === targetCardId) ||
+            (!targetCardId && targetProgId && eProgId === targetProgId) ||
+            (!targetCardId && !targetProgId && targetTitle && eProgTitle === targetTitle);
+          if (!sameProg) continue;
+          const eStatus = String(eRow[8] || 'pending').trim().toLowerCase();
+          const eReqId = String(eRow[0] || '').trim();
+          if (eStatus === 'pending') {
+            return jsonResponse({
+              success: false,
+              portalHandled: true,
+              requestStatus: 'pending',
+              requestId: eReqId,
+              error: 'طلبك السابق لهذا البرنامج ما زال قيد الانتظار والمراجعة.'
+            });
+          }
+          if (eStatus === 'approved') {
+            return jsonResponse({
+              success: false,
+              portalHandled: true,
+              requestStatus: 'approved',
+              requestId: eReqId,
+              error: 'تم قبول طلبك مسبقاً في هذا البرنامج ✅'
+            });
+          }
+        }
+      }
+
+      const prId = 'PR-' + new Date().getTime().toString().slice(-6);
+      const nowPr = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone() || 'Asia/Riyadh', 'yyyy/MM/dd HH:mm');
+      const extraPrMeta = {
+        targetClassroomId: targetClsId,
+        targetClassroomName: targetClsName,
+        phone: String(body.phone || '').trim() || undefined,
+        telegramUsername: String(body.telegramUsername || '').trim() || undefined,
+        email: String(body.email || foundReg.email || '').trim() || undefined,
+        source: reqSource,
+        isWaitlist: isWaitlistPr
+      };
+      prSheet.appendRow([
+        prId,
+        nowPr,
+        foundReg.id,
+        foundReg.name,
+        foundReg.programId || '',
+        targetCardId,
+        targetTitle,
+        targetProgId,
+        'pending',
+        isWaitlistPr ? 'قائمة انتظار — قيد المراجعة' : 'قيد المراجعة',
+        stuNote,
+        '',
+        JSON.stringify(extraPrMeta)
+      ]);
+
       return jsonResponse({
         success: true,
         portalHandled: true,
-        requestId: recId,
-        message: 'تم إرسال طلب الانضمام إلى البرنامج بنجاح!'
+        requestId: prId,
+        requestStatus: 'pending',
+        isWaitlist: isWaitlistPr,
+        student: foundReg
       });
     }
 
     if (action === 'get_program_requests') {
-      return jsonResponse({ success: true, portalHandled: true, requests: readAllProgramRequestsGS(ss) });
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        requests: readProgramRequestsGS(ss)
+      });
     }
 
     if (action === 'update_program_request_status') {
-      const sheet = ensureSheet(ss, PROGRAM_REQUESTS_SHEET, PROGRAM_REQUESTS_HEADERS);
-      const recId = String(body.requestId || body.id || '').trim();
-      const status = String(body.status || 'approved').trim();
-      const all = readAllProgramRequestsGS(ss);
-      let target = null;
-      for (let i = 0; i < all.length; i++) {
-        if (all[i].id === recId) { target = all[i]; break; }
-      }
-      if (!target) {
-        return jsonResponse({ success: false, portalHandled: true, error: 'طلب البرنامج غير موجود.' });
-      }
-      upsertRowByKeys(
-        sheet,
-        PROGRAM_REQUESTS_HEADERS,
-        [{ header: 'id', value: recId }],
-        {
-          id: target.id,
-          status: status,
-          studentId: target.studentId,
-          studentName: target.studentName,
-          phone: target.phone,
-          email: target.email,
-          programId: target.programId,
-          programTitle: target.programTitle,
-          message: target.message,
-          adminNotes: String(body.adminNotes !== undefined ? body.adminNotes : target.adminNotes || ''),
-          createdAt: target.createdAt,
-          updatedAt: new Date().toISOString()
+      const uRowIdx = Number(body.rowIndex) || 0;
+      const uReqId = String(body.requestId || body.id || '').trim();
+      const uRegId = normRegDigitsGS(body.registrationId || '');
+      const uStatus = String(body.status || 'approved').trim();
+      const uStatusLabel = String(body.statusLabel || (uStatus === 'approved' ? 'تمت الموافقة والترقية' : 'مؤجل')).trim();
+      const uTargetProgId = String(body.targetProgramId || '').trim();
+      const uTargetProgName = String(body.targetProgramName || uTargetProgId).trim();
+      const uAdminNotes = body.adminNotes !== undefined ? String(body.adminNotes) : undefined;
+
+      const prSheetU = getProgramRequestsSheetGS(ss);
+      let targetPrRow = 0;
+      if (uRowIdx >= 2 && uRowIdx <= prSheetU.getLastRow()) {
+        targetPrRow = uRowIdx;
+      } else if (uReqId && prSheetU.getLastRow() >= 2) {
+        const prRowsU = prSheetU.getRange(2, 1, prSheetU.getLastRow() - 1, 1).getValues();
+        for (let ui = 0; ui < prRowsU.length; ui++) {
+          if (String(prRowsU[ui][0] || '').trim() === uReqId) {
+            targetPrRow = ui + 2;
+            break;
+          }
         }
-      );
-      return jsonResponse({ success: true, portalHandled: true });
+      }
+
+      let savedExtraClsId = '';
+      let savedExtraClsName = '';
+      if (targetPrRow >= 2) {
+        try {
+          const rowValsU = prSheetU.getRange(targetPrRow, 1, 1, Math.max(13, prSheetU.getLastColumn())).getValues()[0];
+          if (rowValsU[12]) {
+            const parsedExU = JSON.parse(String(rowValsU[12])) || {};
+            savedExtraClsId = String(parsedExU.targetClassroomId || '').trim();
+            savedExtraClsName = String(parsedExU.targetClassroomName || '').trim();
+          }
+        } catch (exErr) {}
+        prSheetU.getRange(targetPrRow, 9).setValue(uStatus);
+        prSheetU.getRange(targetPrRow, 10).setValue(uStatusLabel);
+        if (uTargetProgId) prSheetU.getRange(targetPrRow, 8).setValue(uTargetProgId);
+        if (uAdminNotes !== undefined) prSheetU.getRange(targetPrRow, 12).setValue(uAdminNotes);
+      }
+
+      let matchedNameU = String(body.studentName || '').trim();
+      let finalAssignedRegId = uRegId;
+      if (uStatus === 'approved' && uTargetProgId) {
+        const rSheetU = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
+        const uSheetProgVal = uTargetProgName || uTargetProgId;
+        const resolvedClsId = String(body.targetClassroomId || savedExtraClsId || '').trim();
+        const resolvedClsName = String(body.targetClassroomName || savedExtraClsName || '').trim();
+        const uSheetClsVal = resolvedClsName || resolvedClsId;
+        let foundExistingReg = false;
+        if (uRegId && rSheetU.getLastRow() >= 2) {
+          const regRowsU = rSheetU.getRange(2, 1, rSheetU.getLastRow() - 1, Math.max(12, rSheetU.getLastColumn())).getValues();
+          for (let ru = 0; ru < regRowsU.length; ru++) {
+            if (normRegDigitsGS(regRowsU[ru][0]) === uRegId) {
+              rSheetU.getRange(ru + 2, 3).setValue('مفعّل');
+              rSheetU.getRange(ru + 2, 9).setValue(uSheetProgVal);
+              if (uSheetClsVal) rSheetU.getRange(ru + 2, 12).setValue(uSheetClsVal);
+              if (!matchedNameU) matchedNameU = String(regRowsU[ru][1] || '').trim();
+              foundExistingReg = true;
+              break;
+            }
+          }
+        }
+        if (!foundExistingReg && matchedNameU) {
+          finalAssignedRegId = generateNextRegistrantIdGS(ss, 'random', 7);
+          rSheetU.appendRow([finalAssignedRegId, matchedNameU, 'مفعّل', 1, '[]', 'مسموح', '', '', uSheetProgVal, '', '', uSheetClsVal, '', '', '', 'ar']);
+          if (targetPrRow >= 2) prSheetU.getRange(targetPrRow, 3).setValue(finalAssignedRegId);
+        }
+        if (finalAssignedRegId) {
+          const subSheetU = getRegistrationSubmissionsSheetGS(ss);
+          if (subSheetU.getLastRow() >= 2) {
+            const sRowsU = subSheetU.getRange(2, 1, subSheetU.getLastRow() - 1, 12).getValues();
+            for (let su = 0; su < sRowsU.length; su++) {
+              if (normRegDigitsGS(sRowsU[su][1]) === finalAssignedRegId) {
+                subSheetU.getRange(su + 2, 4).setValue(uTargetProgId);
+                subSheetU.getRange(su + 2, 5).setValue('stage2_assigned');
+                subSheetU.getRange(su + 2, 6).setValue('تم التحويل إلى: ' + uTargetProgName);
+              }
+            }
+          }
+        }
+      }
+
+      return jsonResponse({
+        success: true,
+        portalHandled: true,
+        assignedRegistrationId: finalAssignedRegId,
+        message: uStatus === 'approved'
+          ? ('تمت الموافقة ونقل المشترك (' + (matchedNameU || finalAssignedRegId) + ') إلى ' + uTargetProgName)
+          : 'تم تحديث حالة طلب البرنامج بنجاح.'
+      });
     }
 
     if (action === 'delete_program_request') {
-      const recId = String(body.requestId || body.id || '').trim();
-      deleteSheetRowByIdGS(ensureSheet(ss, PROGRAM_REQUESTS_SHEET, PROGRAM_REQUESTS_HEADERS), 'id', recId);
+      const delPrRow = Number(body.rowIndex) || 0;
+      const delPrId = String(body.requestId || body.id || '').trim();
+      const prSheetD = getProgramRequestsSheetGS(ss);
+      if (delPrRow >= 2 && delPrRow <= prSheetD.getLastRow()) {
+        prSheetD.deleteRow(delPrRow);
+      } else if (delPrId && prSheetD.getLastRow() >= 2) {
+        const prRowsD = prSheetD.getRange(2, 1, prSheetD.getLastRow() - 1, 1).getValues();
+        for (let pdi = prRowsD.length - 1; pdi >= 0; pdi--) {
+          if (String(prRowsD[pdi][0] || '').trim() === delPrId) {
+            prSheetD.deleteRow(pdi + 2);
+            break;
+          }
+        }
+      }
       return jsonResponse({ success: true, portalHandled: true });
     }
 
@@ -384,28 +665,666 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
 `;
 
 export const APPS_SCRIPT_PORTAL_HELPERS = String.raw`
-function readPortalJsonKVGS(ss, sheetName, headers, key, fallback) {
-  const sheet = ensureSheet(ss, sheetName, headers);
-  const rows = readSheetObjects(sheet);
-  for (let i = 0; i < rows.length; i++) {
-    if (String(rows[i].key || '').trim() === key) {
-      return parseJsonSafe(rows[i].value, fallback);
-    }
+function normRegDigitsGS(raw) {
+  return String(raw === undefined || raw === null ? '' : raw)
+    .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+    .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+    .trim();
+}
+
+function normRegArabicGS(raw) {
+  return String(raw || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function normPortalPhoneGS(rawVal) {
+  const digits = normRegDigitsGS(rawVal).replace(/[^0-9]/g, '');
+  if (digits.length < 7) return '';
+  if (digits.indexOf('66') === 0 && digits.length >= 10 && digits.length <= 12) {
+    return '0' + digits.slice(2);
   }
-  return fallback;
+  return digits;
 }
 
-function writePortalJsonKVGS(ss, sheetName, headers, key, value) {
-  const sheet = ensureSheet(ss, sheetName, headers);
-  upsertRowByKeys(
-    sheet,
-    headers,
-    [{ header: 'key', value: key }],
-    { key: key, value: JSON.stringify(value), updatedAt: new Date().toISOString() }
-  );
+function isRegistrantDisabledPortalGS(status) {
+  const s = String(status || '').trim().toLowerCase();
+  return s === 'معطل' || s === 'معطّل' || s === 'موقوف' || s === 'معلق' || s === 'معلّق' || s === 'disabled' || s === 'inactive';
 }
 
-function uploadPortalBase64ToDriveGS(ss, dataUrlOrBase64, mimeType, fileName) {
+// =========================================================================
+// 1. محتوى_الرئيسية (14 exact columns matching spoke-2)
+// =========================================================================
+function getHomeContentSheetGS(ss) {
+  let sheet = ss.getSheetByName(HOME_CONTENT_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(HOME_CONTENT_SHEET_NAME);
+    const headers = [
+      'ID', 'النوع (announcement/slideshow/video/link)', 'العنوان', 'النص / الوصف',
+      'رابط الوسائط / الفيديو', 'الرابط التفاعلي', 'نص الزر', 'الوسم', 'اللون',
+      'مفعّل', 'الترتيب', 'الشرائح JSON', 'البرامج المستهدفة JSON', 'الترجمات JSON'
+    ];
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#312e81').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.setRightToLeft(true);
+  }
+  return sheet;
+}
+
+function readHomeContentBlocksGS(ss) {
+  const sheet = ss.getSheetByName(HOME_CONTENT_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+  const colCount = Math.max(14, sheet.getLastColumn());
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, colCount).getValues();
+  const list = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const bId = String(r[0] || '').trim();
+    const bTitle = String(r[2] || '').trim();
+    const bBody = String(r[3] || '').trim();
+    const bMedia = String(r[4] || '').trim();
+    const bLink = String(r[5] || '').trim();
+    let slidesArr = [];
+    try { if (r[11]) slidesArr = JSON.parse(String(r[11])); } catch (e) {}
+    if (!bId && !bTitle && !bBody && !bMedia && !bLink && (!Array.isArray(slidesArr) || slidesArr.length === 0)) continue;
+    const rawEnabled = String(r[9] === undefined || r[9] === null || r[9] === '' ? 'true' : r[9]).trim().toLowerCase();
+    const isEnabled = rawEnabled !== 'false' && rawEnabled !== '0' && rawEnabled !== 'لا' && rawEnabled !== 'no';
+    const progIdsArr = [];
+    const rawProgCell = r[12] !== undefined && r[12] !== null ? String(r[12]).trim() : '';
+    if (rawProgCell && rawProgCell !== 'all' && rawProgCell !== 'الكل') {
+      if (rawProgCell.charAt(0) === '[') {
+        try {
+          const parsedPids = JSON.parse(rawProgCell);
+          if (Array.isArray(parsedPids)) {
+            for (let pi = 0; pi < parsedPids.length; pi++) {
+              const pv = String(parsedPids[pi] || '').trim();
+              if (pv && pv !== 'all' && pv !== 'الكل') progIdsArr.push(pv);
+            }
+          }
+        } catch (e) {}
+      } else {
+        const splitPids = rawProgCell.split(',');
+        for (let si = 0; si < splitPids.length; si++) {
+          const sv = String(splitPids[si] || '').trim();
+          if (sv && sv !== 'all' && sv !== 'الكل') progIdsArr.push(sv);
+        }
+      }
+    }
+    let trObj = {};
+    try { if (r[13]) trObj = JSON.parse(String(r[13])) || {}; } catch (e) {}
+    list.push({
+      id: bId || ('home_blk_' + (i + 1)),
+      type: String(r[1] || 'announcement').trim() || 'announcement',
+      title: bTitle,
+      titleTh: String(trObj.titleTh || '').trim(),
+      titleEn: String(trObj.titleEn || '').trim(),
+      body: bBody,
+      bodyTh: String(trObj.bodyTh || '').trim(),
+      bodyEn: String(trObj.bodyEn || '').trim(),
+      mediaUrl: bMedia,
+      linkUrl: bLink,
+      buttonLabel: String(r[6] || '').trim(),
+      buttonLabelTh: String(trObj.buttonLabelTh || '').trim(),
+      buttonLabelEn: String(trObj.buttonLabelEn || '').trim(),
+      badgeText: String(r[7] || '').trim(),
+      badgeTextTh: String(trObj.badgeTextTh || '').trim(),
+      badgeTextEn: String(trObj.badgeTextEn || '').trim(),
+      accentColor: String(r[8] || 'emerald').trim() || 'emerald',
+      enabled: isEnabled,
+      sortOrder: Number(r[10]) || (i + 1),
+      slides: Array.isArray(slidesArr) ? slidesArr : [],
+      programIds: progIdsArr
+    });
+  }
+  list.sort(function (a, b) { return (a.sortOrder || 0) - (b.sortOrder || 0); });
+  return list;
+}
+
+function writeHomeContentBlocksGS(ss, blocks) {
+  const sheet = getHomeContentSheetGS(ss);
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(14, sheet.getLastColumn())).clearContent();
+  }
+  if (!Array.isArray(blocks) || blocks.length === 0) return;
+  const rows = blocks.map(function (b, i) {
+    const pIds = Array.isArray(b.programIds) ? b.programIds : [];
+    const trJson = JSON.stringify({
+      titleTh: String(b.titleTh || ''),
+      titleEn: String(b.titleEn || ''),
+      bodyTh: String(b.bodyTh || ''),
+      bodyEn: String(b.bodyEn || ''),
+      buttonLabelTh: String(b.buttonLabelTh || ''),
+      buttonLabelEn: String(b.buttonLabelEn || ''),
+      badgeTextTh: String(b.badgeTextTh || ''),
+      badgeTextEn: String(b.badgeTextEn || '')
+    });
+    return [
+      String(b.id || ('home_blk_' + (i + 1))),
+      String(b.type || 'announcement'),
+      String(b.title || ''),
+      String(b.body || ''),
+      String(b.mediaUrl || ''),
+      String(b.linkUrl || ''),
+      String(b.buttonLabel || ''),
+      String(b.badgeText || ''),
+      String(b.accentColor || 'emerald'),
+      b.enabled === false ? 'false' : 'true',
+      Number(b.sortOrder) || (i + 1),
+      JSON.stringify(Array.isArray(b.slides) ? b.slides : []),
+      JSON.stringify(pIds),
+      trJson
+    ];
+  });
+  sheet.getRange(2, 1, rows.length, 14).setValues(rows);
+}
+
+// =========================================================================
+// 2. محتوى_البوابة_العامة (14 exact columns matching spoke-2)
+// =========================================================================
+function getPortalContentSheetGS(ss) {
+  let sheet = ss.getSheetByName(PORTAL_CONTENT_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(PORTAL_CONTENT_SHEET_NAME);
+    const headers = [
+      'المعرف', 'نوع السجل / القسم', 'العنوان', 'العنوان الفرعي', 'الوصف والمحتوى',
+      'رابط الوسائط', 'الرابط الإضافي', 'نص الزر', 'شارة / تصنيف',
+      'بيان إضافي 1', 'بيان إضافي 2', 'مفعّل', 'الترتيب', 'بيانات JSON'
+    ];
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#065f46').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.setRightToLeft(true);
+  }
+  return sheet;
+}
+
+function readPortalDataGS(ss) {
+  const sheet = ss.getSheetByName(PORTAL_CONTENT_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(14, sheet.getLastColumn())).getValues();
+  let settingsObj = null;
+  const items = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const id = String(row[0] || '').trim();
+    const sec = String(row[1] || '').trim();
+    if (!id && !sec) continue;
+    if (id === '__PORTAL_SETTINGS__' || sec === '__SETTINGS__') {
+      try { settingsObj = JSON.parse(String(row[13] || '{}')); } catch (e) {}
+      continue;
+    }
+    let extra = {};
+    try { if (row[13]) extra = JSON.parse(String(row[13])) || {}; } catch (e) {}
+    const enStr = String(row[11] === undefined || row[11] === '' ? 'true' : row[11]).trim().toLowerCase();
+    items.push({
+      id: id || ('pitem_' + i),
+      section: sec || 'about',
+      title: String(row[2] || '').trim(),
+      titleEn: extra.titleEn || undefined,
+      titleTh: extra.titleTh || undefined,
+      subtitle: String(row[3] || '').trim() || undefined,
+      subtitleEn: extra.subtitleEn || undefined,
+      subtitleTh: extra.subtitleTh || undefined,
+      description: String(row[4] || '').trim(),
+      descriptionEn: extra.descriptionEn || undefined,
+      descriptionTh: extra.descriptionTh || undefined,
+      mediaUrl: String(row[5] || '').trim() || undefined,
+      galleryImages: Array.isArray(extra.galleryImages) ? extra.galleryImages : undefined,
+      thumbnailUrl: extra.thumbnailUrl || undefined,
+      chatThumbnailUrl: extra.chatThumbnailUrl || undefined,
+      linkUrl: String(row[6] || '').trim() || undefined,
+      linkLabel: String(row[7] || '').trim() || undefined,
+      linkLabelEn: extra.linkLabelEn || undefined,
+      linkLabelTh: extra.linkLabelTh || undefined,
+      badgeText: String(row[8] || '').trim() || undefined,
+      badgeTextEn: extra.badgeTextEn || undefined,
+      badgeTextTh: extra.badgeTextTh || undefined,
+      metaPrimary: String(row[9] || '').trim() || undefined,
+      metaPrimaryEn: extra.metaPrimaryEn || undefined,
+      metaPrimaryTh: extra.metaPrimaryTh || undefined,
+      metaSecondary: String(row[10] || '').trim() || undefined,
+      metaSecondaryEn: extra.metaSecondaryEn || undefined,
+      metaSecondaryTh: extra.metaSecondaryTh || undefined,
+      actionType: extra.actionType || undefined,
+      slug: extra.slug || undefined,
+      targetProgramId: extra.targetProgramId || undefined,
+      targetClassroomId: extra.targetClassroomId || undefined,
+      targetClassroomName: extra.targetClassroomName || undefined,
+      enabled: !(enStr === 'false' || enStr === '0' || enStr === 'لا'),
+      sortOrder: Number(row[12]) || (i + 1),
+      showOnHome: extra.showOnHome !== undefined ? Boolean(extra.showOnHome) : undefined,
+      showInStore: extra.showInStore !== undefined ? Boolean(extra.showInStore) : undefined,
+      cardColorTheme: extra.cardColorTheme || undefined,
+      price: extra.price !== undefined && extra.price !== null && extra.price !== '' ? Number(extra.price) || 0 : undefined,
+      compareAtPrice: extra.compareAtPrice ? Number(extra.compareAtPrice) : null,
+      format: extra.format || undefined,
+      duration: extra.duration || undefined,
+      durationEn: extra.durationEn || undefined,
+      durationTh: extra.durationTh || undefined,
+      durationValue: extra.durationValue || undefined,
+      durationUnit: extra.durationUnit || undefined,
+      startDate: extra.startDate || undefined,
+      startDateEn: extra.startDateEn || undefined,
+      startDateTh: extra.startDateTh || undefined,
+      instructor: extra.instructor || undefined,
+      instructorEn: extra.instructorEn || undefined,
+      instructorTh: extra.instructorTh || undefined,
+      seatsTotal: extra.seatsTotal !== undefined && extra.seatsTotal !== null && extra.seatsTotal !== '' ? Number(extra.seatsTotal) : undefined,
+      seatsLeft: extra.seatsLeft !== undefined && extra.seatsLeft !== null && extra.seatsLeft !== '' ? Number(extra.seatsLeft) : undefined,
+      showSeats: extra.showSeats !== undefined ? Boolean(extra.showSeats) : true,
+      enrollmentMode: extra.enrollmentMode || 'open',
+      postStartAction: extra.postStartAction || undefined,
+      announcementMessage: extra.announcementMessage || undefined,
+      announcementMessageEn: extra.announcementMessageEn || undefined,
+      announcementMessageTh: extra.announcementMessageTh || undefined,
+      filterTabIds: Array.isArray(extra.filterTabIds) ? extra.filterTabIds : undefined,
+      syllabus: Array.isArray(extra.syllabus) ? extra.syllabus : undefined,
+      syllabusEn: Array.isArray(extra.syllabusEn) ? extra.syllabusEn : undefined,
+      syllabusTh: Array.isArray(extra.syllabusTh) ? extra.syllabusTh : undefined,
+      recommendedProductIds: Array.isArray(extra.recommendedProductIds) ? extra.recommendedProductIds : undefined
+    });
+  }
+  items.sort(function (a, b) { return (a.sortOrder || 0) - (b.sortOrder || 0); });
+
+  // Auto-calculate remaining seats from ID registrants matching linked program & classroom
+  try {
+    let hasLinked = false;
+    for (let c = 0; c < items.length; c++) {
+      if (items[c].section === 'programs' && items[c].targetProgramId && items[c].seatsTotal !== undefined) {
+        hasLinked = true;
+        break;
+      }
+    }
+    if (hasLinked) {
+      const allRegs = readAllPortalRegistrantsGS(ss);
+      const sched = typeof readCourseScheduleGS === 'function' ? readCourseScheduleGS(ss) : null;
+      const progNameById = {};
+      const progIdByName = {};
+      const schedProgs = (sched && Array.isArray(sched.programs)) ? sched.programs : [];
+      for (let sp = 0; sp < schedProgs.length; sp++) {
+        const pid = String(schedProgs[sp].id || '').trim();
+        const pnm = String(schedProgs[sp].name || '').trim().toLowerCase();
+        if (pid && pnm) { progNameById[pid] = pnm; progIdByName[pnm] = pid; }
+      }
+      const clsNameById = {};
+      const clsIdByName = {};
+      const schedClss = (sched && Array.isArray(sched.classrooms)) ? sched.classrooms : [];
+      for (let sc = 0; sc < schedClss.length; sc++) {
+        const cid = String(schedClss[sc].id || '').trim();
+        const cnm = String(schedClss[sc].name || '').trim().toLowerCase();
+        if (cid && cnm) { clsNameById[cid] = cnm; clsIdByName[cnm] = cid; }
+      }
+      for (let pi = 0; pi < items.length; pi++) {
+        const card = items[pi];
+        if (card.section !== 'programs' || !card.targetProgramId || card.seatsTotal === undefined) continue;
+        const cardProgId = String(card.targetProgramId || '').trim();
+        const cardProgName = progNameById[cardProgId] || cardProgId.toLowerCase();
+        const cardClsId = String(card.targetClassroomId || '').trim();
+        const cardClsName = String(card.targetClassroomName || (cardClsId ? (clsNameById[cardClsId] || '') : '')).trim().toLowerCase();
+        let activeCount = 0;
+        for (let ri = 0; ri < allRegs.length; ri++) {
+          const rg = allRegs[ri];
+          if (isRegistrantDisabledPortalGS(rg.status)) continue;
+          const rProgRaw = String(rg.programId || '').trim();
+          const rProgLow = rProgRaw.toLowerCase();
+          const rProgRes = progIdByName[rProgLow] || rProgRaw;
+          if (!(rProgRaw === cardProgId || rProgRes === cardProgId || (cardProgName && rProgLow === cardProgName))) continue;
+          if (cardClsId || cardClsName) {
+            const rClsRaw = String(rg.classroomId || '').trim();
+            const rClsLow = rClsRaw.toLowerCase();
+            const rClsRes = clsIdByName[rClsLow] || rClsRaw;
+            const clsOk = (cardClsId && (rClsRaw === cardClsId || rClsRes === cardClsId)) || (cardClsName && rClsLow === cardClsName);
+            if (!clsOk) continue;
+          }
+          activeCount++;
+        }
+        card.seatsLeft = Math.max(0, Number(card.seatsTotal) - activeCount);
+      }
+    }
+  } catch (seatErr) {}
+
+  return { settings: settingsObj, items: items };
+}
+
+function writePortalDataGS(ss, dataObj) {
+  const sheet = getPortalContentSheetGS(ss);
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(14, sheet.getLastColumn())).clearContent();
+  }
+  const rows = [];
+  if (dataObj && dataObj.settings) {
+    rows.push([
+      '__PORTAL_SETTINGS__',
+      '__SETTINGS__',
+      String(dataObj.settings.academyName || ''),
+      String(dataObj.settings.academyTagline || ''),
+      String(dataObj.settings.heroTitle || ''),
+      String(dataObj.settings.heroMediaUrl || ''),
+      String(dataObj.settings.telegramBotUsername || ''),
+      String(dataObj.settings.stage1DefaultProgramId || 'prog_default'),
+      '', '', '', 'true', 0,
+      JSON.stringify(dataObj.settings)
+    ]);
+  }
+  const list = (dataObj && Array.isArray(dataObj.items)) ? dataObj.items : [];
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i] || {};
+    const extraObj = {
+      titleEn: it.titleEn || '',
+      titleTh: it.titleTh || '',
+      subtitleEn: it.subtitleEn || '',
+      subtitleTh: it.subtitleTh || '',
+      descriptionEn: it.descriptionEn || '',
+      descriptionTh: it.descriptionTh || '',
+      galleryImages: Array.isArray(it.galleryImages) ? it.galleryImages : [],
+      thumbnailUrl: it.thumbnailUrl || '',
+      chatThumbnailUrl: it.chatThumbnailUrl || '',
+      linkLabelEn: it.linkLabelEn || '',
+      linkLabelTh: it.linkLabelTh || '',
+      badgeTextEn: it.badgeTextEn || '',
+      badgeTextTh: it.badgeTextTh || '',
+      metaPrimaryEn: it.metaPrimaryEn || '',
+      metaPrimaryTh: it.metaPrimaryTh || '',
+      metaSecondaryEn: it.metaSecondaryEn || '',
+      metaSecondaryTh: it.metaSecondaryTh || '',
+      actionType: it.actionType || '',
+      slug: it.slug || '',
+      targetProgramId: it.targetProgramId || '',
+      targetClassroomId: it.targetClassroomId || '',
+      targetClassroomName: it.targetClassroomName || '',
+      showOnHome: it.showOnHome !== undefined ? Boolean(it.showOnHome) : undefined,
+      showInStore: it.showInStore !== undefined ? Boolean(it.showInStore) : undefined,
+      cardColorTheme: it.cardColorTheme || undefined,
+      price: it.price !== undefined && it.price !== null ? Number(it.price) : undefined,
+      compareAtPrice: it.compareAtPrice !== undefined && it.compareAtPrice !== null ? Number(it.compareAtPrice) : null,
+      format: it.format || '',
+      duration: it.duration || '',
+      durationEn: it.durationEn || '',
+      durationTh: it.durationTh || '',
+      durationValue: it.durationValue || '',
+      durationUnit: it.durationUnit || '',
+      startDate: it.startDate || '',
+      startDateEn: it.startDateEn || '',
+      startDateTh: it.startDateTh || '',
+      instructor: it.instructor || '',
+      instructorEn: it.instructorEn || '',
+      instructorTh: it.instructorTh || '',
+      seatsTotal: it.seatsTotal !== undefined && it.seatsTotal !== null ? Number(it.seatsTotal) : undefined,
+      seatsLeft: it.seatsLeft !== undefined && it.seatsLeft !== null ? Number(it.seatsLeft) : undefined,
+      showSeats: it.showSeats !== undefined ? Boolean(it.showSeats) : true,
+      enrollmentMode: it.enrollmentMode || 'open',
+      postStartAction: it.postStartAction || '',
+      announcementMessage: it.announcementMessage || '',
+      announcementMessageEn: it.announcementMessageEn || '',
+      announcementMessageTh: it.announcementMessageTh || '',
+      filterTabIds: Array.isArray(it.filterTabIds) ? it.filterTabIds : undefined,
+      syllabus: Array.isArray(it.syllabus) ? it.syllabus : undefined,
+      syllabusEn: Array.isArray(it.syllabusEn) ? it.syllabusEn : undefined,
+      syllabusTh: Array.isArray(it.syllabusTh) ? it.syllabusTh : undefined,
+      recommendedProductIds: Array.isArray(it.recommendedProductIds) ? it.recommendedProductIds : undefined
+    };
+    rows.push([
+      String(it.id || ('pitem_' + (i + 1))),
+      String(it.section || 'about'),
+      String(it.title || ''),
+      String(it.subtitle || ''),
+      String(it.description || ''),
+      String(it.mediaUrl || ''),
+      String(it.linkUrl || ''),
+      String(it.linkLabel || ''),
+      String(it.badgeText || ''),
+      String(it.metaPrimary || ''),
+      String(it.metaSecondary || ''),
+      it.enabled === false ? 'false' : 'true',
+      Number(it.sortOrder) || (i + 1),
+      JSON.stringify(extraObj)
+    ]);
+  }
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, 14).setValues(rows);
+  }
+}
+
+// =========================================================================
+// 3. أسئلة_التسجيل (12 exact columns matching spoke-2)
+// =========================================================================
+function getRegistrationQuestionsSheetGS(ss) {
+  let sheet = ss.getSheetByName(REG_QUESTIONS_SHEET_NAME);
+  const headers = [
+    'المعرف', 'السؤال (عربي)', 'السؤال (إنجليزي)', 'السؤال (تايلندي)',
+    'نوع الحقل', 'إلزامي', 'الخيارات JSON', 'نص توضيحي',
+    'رابط شرح', 'مفعّل', 'الترتيب', 'ترجمات ووصف إضافي JSON'
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet(REG_QUESTIONS_SHEET_NAME);
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.setRightToLeft(true);
+  } else if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < 12) {
+    sheet.getRange(1, 12, 1, 1).setValues([['ترجمات ووصف إضافي JSON']])
+      .setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function readRegistrationQuestionsGS(ss) {
+  const sheet = ss.getSheetByName(REG_QUESTIONS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(12, sheet.getLastColumn())).getValues();
+  const list = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const label = String(row[1] || '').trim();
+    if (!label) continue;
+    let opts = [];
+    try {
+      const parsedOpts = JSON.parse(String(row[6] || '[]'));
+      if (Array.isArray(parsedOpts)) opts = parsedOpts;
+    } catch (e) {
+      const rawOpt = String(row[6] || '').trim();
+      if (rawOpt) opts = rawOpt.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+    let extraQ = {};
+    try {
+      const parsedExtraQ = JSON.parse(String(row[11] || '{}'));
+      if (parsedExtraQ && typeof parsedExtraQ === 'object') extraQ = parsedExtraQ;
+    } catch (e2) {}
+    const reqStr = String(row[5] || '').trim().toLowerCase();
+    const enStr = String(row[9] === undefined || row[9] === '' ? 'true' : row[9]).trim().toLowerCase();
+    list.push({
+      id: String(row[0] || ('q_' + (i + 1))).trim(),
+      label: label,
+      labelEn: String(row[2] || '').trim() || undefined,
+      labelTh: String(row[3] || '').trim() || undefined,
+      description: String(extraQ.description || '').trim() || undefined,
+      descriptionEn: String(extraQ.descriptionEn || '').trim() || undefined,
+      descriptionTh: String(extraQ.descriptionTh || '').trim() || undefined,
+      type: String(row[4] || 'text').trim() || 'text',
+      required: (reqStr === 'true' || reqStr === '1' || reqStr === 'نعم'),
+      options: opts.length > 0 ? opts : undefined,
+      optionsEn: Array.isArray(extraQ.optionsEn) && extraQ.optionsEn.length > 0 ? extraQ.optionsEn : undefined,
+      optionsTh: Array.isArray(extraQ.optionsTh) && extraQ.optionsTh.length > 0 ? extraQ.optionsTh : undefined,
+      placeholder: String(row[7] || '').trim() || undefined,
+      placeholderEn: String(extraQ.placeholderEn || '').trim() || undefined,
+      placeholderTh: String(extraQ.placeholderTh || '').trim() || undefined,
+      guideUrl: String(row[8] || '').trim() || undefined,
+      enabled: !(enStr === 'false' || enStr === '0' || enStr === 'لا'),
+      sortOrder: Number(row[10]) || (i + 1)
+    });
+  }
+  list.sort(function (a, b) { return (a.sortOrder || 0) - (b.sortOrder || 0); });
+  return list;
+}
+
+function writeRegistrationQuestionsGS(ss, questions) {
+  const sheet = getRegistrationQuestionsSheetGS(ss);
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(12, sheet.getLastColumn())).clearContent();
+  }
+  const list = Array.isArray(questions) ? questions : [];
+  if (list.length === 0) return;
+  const rows = list.map(function (q, idx) {
+    const extraPayload = {
+      description: q.description || '',
+      descriptionEn: q.descriptionEn || '',
+      descriptionTh: q.descriptionTh || '',
+      placeholderEn: q.placeholderEn || '',
+      placeholderTh: q.placeholderTh || '',
+      optionsEn: Array.isArray(q.optionsEn) ? q.optionsEn : undefined,
+      optionsTh: Array.isArray(q.optionsTh) ? q.optionsTh : undefined
+    };
+    return [
+      String(q.id || ('q_' + (idx + 1))),
+      String(q.label || ''),
+      String(q.labelEn || ''),
+      String(q.labelTh || ''),
+      String(q.type || 'text'),
+      q.required ? 'نعم' : 'لا',
+      JSON.stringify(Array.isArray(q.options) ? q.options : []),
+      String(q.placeholder || ''),
+      String(q.guideUrl || ''),
+      q.enabled === false ? 'لا' : 'نعم',
+      Number(q.sortOrder) || (idx + 1),
+      JSON.stringify(extraPayload)
+    ];
+  });
+  sheet.getRange(2, 1, rows.length, 12).setValues(rows);
+}
+
+// =========================================================================
+// 4. طلبات_التسجيل (14 exact Arabic columns matching spoke-2)
+// =========================================================================
+function getRegistrationSubmissionsSheetGS(ss) {
+  let sheet = ss.getSheetByName(REG_SUBMISSIONS_SHEET_NAME);
+  const headers = [
+    'تاريخ التسجيل', 'رقم المشترك ID', 'اسم المتقدم', 'البرنامج الحالي',
+    'المرحلة', 'الحالة', 'قنوات التواصل / تيليغرام', 'البريد الإلكتروني',
+    'رقم الهاتف', 'الإجابات JSON', 'المرفقات JSON', 'ملاحظات الإدارة',
+    'معرف الجهاز', 'الموقع الجغرافي'
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet(REG_SUBMISSIONS_SHEET_NAME);
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#0c3868').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.getRange('B:B').setNumberFormat('@');
+    sheet.getRange('I:I').setNumberFormat('@');
+    sheet.setFrozenRows(1);
+    sheet.setRightToLeft(true);
+  } else {
+    if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < 14) {
+      sheet.getRange(1, 13, 1, 2).setValues([['معرف الجهاز', 'الموقع الجغرافي']])
+        .setBackground('#0c3868').setFontColor('#ffffff').setFontWeight('bold');
+    }
+    try { sheet.getRange('I:I').setNumberFormat('@'); } catch (fmtErr) {}
+  }
+  return sheet;
+}
+
+function readRegistrationSubmissionsGS(ss) {
+  const sheet = ss.getSheetByName(REG_SUBMISSIONS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(14, sheet.getLastColumn())).getValues();
+  const list = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const regId = normRegDigitsGS(row[1]);
+    const name = String(row[2] || '').trim();
+    if (!regId && !name) continue;
+    let ansObj = {};
+    try { ansObj = JSON.parse(String(row[9] || '{}')); } catch (e) {}
+    let attArr = [];
+    try { attArr = JSON.parse(String(row[10] || '[]')); } catch (e) {}
+    list.push({
+      rowIndex: i + 2,
+      submittedAt: String(row[0] || '').trim(),
+      registrationId: regId,
+      studentName: name,
+      programId: String(row[3] || 'prog_default').trim() || 'prog_default',
+      stage: String(row[4] || 'stage1_default').trim() || 'stage1_default',
+      status: String(row[5] || '').trim(),
+      telegramUsername: String(row[6] || '').trim() || undefined,
+      email: String(row[7] || '').trim() || undefined,
+      phone: String(row[8] || '').trim() || undefined,
+      answers: (ansObj && typeof ansObj === 'object') ? ansObj : {},
+      attachments: Array.isArray(attArr) ? attArr : [],
+      adminNotes: String(row[11] || '').trim() || undefined,
+      deviceId: String(row[12] || '').trim() || undefined,
+      location: String(row[13] || '').trim() || undefined
+    });
+  }
+  return list.reverse();
+}
+
+// =========================================================================
+// 5. طلبات_البرامج (13 exact Arabic columns matching spoke-2)
+// =========================================================================
+function getProgramRequestsSheetGS(ss) {
+  let sheet = ss.getSheetByName(PROGRAM_REQUESTS_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(PROGRAM_REQUESTS_SHEET_NAME);
+    const headers = [
+      'رقم الطلب', 'التاريخ والوقت', 'رقم المشترك ID', 'اسم المشترك',
+      'البرنامج الحالي', 'معرف بطاقة البرنامج', 'اسم البرنامج المطلوب', 'معرف البرنامج بالجدول',
+      'الحالة', 'وصف الحالة', 'ملاحظة المشترك', 'ملاحظة الإدارة', 'بيانات المتجر JSON'
+    ];
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#1e3a8a').setFontColor('#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.setRightToLeft(true);
+  }
+  return sheet;
+}
+
+function readProgramRequestsGS(ss) {
+  const sheet = ss.getSheetByName(PROGRAM_REQUESTS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(13, sheet.getLastColumn())).getValues();
+  const list = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const reqId = String(row[0] || '').trim();
+    const regId = String(row[2] || '').trim().toUpperCase() === 'NEW' ? 'NEW' : normRegDigitsGS(row[2]);
+    const sName = String(row[3] || '').trim();
+    if (!reqId && !regId && !sName) continue;
+    let extraStore = {};
+    try { if (row[12]) extraStore = JSON.parse(String(row[12])) || {}; } catch (e) {}
+    list.push({
+      rowIndex: i + 2,
+      requestId: reqId || ('preq_' + (i + 1)),
+      requestedAt: String(row[1] || '').trim(),
+      registrationId: regId,
+      studentName: sName,
+      currentProgramId: String(row[4] || '').trim() || undefined,
+      targetProgramCardId: String(row[5] || '').trim(),
+      targetProgramTitle: String(row[6] || '').trim(),
+      targetProgramId: String(row[7] || '').trim() || undefined,
+      targetClassroomId: extraStore.targetClassroomId || undefined,
+      targetClassroomName: extraStore.targetClassroomName || undefined,
+      status: String(row[8] || 'pending').trim() || 'pending',
+      statusLabel: String(row[9] || 'قيد المراجعة').trim(),
+      studentNote: String(row[10] || '').trim() || undefined,
+      adminNotes: String(row[11] || '').trim() || undefined,
+      phone: extraStore.phone || undefined,
+      telegramUsername: extraStore.telegramUsername || undefined,
+      email: extraStore.email || undefined,
+      paymentMethod: extraStore.paymentMethod || undefined,
+      bankReference: extraStore.bankReference || undefined,
+      pricePaid: extraStore.pricePaid !== undefined ? Number(extraStore.pricePaid) : undefined,
+      source: extraStore.source || undefined,
+      isWaitlist: Boolean(extraStore.isWaitlist)
+    });
+  }
+  return list.reverse();
+}
+
+function uploadPortalBase64ToDriveGS(ss, dataUrlOrBase64, mimeType, fileName, folderId) {
   const raw = String(dataUrlOrBase64 || '');
   let actualMime = mimeType || 'application/octet-stream';
   let base64 = raw;
@@ -416,8 +1335,14 @@ function uploadPortalBase64ToDriveGS(ss, dataUrlOrBase64, mimeType, fileName) {
   }
   const bytes = Utilities.base64Decode(base64);
   const blob = Utilities.newBlob(bytes, actualMime, fileName);
-  const folders = DriveApp.getFoldersByName('Flipbook_Portal_Media');
-  const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder('Flipbook_Portal_Media');
+  let folder = null;
+  if (folderId) {
+    try { folder = DriveApp.getFolderById(folderId); } catch (e) {}
+  }
+  if (!folder) {
+    const folders = DriveApp.getFoldersByName('Flipbook_Portal_Media');
+    folder = folders.hasNext() ? folders.next() : DriveApp.createFolder('Flipbook_Portal_Media');
+  }
   const file = folder.createFile(blob);
   try {
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
@@ -436,80 +1361,53 @@ function readAllPortalRegistrantsGS(ss) {
       id: String(r.ID || '').trim(),
       name: String(r.Name || '').trim(),
       status: String(r.Status || '').trim(),
+      maxDevices: Number(r.MaxDevices) || 1,
+      devices: parseJsonSafe(r.DevicesJSON, []),
+      requireLocation: r.RequireLocation === true || String(r.RequireLocation).toLowerCase() === 'true',
+      directLoginUrl: String(r.DirectLoginUrl || '').trim(),
+      qrImageUrl: String(r.QRImage || '').trim(),
       programId: String(r.ProgramId || '').trim(),
+      telegramDirectUrl: String(r.TelegramDirectUrl || '').trim(),
+      telegramQrImageUrl: String(r.TelegramQRImage || '').trim(),
       classroomId: String(r.ClassroomId || '').trim(),
       email: String(r.Email || '').trim(),
       photoUrl: String(r.PhotoUrl || '').trim(),
       preferredLang: String(r.PreferredLang || 'ar').trim()
     };
-  }).filter(function (rg) { return rg.id || rg.name; });
+  }).filter(function (rg) { return (rg.id || rg.name) && rg.id !== 'ID'; });
 }
 
-function readAllRegSubmissionsGS(ss) {
-  const sheet = ensureSheet(ss, REG_SUBMISSIONS_SHEET, REG_SUBMISSIONS_HEADERS);
-  return readSheetObjects(sheet).map(function (r) {
-    return {
-      id: String(r.id || '').trim(),
-      stage: String(r.stage || 'stage1_default').trim(),
-      studentName: String(r.studentName || '').trim(),
-      phone: String(r.phone || '').trim(),
-      email: String(r.email || '').trim(),
-      country: String(r.country || '').trim(),
-      preferredLang: String(r.preferredLang || 'ar').trim(),
-      assignedStudentId: String(r.assignedStudentId || '').trim(),
-      assignedProgramId: String(r.assignedProgramId || '').trim(),
-      assignedClassroomId: String(r.assignedClassroomId || '').trim(),
-      answers: parseJsonSafe(r.answersJson, {}),
-      attachments: parseJsonSafe(r.attachmentsJson, []),
-      adminNotes: String(r.adminNotes || ''),
-      submittedAt: String(r.submittedAt || ''),
-      updatedAt: String(r.updatedAt || '')
-    };
-  }).filter(function (s) { return s.id; }).reverse();
-}
-
-function readAllProgramRequestsGS(ss) {
-  const sheet = ensureSheet(ss, PROGRAM_REQUESTS_SHEET, PROGRAM_REQUESTS_HEADERS);
-  return readSheetObjects(sheet).map(function (r) {
-    return {
-      id: String(r.id || '').trim(),
-      status: String(r.status || 'pending').trim(),
-      studentId: String(r.studentId || '').trim(),
-      studentName: String(r.studentName || '').trim(),
-      phone: String(r.phone || '').trim(),
-      email: String(r.email || '').trim(),
-      programId: String(r.programId || '').trim(),
-      programTitle: String(r.programTitle || '').trim(),
-      message: String(r.message || '').trim(),
-      adminNotes: String(r.adminNotes || '').trim(),
-      createdAt: String(r.createdAt || ''),
-      updatedAt: String(r.updatedAt || '')
-    };
-  }).filter(function (r) { return r.id; }).reverse();
-}
-
-function deleteSheetRowByIdGS(sheet, idHeader, idVal) {
-  const data = sheet.getDataRange().getValues();
-  if (data.length <= 1 || !idVal) return 0;
-  const idx = data[0].map(String).indexOf(idHeader);
-  if (idx < 0) return 0;
-  let removed = 0;
-  for (let r = data.length - 1; r >= 1; r--) {
-    if (String(data[r][idx] || '').trim() === idVal) {
-      sheet.deleteRow(r + 1);
-      removed++;
-    }
-  }
-  return removed;
-}
-
-function generateNextStudentIdGS(ss) {
-  const regs = readAllPortalRegistrantsGS(ss);
+function generateNextRegistrantIdGS(ss, mode, length) {
+  const existing = readAllPortalRegistrantsGS(ss);
   let maxNum = 1000;
-  for (let i = 0; i < regs.length; i++) {
-    const n = parseInt(String(regs[i].id || '').replace(/[^0-9]/g, ''), 10);
-    if (!isNaN(n) && n > maxNum) maxNum = n;
+  const used = {};
+  for (let i = 0; i < existing.length; i++) {
+    const clean = normRegDigitsGS(existing[i].id);
+    if (clean) used[clean] = true;
+    const n = parseInt(clean, 10);
+    if (!isNaN(n) && n >= maxNum && n < 99999999) maxNum = n;
   }
-  return String(maxNum + 1);
+  try {
+    const subs = readRegistrationSubmissionsGS(ss);
+    for (let j = 0; j < subs.length; j++) {
+      const cleanS = normRegDigitsGS(subs[j].registrationId);
+      if (cleanS) used[cleanS] = true;
+    }
+  } catch (e) {}
+
+  if (String(mode || 'random').trim() === 'sequential') {
+    let nextNum = maxNum + 1;
+    while (used[String(nextNum)]) nextNum++;
+    return String(nextNum);
+  }
+  const safeLen = Math.min(9, Math.max(5, Number(length) || 7));
+  const minVal = Math.pow(10, safeLen - 1);
+  const maxVal = Math.pow(10, safeLen) - 1;
+  const span = maxVal - minVal + 1;
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const cand = String(minVal + Math.floor(Math.random() * span));
+    if (!used[cand]) return cand;
+  }
+  return String(minVal + Math.floor(Math.random() * span));
 }
 `;
