@@ -25,8 +25,22 @@ export default function SubscriberLoginView({
   onLogin,
   onOpenPortal,
 }: SubscriberLoginViewProps) {
-  const [studentName, setStudentName] = useState('');
-  const [studentId, setStudentId] = useState('');
+  const [studentName, setStudentName] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return (p.get('student_name') || p.get('name') || '').trim();
+    } catch {
+      return '';
+    }
+  });
+  const [studentId, setStudentId] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return (p.get('student_id') || p.get('id') || '').trim();
+    } catch {
+      return '';
+    }
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const title = siteSettings.siteTitle?.trim() || 'الكتاب التفاعلي';

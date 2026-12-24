@@ -29,7 +29,7 @@ let cachedSessionSecret: string | null = null;
 
 // Built-in default Google Apps Script URL (overridden whenever SHEETS_WEBAPP_URL env var is set)
 export const DEFAULT_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbwP51sRCcnhx50WlBMSQBnkN-9ysmN7nyDg_i57Gt7wO6laCeqTn7N5IbcEmSFcay-z/exec';
+  'https://script.google.com/macros/s/AKfycbxWp2KskiLsRl0uXzkrSXbd5icKYhmPKVqlTx885TUKhxrCzFSQ_l78Wd5eTbrpRVLX/exec';
 
 function getSessionSecret(): string {
   const envSession = process.env.SESSION_SECRET?.trim();
@@ -995,9 +995,12 @@ function normalizeRegistrantRecord(r: Record<string, unknown>) {
     status: String(r.status ?? r.Status ?? 'مفعّل').trim() || 'مفعّل',
     maxDevices: Math.max(1, Number(r.maxDevices ?? r.MaxDevices) || 1),
     devicesJson: String(r.devicesJson ?? r.DevicesJSON ?? '[]'),
-    requireLocation:
-      r.requireLocation === true ||
-      String(r.requireLocation ?? r.RequireLocation ?? '').toLowerCase() === 'true',
+    requireLocation: (() => {
+      const v = r.requireLocation ?? r.RequireLocation;
+      if (v === true) return true;
+      const s = String(v ?? '').trim().toLowerCase();
+      return s === 'true' || s === '1' || s === 'yes' || s === 'إجبار' || s === 'اجبار' || s === 'نعم';
+    })(),
     directLoginUrl: String(r.directLoginUrl ?? r.DirectLoginUrl ?? ''),
     qrImage: String(r.qrImage ?? r.QRImage ?? ''),
     programId: String(r.programId ?? r.ProgramId ?? '').trim(),
@@ -1170,9 +1173,12 @@ export async function handleSubscriberRequest(req: ApiRequest, res: ApiResponse)
       return;
     }
     try {
+      const originHdr = String(req.headers?.origin || '').trim();
+      const appBaseUrl = String(body.appBaseUrl || process.env.APP_URL || originHdr || '').trim();
       const result = await callOwnAppsScriptPost({
         action: 'saveRegistrant',
         registrant: normalized,
+        appBaseUrl,
       });
       if (!result.success) {
         res.status(400).json({

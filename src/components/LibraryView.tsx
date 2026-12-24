@@ -28,6 +28,7 @@ import { evaluateBookAccessForSubscriber } from '../utils/courseSchedule';
 import {
   DEFAULT_HOME_LAYOUT_CONFIG,
   extractHomeLayoutConfig,
+  extractHomeUiTexts,
   fetchHomeContentFromSheets,
   getLocalHomeContentBlocks,
   getLocalHomeLayoutConfig,
@@ -481,7 +482,16 @@ export default function LibraryView({
               blocks={homeBlocks}
               activeProgramId={subscriber?.programId}
               programsList={courseSchedule?.programs || []}
-              lang="ar"
+              lang={(() => {
+                const subLang = String(subscriber?.preferredLang || '').trim().toLowerCase();
+                if (subLang === 'ar' || subLang === 'en' || subLang === 'th') return subLang;
+                try {
+                  const saved = localStorage.getItem('flipbook_portal_lang');
+                  if (saved === 'ar' || saved === 'en' || saved === 'th') return saved;
+                } catch {}
+                return 'ar';
+              })()}
+              uiTexts={extractHomeUiTexts(homeBlocks)}
             />
           </Suspense>
         </section>

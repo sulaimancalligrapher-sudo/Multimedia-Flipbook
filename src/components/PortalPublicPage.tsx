@@ -18,11 +18,28 @@ import { PortalRegistrationModal } from '../portal/components/PortalRegistration
 import { ProgramRequestModal } from '../portal/components/ProgramRequestModal';
 import { UnifiedAccessModal } from '../portal/components/UnifiedAccessModal';
 
+const PORTAL_LANG_STORAGE_KEY = 'flipbook_portal_lang';
+
+function readInitialPortalLang(initialLang?: SupportedLang | null): SupportedLang {
+  if (initialLang === 'ar' || initialLang === 'en' || initialLang === 'th') {
+    return initialLang;
+  }
+  try {
+    const saved = localStorage.getItem(PORTAL_LANG_STORAGE_KEY);
+    if (saved === 'ar' || saved === 'en' || saved === 'th') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'ar';
+}
+
 interface PortalPublicPageProps {
   onOpenStudentLogin: () => void;
   onInstantEnterStudent?: (student: { id: string; name: string }) => void;
   onBackToHome?: () => void;
   highlightedProgramSlug?: string;
+  initialShareMode?: 'access' | 'register' | null;
+  initialLang?: SupportedLang | null;
 }
 
 export default function PortalPublicPage({
@@ -30,16 +47,50 @@ export default function PortalPublicPage({
   onInstantEnterStudent,
   onBackToHome,
   highlightedProgramSlug,
+  initialShareMode = null,
+  initialLang = null,
 }: PortalPublicPageProps) {
-  const [lang, setLang] = useState<SupportedLang>('ar');
+  const [lang, setLang] = useState<SupportedLang>(() => readInitialPortalLang(initialLang));
   const [portalData, setPortalData] = useState<PortalPublicData>(() => getLocalPortalData());
   const [questions, setQuestions] = useState<RegistrationQuestion[]>(() =>
     getLocalRegistrationQuestions()
   );
-  const [unifiedAccessOpen, setUnifiedAccessOpen] = useState(false);
-  const [regOpen, setRegOpen] = useState(false);
+  const [unifiedAccessOpen, setUnifiedAccessOpen] = useState(initialShareMode === 'access');
+  const [regOpen, setRegOpen] = useState(initialShareMode === 'register');
   const [regProgramTitle, setRegProgramTitle] = useState<string | undefined>(undefined);
   const [programRequestItem, setProgramRequestItem] = useState<PortalContentItem | null>(null);
+
+  useEffect(() => {
+    if (initialLang === 'ar' || initialLang === 'en' || initialLang === 'th') {
+      setLang(initialLang);
+    }
+  }, [initialLang]);
+
+  useEffect(() => {
+    if (initialShareMode === 'access') {
+      setRegOpen(false);
+      setUnifiedAccessOpen(true);
+    } else if (initialShareMode === 'register') {
+      setUnifiedAccessOpen(false);
+      setRegOpen(true);
+    }
+  }, [initialShareMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PORTAL_LANG_STORAGE_KEY, lang);
+    } catch {
+      // ignore
+    }
+    const prevLang = document.documentElement.lang;
+    const prevDir = document.documentElement.dir;
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    return () => {
+      document.documentElement.lang = prevLang || 'ar';
+      document.documentElement.dir = prevDir || 'rtl';
+    };
+  }, [lang]);
 
   useEffect(() => {
     let cancelled = false;

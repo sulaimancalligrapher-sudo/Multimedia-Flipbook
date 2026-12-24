@@ -833,20 +833,19 @@ function handleTelegramWebhookUpdateGS(ss, update) {
     }
   );
 
-  // Fill TelegramDirectUrl in ID registrants if botUsername is known and column is empty
+  // Fill TelegramDirectUrl & TelegramQRImage in ID registrants if botUsername is known and column is empty
   if (cfg.botUsername && !found.telegramDirectUrl) {
     try {
       const regSheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
-      const regHeaders = regSheet.getRange(1, 1, 1, Math.max(1, regSheet.getLastColumn())).getValues()[0].map(String);
-      const idCol = regHeaders.indexOf('ID');
-      const tgCol = regHeaders.indexOf('TelegramDirectUrl');
-      if (idCol >= 0 && tgCol >= 0) {
-        const vals = regSheet.getDataRange().getValues();
-        for (let i = 1; i < vals.length; i++) {
-          if (String(vals[i][idCol]).trim() === found.id) {
-            regSheet.getRange(i + 1, tgCol + 1).setValue('https://t.me/' + cfg.botUsername + '?start=' + encodeURIComponent(found.id));
-            break;
+      const vals = regSheet.getDataRange().getValues();
+      for (let i = 1; i < vals.length; i++) {
+        if (String(vals[i][0] || '').trim() === found.id) {
+          const tgUrl = buildTelegramQuickJoinUrlGS(cfg.botUsername, found.id);
+          if (tgUrl) {
+            regSheet.getRange(i + 1, 10).setValue(tgUrl);
+            regSheet.getRange(i + 1, 11).setValue(buildQrImageUrlGS(tgUrl));
           }
+          break;
         }
       }
     } catch (_err) {
@@ -879,24 +878,24 @@ const BOOKS_HEADERS = [
 
 const HOTSPOTS_BASE_HEADERS = ['bookId', 'pageNumber', 'updatedAt'];
 
-// 16 exact columns matching ID registrants schema
+// 16 exact Arabic columns matching spoke-2 ID registrants schema
 const REGISTRANTS_HEADERS = [
   'ID',
-  'Name',
-  'Status',
-  'MaxDevices',
-  'DevicesJSON',
-  'RequireLocation',
-  'DirectLoginUrl',
-  'QRImage',
-  'ProgramId',
-  'TelegramDirectUrl',
-  'TelegramQRImage',
-  'ClassroomId',
-  'PhotoUrl',
-  'HandwrittenNameUrl',
-  'Email',
-  'PreferredLang'
+  'اسم المشترك',
+  'الحالة',
+  'الحد الأقصى للأجهزة',
+  'الأجهزة المسجلة JSON',
+  'إجبار الموقع',
+  'رابط الدخول المباشر',
+  'صورة QR',
+  'البرنامج التدريبي',
+  'رابط الدخول السريع لتيليغرام',
+  'QR الدخول السريع لتيليغرام',
+  'الفصل',
+  'رابط الصورة الشخصية',
+  'رابط صورة الاسم بالخط',
+  'البريد الإلكتروني',
+  'اللغة المفضلة'
 ];
 
 const VIDEO_QUESTIONS_HEADERS = [
@@ -985,10 +984,93 @@ function jsonResponse(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function isLocationRequiredValGS(v) {
+  if (v === true) return true;
+  const s = String(v === undefined || v === null ? '' : v).trim().toLowerCase();
+  return s === 'إجبار' || s === 'اجبار' || s === 'نعم' || s === 'true' || s === '1' || s === 'yes' || s === 'required';
+}
+
+function getStoredAppBaseUrlGS() {
+  try {
+    return String(PropertiesService.getScriptProperties().getProperty('APP_BASE_URL') || '').trim().replace(/\\/+$/, '');
+  } catch (_e) {
+    return '';
+  }
+}
+
+function saveStoredAppBaseUrlGS(url) {
+  const clean = String(url || '').trim().replace(/\\/+$/, '');
+  if (!/^https?:\\/\\//i.test(clean)) return;
+  try {
+    PropertiesService.getScriptProperties().setProperty('APP_BASE_URL', clean);
+  } catch (_e) {}
+}
+
+function buildDirectLoginUrlGS(baseUrl, studentId, studentName) {
+  const b = String(baseUrl || getStoredAppBaseUrlGS() || '').trim().replace(/\\/+$/, '');
+  const id = String(studentId || '').trim();
+  const nm = String(studentName || '').trim();
+  if (!b || !id) return '';
+  return b + '/?page=login&student_id=' + encodeURIComponent(id) + (nm ? '&student_name=' + encodeURIComponent(nm) : '');
+}
+
+function buildTelegramQuickJoinUrlGS(botUsername, studentId) {
+  const cleanBot = String(botUsername || '').trim().replace(/^@/, '');
+  const id = String(studentId || '').trim();
+  if (!cleanBot || !id) return '';
+  return 'https://t.me/' + cleanBot + '?start=' + encodeURIComponent(id);
+}
+
+function buildQrImageUrlGS(targetUrl) {
+  const u = String(targetUrl || '').trim();
+  if (!u) return '';
+  return 'https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(u);
+}
+
+function ensureIDRegistrantsHeadersGS(sheet) {
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, 16).setValues([REGISTRANTS_HEADERS]);
+    sheet.setFrozenRows(1);
+    return;
+  }
+  const existingCols = Math.max(1, sheet.getLastColumn());
+  if (existingCols < 16) {
+    sheet.getRange(1, existingCols + 1, 1, 16 - existingCols).setValues([REGISTRANTS_HEADERS.slice(existingCols)]);
+  }
+  // Never append English duplicate columns (17-31) if sheet already has 16 columns
+  sheet.setFrozenRows(1);
+}
+
+function syncRegistrantLinkAndQrCellsGS(sheet, rowNum, studentId, studentName, baseUrl, botUsernameOverride) {
+  if (!sheet || rowNum < 2) return;
+  const cleanId = String(studentId || '').trim();
+  if (!cleanId) return;
+  const directUrl = buildDirectLoginUrlGS(baseUrl, cleanId, studentName);
+  if (directUrl) {
+    sheet.getRange(rowNum, 7).setValue(directUrl);
+    sheet.getRange(rowNum, 8).setValue(buildQrImageUrlGS(directUrl));
+  }
+  let botUser = String(botUsernameOverride || '').trim().replace(/^@/, '');
+  if (!botUser) {
+    try {
+      botUser = String(readTelegramConfigGS(sheet.getParent()).botUsername || '').trim().replace(/^@/, '');
+    } catch (_e) {}
+  }
+  const tgUrl = buildTelegramQuickJoinUrlGS(botUser, cleanId);
+  if (tgUrl) {
+    sheet.getRange(rowNum, 10).setValue(tgUrl);
+    sheet.getRange(rowNum, 11).setValue(buildQrImageUrlGS(tgUrl));
+  }
+}
+
 function ensureSheet(ss, name, headers) {
   let sheet = ss.getSheetByName(name);
   if (!sheet) {
     sheet = ss.insertSheet(name);
+  }
+  if (name === REGISTRANTS_SHEET) {
+    ensureIDRegistrantsHeadersGS(sheet);
+    return sheet;
   }
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
@@ -1158,26 +1240,48 @@ function readSettingsObject(ss) {
 
 function readAllRegistrants(ss) {
   const sheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
-  return readSheetObjects(sheet).map(function (r) {
-    return {
-      id: String(r.ID || '').trim(),
-      name: String(r.Name || '').trim(),
-      status: String(r.Status || 'مفعّل').trim(),
-      maxDevices: Number(r.MaxDevices) || 1,
-      devicesJson: String(r.DevicesJSON || '[]'),
-      requireLocation: r.RequireLocation === true || String(r.RequireLocation).toLowerCase() === 'true',
-      directLoginUrl: String(r.DirectLoginUrl || ''),
-      qrImage: String(r.QRImage || ''),
-      programId: String(r.ProgramId || '').trim(),
-      telegramDirectUrl: String(r.TelegramDirectUrl || ''),
-      telegramQrImage: String(r.TelegramQRImage || ''),
-      classroomId: String(r.ClassroomId || '').trim(),
-      photoUrl: String(r.PhotoUrl || ''),
-      handwrittenNameUrl: String(r.HandwrittenNameUrl || ''),
-      email: String(r.Email || ''),
-      preferredLang: String(r.PreferredLang || 'ar').trim() || 'ar'
-    };
-  }).filter(function (r) { return r.id && r.name && r.id !== 'ID'; });
+  const lastR = sheet.getLastRow();
+  if (lastR <= 1) return [];
+  const colCount = Math.max(16, sheet.getLastColumn());
+  const rows = sheet.getRange(2, 1, lastR - 1, colCount).getValues();
+  const baseUrl = getStoredAppBaseUrlGS();
+  let botUser = '';
+  try {
+    botUser = String(readTelegramConfigGS(ss).botUsername || '').trim().replace(/^@/, '');
+  } catch (_e) {}
+  const list = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const id = String(r[0] === undefined || r[0] === null ? '' : r[0]).trim();
+    const name = String(r[1] || '').trim();
+    if (!id || !name || id === 'ID') continue;
+    const directUrl = String(r[6] || '').trim() || buildDirectLoginUrlGS(baseUrl, id, name);
+    const qrUrl = String(r[7] || '').trim() || buildQrImageUrlGS(directUrl);
+    const tgDirectUrl = String(r[9] || '').trim() || buildTelegramQuickJoinUrlGS(botUser, id);
+    const tgQrUrl = String(r[10] || '').trim() || buildQrImageUrlGS(tgDirectUrl);
+    const rawLang = String(r[15] || 'ar').trim().toLowerCase();
+    const prefLang = rawLang === 'en' || rawLang === 'th' ? rawLang : 'ar';
+    list.push({
+      rowNumber: i + 2,
+      id: id,
+      name: name,
+      status: String(r[2] || 'مفعّل').trim() || 'مفعّل',
+      maxDevices: Math.max(1, Number(r[3]) || 1),
+      devicesJson: String(r[4] || '[]'),
+      requireLocation: isLocationRequiredValGS(r[5]),
+      directLoginUrl: directUrl,
+      qrImage: qrUrl,
+      programId: String(r[8] || '').trim(),
+      telegramDirectUrl: tgDirectUrl,
+      telegramQrImage: tgQrUrl,
+      classroomId: String(r[11] || '').trim(),
+      photoUrl: String(r[12] || '').trim(),
+      handwrittenNameUrl: String(r[13] || '').trim(),
+      email: String(r[14] || '').trim(),
+      preferredLang: prefLang
+    });
+  }
+  return list;
 }
 
 function readAllVideoLessons(ss) {
@@ -1630,31 +1734,41 @@ ${APPS_SCRIPT_PORTAL_INIT}
       if (!id || !name) {
         return jsonResponse({ success: false, error: 'رقم المشترك والاسم مطلوبان' });
       }
+      const incomingBaseUrl = String(body.appBaseUrl || r.appBaseUrl || '').trim();
+      if (incomingBaseUrl) saveStoredAppBaseUrlGS(incomingBaseUrl);
+      const activeBaseUrl = incomingBaseUrl || getStoredAppBaseUrlGS();
       const sheet = ensureSheet(ss, REGISTRANTS_SHEET, REGISTRANTS_HEADERS);
-      const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
-      upsertRowByKeys(
-        sheet,
-        headers,
-        [{ header: 'ID', value: id }],
-        {
-          ID: id,
-          Name: name,
-          Status: String(r.status || 'مفعّل').trim(),
-          MaxDevices: Math.max(1, Number(r.maxDevices) || 1),
-          DevicesJSON: String(r.devicesJson || '[]'),
-          RequireLocation: Boolean(r.requireLocation),
-          DirectLoginUrl: String(r.directLoginUrl || ''),
-          QRImage: String(r.qrImage || ''),
-          ProgramId: String(r.programId || '').trim(),
-          TelegramDirectUrl: String(r.telegramDirectUrl || ''),
-          TelegramQRImage: String(r.telegramQrImage || ''),
-          ClassroomId: String(r.classroomId || '').trim(),
-          PhotoUrl: String(r.photoUrl || ''),
-          HandwrittenNameUrl: String(r.handwrittenNameUrl || ''),
-          Email: String(r.email || '').trim(),
-          PreferredLang: String(r.preferredLang || 'ar').trim() || 'ar'
-        }
-      );
+      const reqLocLabel = isLocationRequiredValGS(r.requireLocation) ? 'إجبار' : 'مسموح';
+      const statusVal = String(r.status || 'مفعّل').trim() || 'مفعّل';
+      const maxDevVal = Math.max(1, Number(r.maxDevices) || 1);
+      const devicesVal = String(r.devicesJson || '[]');
+      const progVal = String(r.programId || '').trim();
+      const clsVal = String(r.classroomId || '').trim();
+      const photoVal = String(r.photoUrl || '').trim();
+      const hwVal = String(r.handwrittenNameUrl || '').trim();
+      const emailVal = String(r.email || '').trim();
+      const langRaw = String(r.preferredLang || 'ar').trim().toLowerCase();
+      const langVal = langRaw === 'en' || langRaw === 'th' ? langRaw : 'ar';
+
+      const existing = readAllRegistrants(ss).find(function (item) { return item.id === id; });
+      let targetRowNum = 0;
+      if (existing && existing.rowNumber >= 2) {
+        targetRowNum = existing.rowNumber;
+        sheet.getRange(targetRowNum, 1, 1, 6).setValues([[id, name, statusVal, maxDevVal, devicesVal, reqLocLabel]]);
+        sheet.getRange(targetRowNum, 9).setValue(progVal);
+        sheet.getRange(targetRowNum, 12, 1, 5).setValues([[clsVal, photoVal, hwVal, emailVal, langVal]]);
+      } else {
+        sheet.appendRow([
+          id, name, statusVal, maxDevVal, devicesVal, reqLocLabel,
+          String(r.directLoginUrl || ''), String(r.qrImage || ''),
+          progVal,
+          String(r.telegramDirectUrl || ''), String(r.telegramQrImage || ''),
+          clsVal, photoVal, hwVal, emailVal, langVal
+        ]);
+        targetRowNum = sheet.getLastRow();
+      }
+      try { sheet.getRange(targetRowNum, 1).setNumberFormat('@').setValue(id); } catch (_e) {}
+      syncRegistrantLinkAndQrCellsGS(sheet, targetRowNum, id, name, activeBaseUrl, '');
       return jsonResponse({ success: true, registrants: readAllRegistrants(ss) });
     }
 

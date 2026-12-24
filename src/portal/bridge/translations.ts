@@ -1,4 +1,6 @@
-// Lightweight local translation bridge for src/portal matching spoke-2 signatures.
+// Self-contained translation bridge for src/portal using authenticated /api/portal proxy.
+import { callGoogleSheetsPost } from './portalApi';
+
 export type SupportedLang = 'ar' | 'en' | 'th';
 
 export interface TranslationItem {
@@ -16,18 +18,19 @@ async function translateOne(
   const clean = String(text || '').trim();
   if (!clean || targetLang === sourceLang) return clean;
   try {
-    const res = await fetch('/api/portal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'translate_portal_text',
-        text: clean,
-        sourceLang,
-        targetLang,
-      }),
+    const res = await callGoogleSheetsPost('/api/portal', {
+      action: 'translate_portal_text',
+      text: clean,
+      sourceLang,
+      targetLang,
     });
-    const data = (await res.json().catch(() => null)) as { translatedText?: string } | null;
-    if (res.ok && data?.translatedText) return data.translatedText.trim();
+    const translated =
+      typeof res.translatedText === 'string'
+        ? res.translatedText.trim()
+        : typeof res.data?.translatedText === 'string'
+          ? String(res.data.translatedText).trim()
+          : '';
+    if (res.success && translated) return translated;
   } catch {
     // ignore and return source text
   }
@@ -37,24 +40,26 @@ async function translateOne(
 export async function translateSingleWithAI(
   text: string,
   _webhookUrl?: string,
-  _sourceLang: SupportedLang = 'ar'
+  sourceLang: SupportedLang = 'ar'
 ): Promise<{ ar: string; en: string; th: string }> {
   const clean = String(text || '').trim();
-  const [en, th] = await Promise.all([
-    translateOne(clean, 'en', _sourceLang),
-    translateOne(clean, 'th', _sourceLang),
+  if (!clean) return { ar: '', en: '', th: '' };
+  const [ar, en, th] = await Promise.all([
+    sourceLang === 'ar' ? Promise.resolve(clean) : translateOne(clean, 'ar', sourceLang),
+    sourceLang === 'en' ? Promise.resolve(clean) : translateOne(clean, 'en', sourceLang),
+    sourceLang === 'th' ? Promise.resolve(clean) : translateOne(clean, 'th', sourceLang),
   ]);
-  return { ar: clean, en, th };
+  return { ar, en, th };
 }
 
 export async function translateBatchWithAI(
   items: Array<{ id: string; text: string }>,
-  _webhookUrl?: string,
-  _sourceLang: SupportedLang = 'ar'
+  webhookUrl?: string,
+  sourceLang: SupportedLang = 'ar'
 ): Promise<Record<string, { en: string; th: string }>> {
   const out: Record<string, { en: string; th: string }> = {};
   for (const item of items) {
-    const tr = await translateSingleWithAI(item.text, _webhookUrl, _sourceLang);
+    const tr = await translateSingleWithAI(item.text, webhookUrl, sourceLang);
     out[item.id] = { en: tr.en, th: tr.th };
   }
   return out;

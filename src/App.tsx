@@ -103,6 +103,12 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
   socialLinks: [],
 };
 
+function normalizePortalLangParam(raw: string | null): 'ar' | 'en' | 'th' | null {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'ar' || s === 'en' || s === 'th') return s;
+  return null;
+}
+
 function parseRouteFromLocation(): {
   view: 'library' | 'reader' | 'admin' | 'marking' | 'portal' | 'login';
   bookId: string | null;
@@ -112,11 +118,24 @@ function parseRouteFromLocation(): {
   subject: string | null;
   topic: string | null;
   sub: string | null;
+  shareMode: 'access' | 'register' | null;
+  lang: 'ar' | 'en' | 'th' | null;
 } {
   const path = window.location.pathname.toLowerCase();
+  const hash = (window.location.hash || '').trim().toLowerCase();
   const params = new URLSearchParams(window.location.search);
   const rawPageParam = (params.get('page') || '').trim().toLowerCase();
-  if (rawPageParam === 'portal' || path.startsWith('/portal')) {
+  const shareParam = (params.get('share') || '').trim().toLowerCase();
+  const portalParam = (params.get('portal') || '').trim().toLowerCase();
+  const langParam = normalizePortalLangParam(params.get('lang'));
+  const shareMode: 'access' | 'register' | null =
+    shareParam === 'register' || hash === '#register'
+      ? 'register'
+      : shareParam === 'access' || portalParam === 'access' || hash === '#access'
+        ? 'access'
+        : null;
+
+  if (rawPageParam === 'portal' || path.startsWith('/portal') || shareMode !== null) {
     return {
       view: 'portal',
       bookId: null,
@@ -126,6 +145,8 @@ function parseRouteFromLocation(): {
       subject: null,
       topic: null,
       sub: params.get('program') || params.get('p'),
+      shareMode,
+      lang: langParam,
     };
   }
   if (rawPageParam === 'login' || path.startsWith('/login')) {
@@ -138,6 +159,8 @@ function parseRouteFromLocation(): {
       subject: null,
       topic: null,
       sub: null,
+      shareMode: null,
+      lang: langParam,
     };
   }
   if (rawPageParam === 'marking' || path.startsWith('/marking')) {
@@ -150,6 +173,8 @@ function parseRouteFromLocation(): {
       subject: null,
       topic: null,
       sub: params.get('sub'),
+      shareMode: null,
+      lang: langParam,
     };
   }
   const bookParam = params.get('book');
@@ -161,12 +186,12 @@ function parseRouteFromLocation(): {
   const topic = params.get('topic');
 
   if (path.startsWith('/admin') || params.get('admin') === '1') {
-    return { view: 'admin', bookId: bookParam, page, lessonType, lessonId, subject, topic, sub: null };
+    return { view: 'admin', bookId: bookParam, page, lessonType, lessonId, subject, topic, sub: null, shareMode: null, lang: langParam };
   }
   if (path.startsWith('/read') || bookParam) {
-    return { view: 'reader', bookId: bookParam, page, lessonType, lessonId, subject, topic, sub: null };
+    return { view: 'reader', bookId: bookParam, page, lessonType, lessonId, subject, topic, sub: null, shareMode: null, lang: langParam };
   }
-  return { view: 'library', bookId: null, page: null, lessonType: null, lessonId: null, subject: null, topic: null, sub: null };
+  return { view: 'library', bookId: null, page: null, lessonType: null, lessonId: null, subject: null, topic: null, sub: null, shareMode: null, lang: langParam };
 }
 
 export default function App() {
@@ -847,6 +872,8 @@ export default function App() {
           }}
           onBackToHome={isAuthenticated ? () => navigate('/') : undefined}
           highlightedProgramSlug={route.sub || undefined}
+          initialShareMode={route.shareMode}
+          initialLang={route.lang}
         />
       </Suspense>
     );

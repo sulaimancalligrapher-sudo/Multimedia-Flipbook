@@ -265,6 +265,9 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
       try {
         const regRowNum = regSheetSub.getLastRow();
         regSheetSub.getRange(regRowNum, 1).setNumberFormat('@').setValue(String(newRegId));
+        const activeBaseSub = String(body.appBaseUrl || '').trim();
+        if (activeBaseSub) saveStoredAppBaseUrlGS(activeBaseSub);
+        syncRegistrantLinkAndQrCellsGS(regSheetSub, regRowNum, newRegId, regStudentName, activeBaseSub, cleanBotUser);
       } catch (e) {}
 
       // 2. Append submission row to طلبات_التسجيل (14 exact Arabic columns)
@@ -375,6 +378,11 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
               rSheetT.getRange(riT + 2, 12).setValue(tSheetClsVal);
             }
             if (!matchedStudentNameT) matchedStudentNameT = String(regRowsT[riT][1] || '').trim();
+            try {
+              const activeBaseT = String(body.appBaseUrl || '').trim();
+              if (activeBaseT) saveStoredAppBaseUrlGS(activeBaseT);
+              syncRegistrantLinkAndQrCellsGS(rSheetT, riT + 2, tRegId, matchedStudentNameT, activeBaseT, '');
+            } catch (e) {}
             break;
           }
         }
@@ -685,6 +693,13 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         if (!foundExistingReg && matchedNameU) {
           finalAssignedRegId = generateNextRegistrantIdGS(ss, 'random', 7);
           rSheetU.appendRow([finalAssignedRegId, matchedNameU, 'مفعّل', 1, '[]', 'مسموح', '', '', uSheetProgVal, '', '', uSheetClsVal, '', '', '', 'ar']);
+          try {
+            const newRowU = rSheetU.getLastRow();
+            rSheetU.getRange(newRowU, 1).setNumberFormat('@').setValue(String(finalAssignedRegId));
+            const activeBaseU = String(body.appBaseUrl || '').trim();
+            if (activeBaseU) saveStoredAppBaseUrlGS(activeBaseU);
+            syncRegistrantLinkAndQrCellsGS(rSheetU, newRowU, finalAssignedRegId, matchedNameU, activeBaseU, '');
+          } catch (e) {}
           if (targetPrRow >= 2) prSheetU.getRange(targetPrRow, 3).setValue(finalAssignedRegId);
         }
         if (finalAssignedRegId) {
