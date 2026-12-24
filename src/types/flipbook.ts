@@ -178,6 +178,24 @@ export interface VideoTimestampQuestion {
   correctAnswer: string;
 }
 
+export interface VideoQuestionTranslation {
+  question?: string;
+  options?: string[];
+  correctAnswer?: string;
+}
+
+export interface VideoLessonTranslationLocale {
+  topic?: string;
+  title?: string;
+  instruction?: string;
+  videoUrl?: string;
+  explainSound?: string;
+  subtitleUrl?: string;
+  uploadTitle?: string;
+  questions?: Record<string, VideoQuestionTranslation>;
+  audioQuestions?: Record<string, VideoQuestionTranslation>;
+}
+
 export interface VideoLesson {
   id: string;
   topic: string;
@@ -185,6 +203,7 @@ export interface VideoLesson {
   instruction?: string;
   videoUrl: string;
   explainSound?: string;
+  subtitleUrl?: string;
   image?: string;
   showResult: 'نعم' | 'لا';
   allowRecording: 'نعم' | 'لا';
@@ -200,6 +219,10 @@ export interface VideoLesson {
   expireAfterDays?: number | string;
   questions: VideoTimestampQuestion[];
   audioQuestions: VideoTimestampQuestion[];
+  translations?: {
+    en?: VideoLessonTranslationLocale;
+    th?: VideoLessonTranslationLocale;
+  };
   updatedAt?: string;
 }
 

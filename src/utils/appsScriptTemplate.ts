@@ -842,8 +842,10 @@ function handleTelegramWebhookUpdateGS(ss, update) {
         if (String(vals[i][0] || '').trim() === found.id) {
           const tgUrl = buildTelegramQuickJoinUrlGS(cfg.botUsername, found.id);
           if (tgUrl) {
+            const tgQrUrl = buildQrImageUrlGS(tgUrl);
             regSheet.getRange(i + 1, 10).setValue(tgUrl);
-            regSheet.getRange(i + 1, 11).setValue(buildQrImageUrlGS(tgUrl));
+            regSheet.getRange(i + 1, 11).setFormula('=IMAGE("' + tgQrUrl.replace(/"/g, '""') + '")');
+            try { regSheet.setRowHeight(i + 1, 90); } catch (_eh) {}
           }
           break;
         }
@@ -920,6 +922,8 @@ const VIDEO_QUESTIONS_HEADERS = [
   'expireAfterDays',
   'questionsJson',
   'audioQuestionsJson',
+  'subtitleUrl',
+  'translationsJson',
   'updatedAt'
 ];
 
@@ -1041,6 +1045,29 @@ function ensureIDRegistrantsHeadersGS(sheet) {
   sheet.setFrozenRows(1);
 }
 
+function extractUrlFromImageFormulaGS(formulaVal, displayVal) {
+  const f = String(formulaVal || '').trim();
+  const m = f.match(/IMAGE\\(\\s*"([^"]+)"/i);
+  if (m && m[1]) return m[1].trim();
+  const v = String(displayVal || '').trim();
+  if (/^https?:\\/\\//i.test(v)) return v;
+  return '';
+}
+
+function setQrImageCellGS(sheet, rowNum, colNum, qrUrl) {
+  const clean = String(qrUrl || '').trim();
+  if (!clean) {
+    sheet.getRange(rowNum, colNum).setValue('');
+    return;
+  }
+  const safeFormulaUrl = clean.replace(/"/g, '""');
+  sheet.getRange(rowNum, colNum).setFormula('=IMAGE("' + safeFormulaUrl + '")');
+  try {
+    const curH = sheet.getRowHeight(rowNum);
+    if (curH < 84) sheet.setRowHeight(rowNum, 90);
+  } catch (_eh) {}
+}
+
 function syncRegistrantLinkAndQrCellsGS(sheet, rowNum, studentId, studentName, baseUrl, botUsernameOverride) {
   if (!sheet || rowNum < 2) return;
   const cleanId = String(studentId || '').trim();
@@ -1048,7 +1075,7 @@ function syncRegistrantLinkAndQrCellsGS(sheet, rowNum, studentId, studentName, b
   const directUrl = buildDirectLoginUrlGS(baseUrl, cleanId, studentName);
   if (directUrl) {
     sheet.getRange(rowNum, 7).setValue(directUrl);
-    sheet.getRange(rowNum, 8).setValue(buildQrImageUrlGS(directUrl));
+    setQrImageCellGS(sheet, rowNum, 8, buildQrImageUrlGS(directUrl));
   }
   let botUser = String(botUsernameOverride || '').trim().replace(/^@/, '');
   if (!botUser) {
@@ -1059,7 +1086,7 @@ function syncRegistrantLinkAndQrCellsGS(sheet, rowNum, studentId, studentName, b
   const tgUrl = buildTelegramQuickJoinUrlGS(botUser, cleanId);
   if (tgUrl) {
     sheet.getRange(rowNum, 10).setValue(tgUrl);
-    sheet.getRange(rowNum, 11).setValue(buildQrImageUrlGS(tgUrl));
+    setQrImageCellGS(sheet, rowNum, 11, buildQrImageUrlGS(tgUrl));
   }
 }
 
@@ -1243,7 +1270,10 @@ function readAllRegistrants(ss) {
   const lastR = sheet.getLastRow();
   if (lastR <= 1) return [];
   const colCount = Math.max(16, sheet.getLastColumn());
-  const rows = sheet.getRange(2, 1, lastR - 1, colCount).getValues();
+  const range = sheet.getRange(2, 1, lastR - 1, colCount);
+  const rows = range.getValues();
+  const qrFormulas8 = sheet.getRange(2, 8, lastR - 1, 1).getFormulas();
+  const qrFormulas11 = sheet.getRange(2, 11, lastR - 1, 1).getFormulas();
   const baseUrl = getStoredAppBaseUrlGS();
   let botUser = '';
   try {
@@ -1256,9 +1286,9 @@ function readAllRegistrants(ss) {
     const name = String(r[1] || '').trim();
     if (!id || !name || id === 'ID') continue;
     const directUrl = String(r[6] || '').trim() || buildDirectLoginUrlGS(baseUrl, id, name);
-    const qrUrl = String(r[7] || '').trim() || buildQrImageUrlGS(directUrl);
+    const qrUrl = extractUrlFromImageFormulaGS(qrFormulas8[i] && qrFormulas8[i][0], r[7]) || buildQrImageUrlGS(directUrl);
     const tgDirectUrl = String(r[9] || '').trim() || buildTelegramQuickJoinUrlGS(botUser, id);
-    const tgQrUrl = String(r[10] || '').trim() || buildQrImageUrlGS(tgDirectUrl);
+    const tgQrUrl = extractUrlFromImageFormulaGS(qrFormulas11[i] && qrFormulas11[i][0], r[10]) || buildQrImageUrlGS(tgDirectUrl);
     const rawLang = String(r[15] || 'ar').trim().toLowerCase();
     const prefLang = rawLang === 'en' || rawLang === 'th' ? rawLang : 'ar';
     list.push({
@@ -1309,6 +1339,8 @@ function readAllVideoLessons(ss) {
       expireAfterDays: r.expireAfterDays === undefined ? '' : r.expireAfterDays,
       questions: parseJsonSafe(r.questionsJson, []),
       audioQuestions: parseJsonSafe(r.audioQuestionsJson, []),
+      subtitleUrl: String(r.subtitleUrl || ''),
+      translations: parseJsonSafe(r.translationsJson, {}),
       updatedAt: String(r.updatedAt || '')
     };
   }).filter(function (l) { return l.id; });
@@ -1821,6 +1853,8 @@ ${APPS_SCRIPT_PORTAL_INIT}
           expireAfterDays: l.expireAfterDays === undefined ? '' : String(l.expireAfterDays),
           questionsJson: JSON.stringify(Array.isArray(l.questions) ? l.questions : []),
           audioQuestionsJson: JSON.stringify(Array.isArray(l.audioQuestions) ? l.audioQuestions : []),
+          subtitleUrl: String(l.subtitleUrl || ''),
+          translationsJson: JSON.stringify(l.translations && typeof l.translations === 'object' ? l.translations : {}),
           updatedAt: now
         }
       );

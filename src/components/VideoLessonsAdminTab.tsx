@@ -7,12 +7,14 @@ import {
   Eye,
   Film,
   Headphones,
+  Languages,
   Pencil,
   Plus,
   RefreshCw,
   Trash2,
   Upload,
 } from 'lucide-react';
+import VideoLessonTranslationsPanel from './VideoLessonTranslationsPanel';
 import type {
   VideoCorrectionEntry,
   VideoLesson,
@@ -83,7 +85,7 @@ export default function VideoLessonsAdminTab({
   onUploadMedia,
   onPreviewLesson,
 }: VideoLessonsAdminTabProps) {
-  const [subTab, setSubTab] = useState<'lessons' | 'submissions'>('lessons');
+  const [subTab, setSubTab] = useState<'lessons' | 'submissions' | 'translations'>('lessons');
   const [lessons, setLessons] = useState<VideoLesson[]>([]);
   const [submissions, setSubmissions] = useState<VideoStudentSubmissionRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -434,11 +436,23 @@ export default function VideoLessonsAdminTab({
             <ClipboardList className="w-3.5 h-3.5" />
             <span>إجابات وتصحيح الطلاب</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('translations')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+              subTab === 'translations'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>الترجمة والدبلجة</span>
+          </button>
         </div>
 
         <button
           type="button"
-          onClick={() => void (subTab === 'lessons' ? loadLessons() : loadSubmissions())}
+          onClick={() => void (subTab === 'submissions' ? loadSubmissions() : loadLessons())}
           disabled={loading}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
         >
@@ -973,6 +987,28 @@ export default function VideoLessonsAdminTab({
             </div>
           )}
         </div>
+      )}
+      {subTab === 'translations' && (
+        <VideoLessonTranslationsPanel
+          adminToken={adminToken}
+          lessons={lessons}
+          onUploadMedia={onUploadMedia}
+          onNotice={onNotice}
+          onSaveLesson={async (updated) => {
+            const res = await saveVideoLessonAdmin(adminToken, updated);
+            if (res.reauthRequired) {
+              onSessionExpired(res.error);
+              return false;
+            }
+            if (!res.success) {
+              onNotice('error', res.error || 'تعذر حفظ الترجمة.');
+              return false;
+            }
+            setLessons(res.lessons);
+            onLessonsUpdated(res.lessons);
+            return true;
+          }}
+        />
       )}
     </div>
   );

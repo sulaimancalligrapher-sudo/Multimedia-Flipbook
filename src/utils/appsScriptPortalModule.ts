@@ -239,9 +239,44 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         ? [{ deviceId: regDeviceId, location: regLocDisplay || 'تسجيل جديد', lastLogin: nowSub }]
         : [];
       const tgDeepLink = cleanBotUser ? ('https://t.me/' + cleanBotUser + '?start=' + newRegId) : '';
-      const tgQrUrl = tgDeepLink
-        ? ('https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(tgDeepLink))
-        : '';
+      let extractedPhotoUrl = String(subObj.photoUrl || '').trim();
+      let extractedHandwrittenUrl = String(subObj.handwrittenNameUrl || '').trim();
+      try {
+        const isUrlLike = function (v) { return /^https?:\/\//i.test(String(v || '').trim()); };
+        const entries = [];
+        for (let ai = 0; ai < attList.length; ai++) {
+          const att = attList[ai];
+          if (att && att.url && isUrlLike(att.url)) {
+            entries.push({ label: String(att.questionLabel || att.questionId || ''), url: String(att.url).trim() });
+          }
+        }
+        Object.keys(ansMap).forEach(function (k) {
+          const val = String(ansMap[k] || '').trim();
+          if (isUrlLike(val)) entries.push({ label: String(k || ''), url: val });
+        });
+        for (let ei = 0; ei < entries.length; ei++) {
+          const lbl = entries[ei].label.toLowerCase();
+          const u = entries[ei].url;
+          const isHandwritten =
+            lbl.indexOf('خط') !== -1 ||
+            lbl.indexOf('توقيع') !== -1 ||
+            lbl.indexOf('handwrit') !== -1 ||
+            lbl.indexOf('sign') !== -1;
+          const isPersonalPhoto =
+            lbl.indexOf('شخصي') !== -1 ||
+            lbl.indexOf('وجه') !== -1 ||
+            lbl.indexOf('photo') !== -1 ||
+            lbl.indexOf('avatar') !== -1 ||
+            lbl.indexOf('portrait') !== -1;
+          if (isHandwritten && !extractedHandwrittenUrl) {
+            extractedHandwrittenUrl = u;
+          } else if (isPersonalPhoto && !extractedPhotoUrl) {
+            extractedPhotoUrl = u;
+          } else if (!extractedPhotoUrl && !isHandwritten) {
+            extractedPhotoUrl = u;
+          }
+        }
+      } catch (_imgErr) {}
 
       // 1. Add registrant row immediately to ID registrants (16 exact columns)
       regSheetSub.appendRow([
@@ -255,10 +290,10 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         '',
         stage1ProgramName || stage1ProgramId,
         tgDeepLink,
-        tgQrUrl,
+        '',
         stage1ClassroomName,
-        '',
-        '',
+        extractedPhotoUrl,
+        extractedHandwrittenUrl,
         regEmail,
         regLang
       ]);

@@ -257,12 +257,62 @@ interface PronunciationState {
 }
 
 export default function InteractiveVideoPlayer({
-  lesson,
+  lesson: rawLesson,
   subscriber,
   subscriberToken,
   adminToken,
   mode = 'full',
 }: InteractiveVideoPlayerProps) {
+  const effectiveLang: 'ar' | 'en' | 'th' = useMemo(() => {
+    const subLang = String(subscriber?.preferredLang || '').trim().toLowerCase();
+    if (subLang === 'en' || subLang === 'th' || subLang === 'ar') return subLang;
+    try {
+      const saved = String(localStorage.getItem('flipbook_portal_lang') || '').trim().toLowerCase();
+      if (saved === 'en' || saved === 'th' || saved === 'ar') return saved;
+    } catch {
+      // ignore
+    }
+    return 'ar';
+  }, [subscriber?.preferredLang]);
+
+  const lesson = useMemo<VideoLesson>(() => {
+    if (effectiveLang === 'ar') return rawLesson;
+    const tr = rawLesson.translations?.[effectiveLang];
+    if (!tr) return rawLesson;
+    const translateQuestions = (
+      list: VideoTimestampQuestion[],
+      map?: Record<string, { question?: string; options?: string[]; correctAnswer?: string }>
+    ) => {
+      if (!map) return list;
+      return list.map((q) => {
+        const qt = map[q.id];
+        if (!qt) return q;
+        const nextOptions =
+          Array.isArray(qt.options) && qt.options.length > 0
+            ? q.options.map((orig, i) => (qt.options?.[i]?.trim() ? qt.options[i]!.trim() : orig))
+            : q.options;
+        return {
+          ...q,
+          question: qt.question?.trim() || q.question,
+          options: nextOptions,
+          correctAnswer: qt.correctAnswer?.trim() || q.correctAnswer,
+        };
+      });
+    };
+    return {
+      ...rawLesson,
+      topic: tr.topic?.trim() || rawLesson.topic,
+      title: tr.title?.trim() || rawLesson.title,
+      instruction: tr.instruction?.trim() || rawLesson.instruction,
+      videoUrl: tr.videoUrl?.trim() || rawLesson.videoUrl,
+      explainSound: tr.explainSound?.trim() || rawLesson.explainSound,
+      subtitleUrl: tr.subtitleUrl?.trim() || rawLesson.subtitleUrl,
+      uploadTitle: tr.uploadTitle?.trim() || rawLesson.uploadTitle,
+      questions: translateQuestions(rawLesson.questions, tr.questions),
+      audioQuestions: translateQuestions(rawLesson.audioQuestions, tr.audioQuestions),
+    };
+  }, [rawLesson, effectiveLang]);
+
   const isStandaloneImage = mode === 'image';
   const isStandaloneAudio = mode === 'audio';
   const isFullVideoMode = mode === 'full';
@@ -711,6 +761,9 @@ export default function InteractiveVideoPlayer({
           playsinline: 1,
           iv_load_policy: 3,
           enablejsapi: 1,
+          ...(effectiveLang !== 'ar' && !rawLesson.translations?.[effectiveLang]?.videoUrl?.trim()
+            ? { cc_lang_pref: effectiveLang, hl: effectiveLang, cc_load_policy: 1 }
+            : {}),
         },
         events: {
           onReady: (ev) => {
@@ -768,7 +821,7 @@ export default function InteractiveVideoPlayer({
       }
       ytPlayerRef.current = null;
     };
-  }, [isFullVideoMode, youtubeId, useDriveEmbedFallback]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isFullVideoMode, youtubeId, useDriveEmbedFallback, effectiveLang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Custom player controls
   const playVideo = () => {
@@ -1604,6 +1657,7 @@ export default function InteractiveVideoPlayer({
               <video
                 ref={htmlVideoRef}
                 src={resolvedVideo.src}
+                crossOrigin={lesson.subtitleUrl?.trim() ? 'anonymous' : undefined}
                 playsInline
                 onLoadedMetadata={() => {
                   if (htmlVideoRef.current) setDuration(htmlVideoRef.current.duration || 0);
@@ -1630,7 +1684,17 @@ export default function InteractiveVideoPlayer({
                   if (driveEmbedUrl) setUseDriveEmbedFallback(true);
                 }}
                 className="w-full h-full max-w-full max-h-full object-contain pointer-events-none select-none"
-              />
+              >
+                {lesson.subtitleUrl?.trim() && (
+                  <track
+                    kind="subtitles"
+                    src={lesson.subtitleUrl.trim()}
+                    srcLang={effectiveLang}
+                    label={effectiveLang === 'en' ? 'English' : effectiveLang === 'th' ? 'ไทย' : 'العربية'}
+                    default
+                  />
+                )}
+              </video>
               {/* Transparent Protective Shield on HTML5 Video */}
               <button
                 type="button"
