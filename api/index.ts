@@ -8,6 +8,7 @@ import { handleCloudinaryDelete, handleCloudinaryResources } from './_cloudinary
 import { handleDictationRequest } from './_dictation.js';
 import { handleMarkingRequest } from './_marking.js';
 import { handleMatchingRequest } from './_matching.js';
+import { handlePortalRequest } from './_portal.js';
 import { handlePronunciationRequest } from './_pronunciation.js';
 import { handleScheduleRequest } from './_schedule.js';
 import { handleWritingRequest } from './_writing.js';
@@ -107,6 +108,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'cloudinary/delete') {
     await handleCloudinaryDelete(req, res);
+    return;
+  }
+  if (route === 'portal') {
+    await handlePortalRequest(req, res);
     return;
   }
   if (route === 'pronunciation') {

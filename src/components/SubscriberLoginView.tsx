@@ -15,6 +15,7 @@ interface SubscriberLoginViewProps {
   loading?: boolean;
   initialError?: string | null;
   onLogin: (studentName: string, studentId: string) => Promise<void>;
+  onOpenPortal?: () => void;
 }
 
 export default function SubscriberLoginView({
@@ -22,6 +23,7 @@ export default function SubscriberLoginView({
   loading = false,
   initialError = null,
   onLogin,
+  onOpenPortal,
 }: SubscriberLoginViewProps) {
   const [studentName, setStudentName] = useState('');
   const [studentId, setStudentId] = useState('');
@@ -126,6 +128,16 @@ export default function SubscriberLoginView({
               {submitting || loading ? 'جارٍ التحقق...' : 'دخول وفتح الكتاب'}
             </button>
           </form>
+
+          {onOpenPortal && (
+            <button
+              type="button"
+              onClick={onOpenPortal}
+              className="w-full py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+            >
+              الصفحة العامة وتسجيل اشتراك جديد
+            </button>
+          )}
 
         </div>
       </main>

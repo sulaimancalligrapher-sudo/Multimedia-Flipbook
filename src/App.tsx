@@ -21,6 +21,8 @@ import SocialFooter from './components/SocialFooter';
 import SubscriberLoginView from './components/SubscriberLoginView';
 
 const StandaloneMarkingPage = lazy(() => import('./components/StandaloneMarkingPage'));
+const PortalPublicPage = lazy(() => import('./components/PortalPublicPage'));
+const SubscriberHomeHeader = lazy(() => import('./components/SubscriberHomeHeader'));
 import type {
   BookSummary,
   CourseScheduleData,
@@ -103,7 +105,7 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
 };
 
 function parseRouteFromLocation(): {
-  view: 'library' | 'reader' | 'admin' | 'marking';
+  view: 'library' | 'reader' | 'admin' | 'marking' | 'portal';
   bookId: string | null;
   page: number | null;
   lessonType: string | null;
@@ -115,6 +117,18 @@ function parseRouteFromLocation(): {
   const path = window.location.pathname.toLowerCase();
   const params = new URLSearchParams(window.location.search);
   const rawPageParam = (params.get('page') || '').trim().toLowerCase();
+  if (rawPageParam === 'portal' || path.startsWith('/portal')) {
+    return {
+      view: 'portal',
+      bookId: null,
+      page: null,
+      lessonType: null,
+      lessonId: null,
+      subject: null,
+      topic: null,
+      sub: params.get('program') || params.get('p'),
+    };
+  }
   if (rawPageParam === 'marking' || path.startsWith('/marking')) {
     return {
       view: 'marking',
@@ -802,6 +816,24 @@ export default function App() {
     setCurrentPage(1);
   };
 
+  // Public Portal & Self-Registration route (?page=portal)
+  if (route.view === 'portal') {
+    return (
+      <Suspense
+        fallback={
+          <div dir="rtl" className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600">
+            جاري تحميل الصفحة العامة...
+          </div>
+        }
+      >
+        <PortalPublicPage
+          onOpenStudentLogin={() => navigate('/')}
+          highlightedProgramSlug={route.sub || undefined}
+        />
+      </Suspense>
+    );
+  }
+
   // Standalone teacher marking portal route (?page=marking)
   if (route.view === 'marking') {
     return (
@@ -868,6 +900,7 @@ export default function App() {
           loading={checkingSavedSession}
           initialError={subscriberError}
           onLogin={handleSubscriberLogin}
+          onOpenPortal={() => navigate('/?page=portal')}
         />
         {loadingStatus && (
           <div
@@ -890,6 +923,13 @@ export default function App() {
   if (!showingBookReader) {
     return (
       <>
+        <Suspense fallback={null}>
+          <SubscriberHomeHeader
+            subscriber={subscriber}
+            subscriberToken={subscriberToken}
+            courseSchedule={courseSchedule}
+          />
+        </Suspense>
         <LibraryView
           books={visibleLibraryBooks}
           loading={libraryLoading}

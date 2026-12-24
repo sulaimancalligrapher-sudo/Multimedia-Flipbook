@@ -5,6 +5,13 @@ import {
   APPS_SCRIPT_MARKING_INIT,
   APPS_SCRIPT_MARKING_POST_HANDLERS,
 } from './appsScriptMarkingModule';
+import {
+  APPS_SCRIPT_PORTAL_CONSTANTS,
+  APPS_SCRIPT_PORTAL_GET_HANDLERS,
+  APPS_SCRIPT_PORTAL_HELPERS,
+  APPS_SCRIPT_PORTAL_INIT,
+  APPS_SCRIPT_PORTAL_POST_HANDLERS,
+} from './appsScriptPortalModule';
 
 export const APPS_SCRIPT_MANIFEST_SNIPPET = `{
   "timeZone": "Asia/Riyadh",
@@ -61,6 +68,7 @@ const WRITING_SHEET = 'ArabicLessons';
 const WRITING_ANSWERS_SHEET = 'answers 4';
 const WRITING_AR_REWARDS_SHEET = 'AR Rewards';
 ${APPS_SCRIPT_MARKING_CONSTANTS}
+${APPS_SCRIPT_PORTAL_CONSTANTS}
 
 const TELEGRAM_CONFIG_HEADERS = ['key', 'value', 'updatedAt'];
 const TELEGRAM_USERS_HEADERS = ['studentId', 'studentName', 'chatId', 'telegramUsername', 'enabled', 'linkedAt', 'updatedAt'];
@@ -1463,6 +1471,7 @@ function doGet(e) {
       return jsonResponse({ success: true, rewards: readWritingARRewardsGS(ss) });
     }
 ${APPS_SCRIPT_MARKING_GET_HANDLERS}
+${APPS_SCRIPT_PORTAL_GET_HANDLERS}
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -1509,6 +1518,7 @@ function doPost(e) {
       getLessonsSheetExact(ss);
       getAnswers1SheetExact(ss);
 ${APPS_SCRIPT_MARKING_INIT}
+${APPS_SCRIPT_PORTAL_INIT}
       return jsonResponse({
         success: true,
         message: 'تم تجهيز كل الأوراق بنجاح بنفس هيكل spoke-2 (كلمات، answers 3، الدروس، answers 1، تصحيح_الواجبات، إعدادات_التصحيح)'
@@ -3060,6 +3070,7 @@ ${APPS_SCRIPT_MARKING_INIT}
     }
 
 ${APPS_SCRIPT_MARKING_POST_HANDLERS}
+${APPS_SCRIPT_PORTAL_POST_HANDLERS}
     return jsonResponse({ success: false, error: 'Unknown POST action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -3681,5 +3692,6 @@ function readAllWritingSubjectsGS(ss) {
   return out;
 }
 ${APPS_SCRIPT_MARKING_HELPERS}
+${APPS_SCRIPT_PORTAL_HELPERS}
 `;
 }

@@ -109,6 +109,8 @@ import VideoLessonsAdminTab from './VideoLessonsAdminTab';
 import WritingAdminTab from './WritingAdminTab';
 
 const MarkingAdminTab = lazy(() => import('./MarkingAdminTab'));
+const PortalAdminTab = lazy(() => import('./PortalAdminTab'));
+const HomeContentAdminTab = lazy(() => import('./HomeContentAdminTab'));
 
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
 
@@ -173,7 +175,7 @@ interface AdminWorkspaceProps {
   onNavigateStandaloneMarking?: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'telegram' | 'ai' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'portal' | 'homeContent' | 'telegram' | 'ai' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -1210,6 +1212,30 @@ export default function AdminWorkspace({
             >
               <ClipboardCheck className="w-3.5 h-3.5" />
               <span>التصحيح والمتابعة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('portal'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'portal'
+                  ? 'border-emerald-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>الصفحة العامة والتسجيل</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('homeContent'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'homeContent'
+                  ? 'border-indigo-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>محتوى الرئيسية</span>
             </button>
             <button
               type="button"
@@ -2370,6 +2396,40 @@ export default function AdminWorkspace({
               platformTitle={siteSettings.siteTitle}
               homeLogoUrl={siteSettings.logoUrl}
               onOpenStandalone={onNavigateStandaloneMarking}
+            />
+          </Suspense>
+        )}
+
+        {/* TAB: PUBLIC PORTAL & SELF-REGISTRATION */}
+        {tab === 'portal' && adminToken && (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                جاري تحميل إدارة الصفحة العامة والتسجيل...
+              </div>
+            }
+          >
+            <PortalAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              courseSchedule={courseSchedule}
+            />
+          </Suspense>
+        )}
+
+        {/* TAB: HOME CONTENT (post-login subscriber home merged with Library) */}
+        {tab === 'homeContent' && adminToken && (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                جاري تحميل إدارة محتوى الرئيسية...
+              </div>
+            }
+          >
+            <HomeContentAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              courseSchedule={courseSchedule}
             />
           </Suspense>
         )}
