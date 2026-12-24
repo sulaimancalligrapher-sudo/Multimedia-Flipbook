@@ -10,8 +10,49 @@ import { callGoogleSheetsPost, fetchPortalGet } from './portalApi';
 const STORAGE_KEY_HOME_CONTENT = 'flipbook_home_content_blocks_v1';
 const STORAGE_KEY_HOME_NAVBAR_CONTROLS = 'flipbook_home_navbar_controls_v1';
 const STORAGE_KEY_HOME_UI_TEXTS = 'flipbook_home_ui_texts_v1';
+const STORAGE_KEY_HOME_LAYOUT = 'flipbook_home_layout_config_v1';
 export const NAVBAR_CONTROLS_BLOCK_ID = '__system_navbar_controls__';
 export const HOME_UI_TEXTS_BLOCK_ID = '__system_home_ui_texts__';
+export const HOME_LAYOUT_CONFIG_BLOCK_ID = '__system_home_layout__';
+
+export type HomeSectionId = 'welcome' | 'content' | 'library';
+export type LibraryGroupId = 'program' | 'students' | 'general';
+
+export interface HomeLayoutConfig {
+  sectionOrder: HomeSectionId[];
+  showWelcomeCard: boolean;
+  showContentBlocks: boolean;
+  showLibrarySection: boolean;
+  showCorrectionsButton: boolean;
+  showPublicPortalButton: boolean;
+  libraryGroupOrder: LibraryGroupId[];
+  visibleLibraryGroups: Record<LibraryGroupId, boolean>;
+  libraryDisplayMode: 'grid' | 'compact';
+  libraryColumns: 3 | 4;
+  bookOrder: string[];
+  libraryHeading: string;
+  librarySubheading: string;
+}
+
+export const DEFAULT_HOME_LAYOUT_CONFIG: HomeLayoutConfig = {
+  sectionOrder: ['welcome', 'content', 'library'],
+  showWelcomeCard: true,
+  showContentBlocks: true,
+  showLibrarySection: true,
+  showCorrectionsButton: true,
+  showPublicPortalButton: true,
+  libraryGroupOrder: ['program', 'students', 'general'],
+  visibleLibraryGroups: {
+    program: true,
+    students: true,
+    general: true,
+  },
+  libraryDisplayMode: 'grid',
+  libraryColumns: 4,
+  bookOrder: [],
+  libraryHeading: 'الإصدارات التفاعلية',
+  librarySubheading: 'اختر الكتاب لفتح الصفحات التفاعلية مع الشروحات والوسائط والتمارين.',
+};
 
 export type HomeUiTextEntry = { ar: string; th: string; en: string };
 export type HomeUiTextsMap = Record<string, HomeUiTextEntry>;
@@ -145,6 +186,7 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
         b &&
         (b.id === NAVBAR_CONTROLS_BLOCK_ID ||
           b.id === HOME_UI_TEXTS_BLOCK_ID ||
+          b.id === HOME_LAYOUT_CONFIG_BLOCK_ID ||
           b.title ||
           b.body ||
           b.mediaUrl ||
@@ -153,7 +195,10 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
     )
     .map((b, idx) => {
       const bid = String(b.id || `home_blk_${idx + 1}`).trim();
-      const isSystem = bid === NAVBAR_CONTROLS_BLOCK_ID || bid === HOME_UI_TEXTS_BLOCK_ID;
+      const isSystem =
+        bid === NAVBAR_CONTROLS_BLOCK_ID ||
+        bid === HOME_UI_TEXTS_BLOCK_ID ||
+        bid === HOME_LAYOUT_CONFIG_BLOCK_ID;
       const rawType = String(b.type || 'announcement').trim().toLowerCase();
       const type: HomeBlockType =
         rawType === 'slideshow' || rawType === 'video' || rawType === 'link'
@@ -271,8 +316,112 @@ export function extractHomeUiTexts(blocks: HomeContentBlock[]): HomeUiTextsMap {
   return getLocalHomeUiTexts();
 }
 
+export function normalizeHomeLayoutConfig(raw?: unknown): HomeLayoutConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const validSections: HomeSectionId[] = ['welcome', 'content', 'library'];
+  const rawSecOrder: HomeSectionId[] = Array.isArray(obj.sectionOrder)
+    ? obj.sectionOrder.filter((s: any): s is HomeSectionId => validSections.includes(s))
+    : [];
+  const sectionOrder: HomeSectionId[] = [
+    ...rawSecOrder,
+    ...validSections.filter((s) => !rawSecOrder.includes(s)),
+  ];
+
+  const validGroups: LibraryGroupId[] = ['program', 'students', 'general'];
+  const rawGrpOrder: LibraryGroupId[] = Array.isArray(obj.libraryGroupOrder)
+    ? obj.libraryGroupOrder.filter((g: any): g is LibraryGroupId => validGroups.includes(g))
+    : [];
+  const libraryGroupOrder: LibraryGroupId[] = [
+    ...rawGrpOrder,
+    ...validGroups.filter((g) => !rawGrpOrder.includes(g)),
+  ];
+
+  const visRaw = obj.visibleLibraryGroups && typeof obj.visibleLibraryGroups === 'object'
+    ? obj.visibleLibraryGroups
+    : {};
+
+  return {
+    sectionOrder,
+    showWelcomeCard: obj.showWelcomeCard !== false,
+    showContentBlocks: obj.showContentBlocks !== false,
+    showLibrarySection: obj.showLibrarySection !== false,
+    showCorrectionsButton: obj.showCorrectionsButton !== false,
+    showPublicPortalButton: obj.showPublicPortalButton !== false,
+    libraryGroupOrder,
+    visibleLibraryGroups: {
+      program: visRaw.program !== false,
+      students: visRaw.students !== false,
+      general: visRaw.general !== false,
+    },
+    libraryDisplayMode: obj.libraryDisplayMode === 'compact' ? 'compact' : 'grid',
+    libraryColumns: obj.libraryColumns === 3 ? 3 : 4,
+    bookOrder: Array.isArray(obj.bookOrder)
+      ? obj.bookOrder.map((id: any) => String(id || '').trim()).filter(Boolean)
+      : [],
+    libraryHeading:
+      typeof obj.libraryHeading === 'string' && obj.libraryHeading.trim()
+        ? obj.libraryHeading.trim()
+        : DEFAULT_HOME_LAYOUT_CONFIG.libraryHeading,
+    librarySubheading:
+      typeof obj.librarySubheading === 'string'
+        ? obj.librarySubheading.trim()
+        : DEFAULT_HOME_LAYOUT_CONFIG.librarySubheading,
+  };
+}
+
+export function getLocalHomeLayoutConfig(): HomeLayoutConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_HOME_LAYOUT);
+    if (!raw) return normalizeHomeLayoutConfig();
+    return normalizeHomeLayoutConfig(JSON.parse(raw));
+  } catch {
+    return normalizeHomeLayoutConfig();
+  }
+}
+
+export function saveLocalHomeLayoutConfig(cfg: HomeLayoutConfig): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_HOME_LAYOUT, JSON.stringify(normalizeHomeLayoutConfig(cfg)));
+  } catch {}
+}
+
+export function extractHomeLayoutConfig(blocks: HomeContentBlock[]): HomeLayoutConfig {
+  const sys = blocks.find((b) => b.id === HOME_LAYOUT_CONFIG_BLOCK_ID);
+  if (sys?.body) {
+    try {
+      const normalized = normalizeHomeLayoutConfig(JSON.parse(sys.body));
+      saveLocalHomeLayoutConfig(normalized);
+      return normalized;
+    } catch {}
+  }
+  return getLocalHomeLayoutConfig();
+}
+
 export function stripSystemHomeBlocks(blocks: HomeContentBlock[]): HomeContentBlock[] {
-  return blocks.filter((b) => b.id !== NAVBAR_CONTROLS_BLOCK_ID && b.id !== HOME_UI_TEXTS_BLOCK_ID);
+  return blocks.filter(
+    (b) =>
+      b.id !== NAVBAR_CONTROLS_BLOCK_ID &&
+      b.id !== HOME_UI_TEXTS_BLOCK_ID &&
+      b.id !== HOME_LAYOUT_CONFIG_BLOCK_ID
+  );
+}
+
+export function mergeHomeLayoutIntoBlocks(
+  blocks: HomeContentBlock[],
+  layout: HomeLayoutConfig
+): HomeContentBlock[] {
+  const cleanLayout = normalizeHomeLayoutConfig(layout);
+  saveLocalHomeLayoutConfig(cleanLayout);
+  const withoutLayout = blocks.filter((b) => b.id !== HOME_LAYOUT_CONFIG_BLOCK_ID);
+  const layoutBlock: HomeContentBlock = {
+    id: HOME_LAYOUT_CONFIG_BLOCK_ID,
+    type: 'announcement',
+    title: 'إعدادات ترتيب الصفحة الرئيسية والمكتبة',
+    body: JSON.stringify(cleanLayout),
+    enabled: false,
+    sortOrder: 10001,
+  };
+  return [...withoutLayout, layoutBlock];
 }
 
 export function mergeHomeNavbarControlsIntoBlocks(
@@ -280,6 +429,7 @@ export function mergeHomeNavbarControlsIntoBlocks(
   controls: HomeNavbarControls,
   uiTexts?: HomeUiTextsMap
 ): HomeContentBlock[] {
+  const existingLayout = blocks.find((b) => b.id === HOME_LAYOUT_CONFIG_BLOCK_ID);
   const userBlocks = stripSystemHomeBlocks(blocks).map((b, idx) => ({ ...b, sortOrder: idx + 1 }));
   const sysBlock: HomeContentBlock = {
     id: NAVBAR_CONTROLS_BLOCK_ID,
@@ -303,7 +453,15 @@ export function mergeHomeNavbarControlsIntoBlocks(
     enabled: false,
     sortOrder: 10000,
   };
-  return [...userBlocks, sysBlock, uiTextsBlock];
+  const layoutBlock: HomeContentBlock = existingLayout || {
+    id: HOME_LAYOUT_CONFIG_BLOCK_ID,
+    type: 'announcement',
+    title: 'إعدادات ترتيب الصفحة الرئيسية والمكتبة',
+    body: JSON.stringify(getLocalHomeLayoutConfig()),
+    enabled: false,
+    sortOrder: 10001,
+  };
+  return [...userBlocks, sysBlock, uiTextsBlock, layoutBlock];
 }
 
 export function getLocalHomeContentBlocks(): HomeContentBlock[] {

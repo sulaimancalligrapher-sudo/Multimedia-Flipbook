@@ -16,6 +16,7 @@ import {
 import { PublicPortalView } from '../portal/components/PublicPortalView';
 import { PortalRegistrationModal } from '../portal/components/PortalRegistrationModal';
 import { ProgramRequestModal } from '../portal/components/ProgramRequestModal';
+import { UnifiedAccessModal } from '../portal/components/UnifiedAccessModal';
 
 interface PortalPublicPageProps {
   onOpenStudentLogin: () => void;
@@ -35,6 +36,7 @@ export default function PortalPublicPage({
   const [questions, setQuestions] = useState<RegistrationQuestion[]>(() =>
     getLocalRegistrationQuestions()
   );
+  const [unifiedAccessOpen, setUnifiedAccessOpen] = useState(false);
   const [regOpen, setRegOpen] = useState(false);
   const [regProgramTitle, setRegProgramTitle] = useState<string | undefined>(undefined);
   const [programRequestItem, setProgramRequestItem] = useState<PortalContentItem | null>(null);
@@ -61,6 +63,14 @@ export default function PortalPublicPage({
     };
   }, []);
 
+  const handleOpenAccess = () => {
+    if (onBackToHome) {
+      onBackToHome();
+    } else {
+      setUnifiedAccessOpen(true);
+    }
+  };
+
   return (
     <>
       <PublicPortalView
@@ -72,7 +82,7 @@ export default function PortalPublicPage({
         }}
         currentLang={lang}
         onSelectLang={setLang}
-        onOpenUnifiedAccess={onBackToHome || onOpenStudentLogin}
+        onOpenUnifiedAccess={handleOpenAccess}
         onOpenStudentLogin={onBackToHome || onOpenStudentLogin}
         onOpenRegistration={(title) => {
           setRegProgramTitle(title);
@@ -91,6 +101,18 @@ export default function PortalPublicPage({
           العودة إلى صفحتي الرئيسية والمكتبة
         </button>
       )}
+
+      <UnifiedAccessModal
+        isOpen={unifiedAccessOpen}
+        onClose={() => setUnifiedAccessOpen(false)}
+        portalSettings={portalData.settings}
+        currentLang={lang}
+        onSelectRegister={() => {
+          setRegProgramTitle(undefined);
+          setRegOpen(true);
+        }}
+        onSelectLogin={onOpenStudentLogin}
+      />
 
       {regOpen && (
         <PortalRegistrationModal

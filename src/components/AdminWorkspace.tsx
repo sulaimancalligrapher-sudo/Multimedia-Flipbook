@@ -2430,6 +2430,7 @@ export default function AdminWorkspace({
               adminToken={adminToken}
               onSessionExpired={handleSessionExpired}
               courseSchedule={courseSchedule}
+              books={sheetsBooks}
             />
           </Suspense>
         )}

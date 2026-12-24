@@ -293,10 +293,34 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         }
       } catch (phoneFmtErr) {}
 
+      // 3. Notify Admin on Telegram (using تيليغرام_الإعدادات template if enabled)
+      let tgNotifiedAdminReg = false;
+      try {
+        if (subObj.notifyAdminTelegram !== false && tgCfgSub && tgCfgSub.enabled && tgCfgSub.botToken && tgCfgSub.adminChatId) {
+          const admText = renderTelegramTemplateGS(
+            tgCfgSub,
+            'admin_new_registration',
+            '<b>طلب تسجيل مشترك جديد (المرحلة 1)</b>\\nالاسم: <b>{studentName}</b>\\nرقم التسجيل (ID): <code>{studentId}</code>\\nالقسم المبدئي: {programName}\\nالهاتف: {phone}\\nالبريد: {email}\\nتيليغرام: {telegramUsername}',
+            {
+              studentName: regStudentName,
+              studentId: newRegId,
+              programName: stage1ProgramName || stage1ProgramId,
+              phone: regPhone || 'غير متوفر',
+              email: regEmail || 'غير متوفر',
+              telegramUsername: regTgUser || 'غير متوفر'
+            }
+          );
+          if (admText && sendTelegramApiMessageGS(tgCfgSub.botToken, tgCfgSub.adminChatId, admText).ok) {
+            tgNotifiedAdminReg = true;
+          }
+        }
+      } catch (tgRegErr) {}
+
       return jsonResponse({
         success: true,
         portalHandled: true,
         registrationId: newRegId,
+        tgNotifiedAdmin: tgNotifiedAdminReg,
         botUsername: cleanBotUser,
         telegramDeepLink: tgDeepLink,
         student: {
@@ -370,9 +394,43 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         }
       }
 
+      // Notify linked student & admin on Telegram
+      let tgNotifiedStudentT = false;
+      try {
+        const tgCfgT = readTelegramConfigGS(ss);
+        if (tgCfgT && tgCfgT.enabled && tgCfgT.botToken) {
+          if (body.notifyStudentTelegram !== false && tRegId) {
+            const stuChatT = findTelegramChatIdForStudentPortalGS(ss, tRegId, matchedStudentNameT);
+            if (stuChatT) {
+              const stuMsgT = renderTelegramTemplateGS(
+                tgCfgT,
+                'student_stage_transfer',
+                '<b>تهانينا يا {studentName}!</b>\\nتم قبولك وتحويل حسابك إلى: <b>{programName}</b>.\\nيمكنك الآن الدخول إلى صفحتك الخاصة لبدء التدريب.',
+                {
+                  studentName: matchedStudentNameT || 'مشتركنا الكريم',
+                  studentId: tRegId,
+                  programName: tFullLabel
+                }
+              );
+              if (stuMsgT && sendTelegramApiMessageGS(tgCfgT.botToken, stuChatT, stuMsgT).ok) {
+                tgNotifiedStudentT = true;
+              }
+            }
+          }
+          if (tgCfgT.adminChatId) {
+            sendTelegramApiMessageGS(
+              tgCfgT.botToken,
+              tgCfgT.adminChatId,
+              'تم تحويل المشترك <b>' + (matchedStudentNameT || tRegId) + '</b> (ID: <code>' + tRegId + '</code>) إلى: <b>' + tFullLabel + '</b>.'
+            );
+          }
+        }
+      } catch (tgTrErr) {}
+
       return jsonResponse({
         success: true,
         portalHandled: true,
+        tgNotifiedStudent: tgNotifiedStudentT,
         message: 'تم تحويل المشترك (' + (matchedStudentNameT || tRegId) + ') إلى (' + tFullLabel + ') بنجاح!'
       });
     }
@@ -498,12 +556,57 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         JSON.stringify(extraPrMeta)
       ]);
 
+      let tgNotifiedStudentPr = false;
+      try {
+        const tgCfgPr = readTelegramConfigGS(ss);
+        if (tgCfgPr && tgCfgPr.enabled && tgCfgPr.botToken) {
+          const admPrTitle = isWaitlistPr ? ('[قائمة انتظار] ' + targetTitle) : targetTitle;
+          if (tgCfgPr.adminChatId) {
+            const admMsgPr = renderTelegramTemplateGS(
+              tgCfgPr,
+              'admin_program_request',
+              '<b>طلب التحاق ببرنامج تدريبي</b>\\nالمشترك: <b>{studentName}</b>\\nرقم المشترك (ID): <code>{studentId}</code>\\nالبرنامج المطلوب: <b>{programName}</b>\\nالهاتف: {phone}\\nملاحظة: {notes}',
+              {
+                studentName: foundReg.name,
+                studentId: foundReg.id,
+                programName: admPrTitle,
+                phone: extraPrMeta.phone || 'غير متوفر',
+                telegramUsername: extraPrMeta.telegramUsername || 'غير مربوط',
+                email: extraPrMeta.email || 'غير متوفر',
+                notes: stuNote || 'لا توجد ملاحظة'
+              }
+            );
+            if (admMsgPr) sendTelegramApiMessageGS(tgCfgPr.botToken, tgCfgPr.adminChatId, admMsgPr);
+          }
+          const stuChatPr = findTelegramChatIdForStudentPortalGS(ss, foundReg.id, foundReg.name);
+          if (stuChatPr) {
+            const stuMsgPr = isWaitlistPr
+              ? ('📩 <b>تم تسجيلك في قائمة الانتظار</b>\\nمرحباً ' + foundReg.name + '، تم استلام طلبك لبرنامج <b>' + targetTitle + '</b> (رقم الطلب: <code>' + prId + '</code>).')
+              : renderTelegramTemplateGS(
+                  tgCfgPr,
+                  'student_program_request_received',
+                  '📩 <b>تم استلام طلب الالتحاق بنجاح</b>\\nمرحباً {studentName}، طلبك لبرنامج <b>{programName}</b> قيد المراجعة (رقم الطلب: <code>{requestId}</code>).',
+                  {
+                    studentName: foundReg.name,
+                    studentId: foundReg.id,
+                    programName: targetTitle,
+                    requestId: prId
+                  }
+                );
+            if (stuMsgPr && sendTelegramApiMessageGS(tgCfgPr.botToken, stuChatPr, stuMsgPr).ok) {
+              tgNotifiedStudentPr = true;
+            }
+          }
+        }
+      } catch (tgPrErr) {}
+
       return jsonResponse({
         success: true,
         portalHandled: true,
         requestId: prId,
         requestStatus: 'pending',
         isWaitlist: isWaitlistPr,
+        telegramNotifiedStudent: tgNotifiedStudentPr,
         student: foundReg
       });
     }
@@ -599,10 +702,36 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         }
       }
 
+      let tgNotifiedU = false;
+      try {
+        if (uStatus === 'approved' && finalAssignedRegId && body.notifyStudentTelegram !== false) {
+          const tgCfgU = readTelegramConfigGS(ss);
+          if (tgCfgU && tgCfgU.enabled && tgCfgU.botToken) {
+            const stuChatU = findTelegramChatIdForStudentPortalGS(ss, finalAssignedRegId, matchedNameU);
+            if (stuChatU) {
+              const appMsgU = renderTelegramTemplateGS(
+                tgCfgU,
+                'student_program_approved',
+                '<b>تهانينا يا {studentName}!</b>\\nتمت الموافقة على طلبك ونقلك إلى برنامج: <b>{programName}</b> (ID: <code>{studentId}</code>).\\nيمكنك الدخول الآن إلى صفحتك الخاصة لبدء البرنامج.',
+                {
+                  studentName: matchedNameU || 'مشتركنا الكريم',
+                  studentId: finalAssignedRegId,
+                  programName: uTargetProgName
+                }
+              );
+              if (appMsgU && sendTelegramApiMessageGS(tgCfgU.botToken, stuChatU, appMsgU).ok) {
+                tgNotifiedU = true;
+              }
+            }
+          }
+        }
+      } catch (tgUpErr) {}
+
       return jsonResponse({
         success: true,
         portalHandled: true,
         assignedRegistrationId: finalAssignedRegId,
+        tgNotifiedStudent: tgNotifiedU,
         message: uStatus === 'approved'
           ? ('تمت الموافقة ونقل المشترك (' + (matchedNameU || finalAssignedRegId) + ') إلى ' + uTargetProgName)
           : 'تم تحديث حالة طلب البرنامج بنجاح.'
@@ -1409,5 +1538,23 @@ function generateNextRegistrantIdGS(ss, mode, length) {
     if (!used[cand]) return cand;
   }
   return String(minVal + Math.floor(Math.random() * span));
+}
+
+function findTelegramChatIdForStudentPortalGS(ss, studentId, studentName) {
+  try {
+    const users = typeof readTelegramUsersGS === 'function' ? readTelegramUsersGS(ss) : [];
+    const targetId = normRegDigitsGS(studentId || '');
+    const targetName = normRegArabicGS(studentName || '');
+    for (let i = 0; i < users.length; i++) {
+      if (users[i].enabled === false || !users[i].chatId) continue;
+      if (targetId && normRegDigitsGS(users[i].studentId) === targetId) {
+        return String(users[i].chatId);
+      }
+      if (!targetId && targetName && normRegArabicGS(users[i].studentName) === targetName) {
+        return String(users[i].chatId);
+      }
+    }
+  } catch (err) {}
+  return '';
 }
 `;

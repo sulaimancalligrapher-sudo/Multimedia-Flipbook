@@ -22,7 +22,6 @@ import SubscriberLoginView from './components/SubscriberLoginView';
 
 const StandaloneMarkingPage = lazy(() => import('./components/StandaloneMarkingPage'));
 const PortalPublicPage = lazy(() => import('./components/PortalPublicPage'));
-const SubscriberHomeHeader = lazy(() => import('./components/SubscriberHomeHeader'));
 import type {
   BookSummary,
   CourseScheduleData,
@@ -960,17 +959,10 @@ export default function App() {
     );
   }
 
-  // Logged-in Books Library (home screen after login)
+  // Logged-in Unified Home + Books Library (single header, configurable order)
   if (!showingBookReader) {
     return (
       <>
-        <Suspense fallback={null}>
-          <SubscriberHomeHeader
-            subscriber={subscriber}
-            subscriberToken={subscriberToken}
-            courseSchedule={courseSchedule}
-          />
-        </Suspense>
         <LibraryView
           books={visibleLibraryBooks}
           loading={libraryLoading}
@@ -984,6 +976,7 @@ export default function App() {
           subscriberName={subscriber?.name}
           programLabel={subscriberProgramLabel}
           onLogout={subscriber ? handleSubscriberLogout : undefined}
+          onOpenPublicPortal={() => navigate('/?page=portal')}
           onOpenBook={(bookId, page, lesson) => {
             const qp = new URLSearchParams();
             qp.set('book', bookId);
