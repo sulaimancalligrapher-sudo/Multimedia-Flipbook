@@ -5,6 +5,7 @@ import {
   getExDynamicText,
   getExStaticText,
   getExerciseTrLocal,
+  type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
 import {
@@ -71,6 +72,7 @@ interface WordMatchingArenaProps {
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   adminToken?: string | null;
+  langOverride?: ExerciseLang;
 }
 
 export default function WordMatchingArena({
@@ -79,6 +81,7 @@ export default function WordMatchingArena({
   subscriber,
   subscriberToken,
   adminToken,
+  langOverride,
 }: WordMatchingArenaProps) {
   const effectiveLockOnMistake = Boolean(exercise.lockOnMistake);
   const showMistakeFeedback = exercise.showMistakeFeedback !== false;
@@ -95,8 +98,8 @@ export default function WordMatchingArena({
         : 3;
 
   const activeLang = useMemo(
-    () => getActiveUiLang(subscriber?.preferredLang),
-    [subscriber?.preferredLang]
+    () => getActiveUiLang(subscriber?.preferredLang, langOverride),
+    [subscriber?.preferredLang, langOverride]
   );
   const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
     getExerciseTrLocal('matching')
@@ -670,12 +673,12 @@ export default function WordMatchingArena({
             {mt('title_badge')} • {localizedSubjectName} • #{exercise.exerciseNumber}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-            <span>التقدم: <strong className="text-slate-900 tabular-nums">{doneCount}/{totalPairs}</strong></span>
-            <span>صحيح: <strong className="text-emerald-700 tabular-nums">{correctCount}</strong></span>
-            <span>أخطاء: <strong className="text-rose-600 tabular-nums">{wrongCount}</strong></span>
+            <span>{mt('progress_label')}: <strong className="text-slate-900 tabular-nums">{doneCount}/{totalPairs}</strong></span>
+            <span>{mt('correct_count_label')}: <strong className="text-emerald-700 tabular-nums">{correctCount}</strong></span>
+            <span>{mt('wrong_count_label')}: <strong className="text-rose-600 tabular-nums">{wrongCount}</strong></span>
             <span className="inline-flex items-center gap-1 font-semibold text-slate-700 tabular-nums">
               <Clock className="w-3.5 h-3.5 text-sky-600" />
-              تسجيل: {voiceDurationSeconds}ث
+              {mt('recording_label')}: {voiceDurationSeconds}{mt('sec_unit')}
             </span>
           </div>
         </div>
@@ -695,7 +698,7 @@ export default function WordMatchingArena({
               }`}
             >
               <MousePointer className="w-3.5 h-3.5" />
-              <span>بالنقر</span>
+              <span>{mt('mode_tap')}</span>
             </button>
             <button
               type="button"
@@ -710,7 +713,7 @@ export default function WordMatchingArena({
               }`}
             >
               <Mic className="w-3.5 h-3.5" />
-              <span>بالصوت</span>
+              <span>{mt('mode_voice')}</span>
             </button>
           </div>
         )}
@@ -744,7 +747,7 @@ export default function WordMatchingArena({
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold hover:bg-sky-100 cursor-pointer"
                   >
                     <Volume2 className="w-4 h-4 text-sky-600" />
-                    <span>{isPlaying ? 'إيقاف صوت السؤال' : 'استمع لصوت السؤال'}</span>
+                    <span>{isPlaying ? mt('stop_q_audio') : mt('listen_q_audio')}</span>
                   </button>
                 </div>
               );
@@ -763,8 +766,8 @@ export default function WordMatchingArena({
         <div className="bg-sky-50 rounded-2xl border border-sky-200 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-sky-900 font-semibold">
             {selectedRightId
-              ? 'اضغط زر الميكروفون وانطق الكلمة المطابقة من العمود الأيسر:'
-              : '١) اختر بطاقة من العمود الأيمن  •  ٢) اضغط الميكروفون وانطق الإجابة المطابقة'}
+              ? mt('voice_prompt_ready')
+              : mt('voice_prompt_start')}
           </div>
           {!isRecording ? (
             <button
@@ -776,12 +779,12 @@ export default function WordMatchingArena({
               {isEvaluatingVoice ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>جارٍ التحليل...</span>
+                  <span>{mt('analyzing_msg')}</span>
                 </>
               ) : (
                 <>
                   <Mic className="w-4 h-4" />
-                  <span>انطق المطابقة</span>
+                  <span>{mt('speak_match_btn')}</span>
                 </>
               )}
             </button>
@@ -792,7 +795,7 @@ export default function WordMatchingArena({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer animate-pulse"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
-              <span>إيقاف وإرسال للتحقق</span>
+              <span>{mt('stop_voice_btn')}</span>
             </button>
           )}
         </div>
@@ -819,7 +822,7 @@ export default function WordMatchingArena({
       <div className="grid grid-cols-2 gap-3 sm:gap-5">
         {/* Right Column */}
         <div className="space-y-2.5">
-          <div className="text-center text-xs font-bold text-slate-500 pb-1">العمود الأول</div>
+          <div className="text-center text-xs font-bold text-slate-500 pb-1">{mt('col_first')}</div>
           {rightItems.map((card) => {
             const isMatched = matchedPairIds.has(card.pairId);
             const isLockedWrong = lockedWrongPairIds.has(card.pairId);
@@ -851,7 +854,7 @@ export default function WordMatchingArena({
 
         {/* Left Column */}
         <div className="space-y-2.5">
-          <div className="text-center text-xs font-bold text-slate-500 pb-1">العمود الثاني</div>
+          <div className="text-center text-xs font-bold text-slate-500 pb-1">{mt('col_second')}</div>
           {leftItems.map((card) => {
             const isMatched = matchedPairIds.has(card.pairId);
             const isLockedWrong = lockedWrongPairIds.has(card.pairId);
@@ -887,11 +890,11 @@ export default function WordMatchingArena({
           <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center mx-auto">
             <Award className="w-7 h-7" />
           </div>
-          <h4 className="text-lg font-extrabold text-emerald-950">أحسنت! اكتمل التمرين</h4>
+          <h4 className="text-lg font-extrabold text-emerald-950">{mt('finished_heading')}</h4>
           {submitting ? (
             <div className="text-xs font-bold text-emerald-800 inline-flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>جارٍ حفظ النتيجة في Google Sheets...</span>
+              <span>{mt('saving_result')}</span>
             </div>
           ) : (
             submitNotice && (
@@ -907,7 +910,7 @@ export default function WordMatchingArena({
               className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>إعادة التمرين</span>
+              <span>{mt('reset_btn')}</span>
             </button>
           )}
         </div>

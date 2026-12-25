@@ -43,6 +43,7 @@ import {
 } from '../utils/arabicSpeechVerify';
 import { evaluateAudioOnServer } from '../utils/matchingClient';
 import { resolveAudioUrl, resolveImageUrl, resolveVideoSource } from '../utils/mediaLinks';
+import { getActiveUiLang, type ExerciseLang } from '../utils/exerciseTranslations';
 import {
   fetchVideoUiTextsFromSheets,
   getLocalVideoUiTexts,
@@ -63,6 +64,7 @@ interface InteractiveVideoPlayerProps {
   subscriberToken?: string | null;
   adminToken?: string | null;
   mode?: 'full' | 'image' | 'audio';
+  langOverride?: ExerciseLang;
 }
 
 interface YTPlayerInstance {
@@ -268,18 +270,12 @@ export default function InteractiveVideoPlayer({
   subscriberToken,
   adminToken,
   mode = 'full',
+  langOverride,
 }: InteractiveVideoPlayerProps) {
-  const effectiveLang: 'ar' | 'en' | 'th' = useMemo(() => {
-    const subLang = String(subscriber?.preferredLang || '').trim().toLowerCase();
-    if (subLang === 'en' || subLang === 'th' || subLang === 'ar') return subLang;
-    try {
-      const saved = String(localStorage.getItem('flipbook_portal_lang') || '').trim().toLowerCase();
-      if (saved === 'en' || saved === 'th' || saved === 'ar') return saved;
-    } catch {
-      // ignore
-    }
-    return 'ar';
-  }, [subscriber?.preferredLang]);
+  const effectiveLang: 'ar' | 'en' | 'th' = useMemo(
+    () => getActiveUiLang(subscriber?.preferredLang, langOverride),
+    [subscriber?.preferredLang, langOverride]
+  );
 
   const [videoUiTexts, setVideoUiTexts] = useState<VideoUiTextsMap>(() => getLocalVideoUiTexts());
 

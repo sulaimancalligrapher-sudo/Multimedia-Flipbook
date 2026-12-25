@@ -33,6 +33,7 @@ import {
   getActiveUiLang,
   getExDynamicText,
   getExerciseTrLocal,
+  type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
 
@@ -42,6 +43,7 @@ interface CatchArenaProps {
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   isPreview?: boolean;
+  langOverride?: ExerciseLang;
   onSubmitted?: () => void;
 }
 
@@ -55,6 +57,7 @@ export default function CatchArena({
   subscriber,
   subscriberToken,
   isPreview = false,
+  langOverride,
   onSubmitted,
 }: CatchArenaProps) {
   const [subjects, setSubjects] = useState<BridgeCatchSubject[]>(() =>
@@ -72,8 +75,8 @@ export default function CatchArena({
     getStoredCatchARIntroReward()
   );
   const activeLang = useMemo(
-    () => getActiveUiLang(subscriber?.preferredLang),
-    [subscriber?.preferredLang]
+    () => getActiveUiLang(subscriber?.preferredLang, langOverride),
+    [subscriber?.preferredLang, langOverride]
   );
   const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
     getExerciseTrLocal('catch')

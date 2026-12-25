@@ -33,6 +33,7 @@ import type {
   WritingLessonSubject,
 } from '../types/flipbook';
 import { evaluateHotspotScheduleAccess } from '../utils/courseSchedule';
+import { getActiveUiLang, type ExerciseLang } from '../utils/exerciseTranslations';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
 import Model3DViewer, {
   type Model3DLoadingState,
@@ -113,8 +114,22 @@ export default function HotspotModal({
     error: null,
   });
   const [adminTestSave, setAdminTestSave] = useState(false);
+  const [adminPreviewLang, setAdminPreviewLang] = useState<ExerciseLang>('ar');
+
+  useEffect(() => {
+    setAdminPreviewLang('ar');
+  }, [hotspot?.id]);
 
   const canToggleAdminTest = Boolean(adminToken && !subscriberToken);
+  const effectiveModalLang: ExerciseLang = canToggleAdminTest
+    ? adminPreviewLang
+    : getActiveUiLang(subscriber?.preferredLang);
+  const isRtlModal = effectiveModalLang === 'ar';
+  const closeAriaLabel =
+    effectiveModalLang === 'en' ? 'Close' : effectiveModalLang === 'th' ? 'ปิด' : 'إغلاق';
+  const loadingText = (ar: string, en: string, th: string) =>
+    effectiveModalLang === 'en' ? en : effectiveModalLang === 'th' ? th : ar;
+
   const effectiveSubscriberToken =
     subscriberToken || (canToggleAdminTest && adminTestSave ? adminToken : null);
   const effectiveSubscriber: SubscriberProfile | null | undefined =
@@ -125,7 +140,7 @@ export default function HotspotModal({
           name: 'الإدارة (اختبار)',
           programId: '',
           classroomId: '',
-          preferredLang: 'ar',
+          preferredLang: adminPreviewLang,
           photoUrl: '',
         }
       : subscriber);
@@ -133,23 +148,47 @@ export default function HotspotModal({
   const renderAdminTestBar = () => {
     if (!canToggleAdminTest) return null;
     return (
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2 bg-amber-50 border-b border-amber-200 text-xs">
+      <div
+        dir="rtl"
+        className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2 bg-amber-50 border-b border-amber-200 text-xs"
+      >
         <span className="font-bold text-amber-900">
           {adminTestSave
             ? 'وضع اختبار الإدارة مفعّل — سيُحفظ في الشيت باسم «الإدارة (اختبار)» وتُرسل رسالتا الإدارة والمشترك على تيليغرام.'
             : 'وضع المعاينة فقط — بدون حفظ في الشيت أو إرسال تيليغرام.'}
         </span>
-        <button
-          type="button"
-          onClick={() => setAdminTestSave((v) => !v)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer shrink-0 ${
-            adminTestSave
-              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-              : 'bg-white border border-amber-300 text-amber-900 hover:bg-amber-100'
-          }`}
-        >
-          <span>{adminTestSave ? '✓ اختبار حقيقي (حفظ + تيليغرام)' : 'تفعيل الاختبار الحقيقي'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div
+            className="inline-flex items-center rounded-lg border border-amber-300 bg-white p-0.5 gap-0.5"
+            title="لغة المعاينة فقط (لا تغيّر لوحة التحكم)"
+          >
+            {(['ar', 'en', 'th'] as ExerciseLang[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setAdminPreviewLang(code)}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                  adminPreviewLang === code
+                    ? 'bg-amber-600 text-white'
+                    : 'text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                {code === 'ar' ? 'عربي' : code === 'en' ? 'EN' : 'TH'}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setAdminTestSave((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer shrink-0 ${
+              adminTestSave
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-white border border-amber-300 text-amber-900 hover:bg-amber-100'
+            }`}
+          >
+            <span>{adminTestSave ? '✓ اختبار حقيقي (حفظ + تيليغرام)' : 'تفعيل الاختبار الحقيقي'}</span>
+          </button>
+        </div>
       </div>
     );
   };
@@ -502,7 +541,7 @@ export default function HotspotModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={closeAriaLabel}
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -513,13 +552,24 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedVideoLesson ? (
-              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل مشغل الفيديو التفاعلي..." />}>
+              <Suspense
+                fallback={
+                  <ExerciseLazyFallback
+                    label={loadingText(
+                      'جارٍ تحميل مشغل الفيديو التفاعلي...',
+                      'Loading interactive video player...',
+                      'กำลังโหลดเครื่องเล่นวิดีโอแบบโต้ตอบ...'
+                    )}
+                  />
+                }
+              >
                 <InteractiveVideoPlayer
                   lesson={matchedVideoLesson}
                   subscriber={effectiveSubscriber}
                   subscriberToken={effectiveSubscriberToken}
                   adminToken={adminToken}
                   mode={playerMode}
+                  langOverride={canToggleAdminTest ? adminPreviewLang : undefined}
                 />
               </Suspense>
             ) : (
@@ -543,7 +593,7 @@ export default function HotspotModal({
   if (isMatchingHotspot) {
     return (
       <div
-        dir="rtl"
+        dir={isRtlModal ? 'rtl' : 'ltr'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="hotspot-modal-title"
@@ -564,7 +614,7 @@ export default function HotspotModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={closeAriaLabel}
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -581,6 +631,7 @@ export default function HotspotModal({
                 subscriber={effectiveSubscriber}
                 subscriberToken={effectiveSubscriberToken}
                 adminToken={adminToken}
+                langOverride={canToggleAdminTest ? adminPreviewLang : undefined}
               />
             ) : (
               <div className="h-full min-h-[240px] flex flex-col items-center justify-center p-6 text-center space-y-2 text-slate-600">
@@ -603,7 +654,7 @@ export default function HotspotModal({
   if (isDictationHotspot) {
     return (
       <div
-        dir="rtl"
+        dir={isRtlModal ? 'rtl' : 'ltr'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="hotspot-modal-title"
@@ -623,7 +674,7 @@ export default function HotspotModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={closeAriaLabel}
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -633,13 +684,24 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedDictationEntry ? (
-              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل تمرين الإملاء..." />}>
+              <Suspense
+                fallback={
+                  <ExerciseLazyFallback
+                    label={loadingText(
+                      'جارٍ تحميل تمرين الإملاء...',
+                      'Loading dictation exercise...',
+                      'กำลังโหลดแบบฝึกหัดเขียนตามคำบอก...'
+                    )}
+                  />
+                }
+              >
                 <DictationArena
                   subject={matchedDictationEntry.subject}
                   exercise={matchedDictationEntry.exercise}
                   subscriber={effectiveSubscriber}
                   subscriberToken={effectiveSubscriberToken}
                   adminToken={adminToken}
+                  langOverride={canToggleAdminTest ? adminPreviewLang : undefined}
                 />
               </Suspense>
             ) : (
@@ -663,7 +725,7 @@ export default function HotspotModal({
   if (isPronunciationHotspot) {
     return (
       <div
-        dir="rtl"
+        dir={isRtlModal ? 'rtl' : 'ltr'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="hotspot-modal-title"
@@ -683,7 +745,7 @@ export default function HotspotModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={closeAriaLabel}
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -693,13 +755,24 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-50">
             {matchedPronunciationEntry ? (
-              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل بطاقة النطق..." />}>
+              <Suspense
+                fallback={
+                  <ExerciseLazyFallback
+                    label={loadingText(
+                      'جارٍ تحميل بطاقة النطق...',
+                      'Loading pronunciation card...',
+                      'กำลังโหลดการ์ดออกเสียง...'
+                    )}
+                  />
+                }
+              >
                 <PronunciationArena
                   subject={matchedPronunciationEntry.subject}
                   card={matchedPronunciationEntry.card}
                   subscriber={effectiveSubscriber}
                   subscriberToken={effectiveSubscriberToken}
                   adminToken={adminToken}
+                  langOverride={canToggleAdminTest ? adminPreviewLang : undefined}
                 />
               </Suspense>
             ) : (
@@ -723,7 +796,7 @@ export default function HotspotModal({
   if (isCatchHotspot) {
     return (
       <div
-        dir="rtl"
+        dir={isRtlModal ? 'rtl' : 'ltr'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="hotspot-modal-title"
@@ -743,7 +816,7 @@ export default function HotspotModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={closeAriaLabel}
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -753,13 +826,24 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 bg-slate-50">
             {matchedCatchEntry ? (
-              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل تحدي الصيد AR..." />}>
+              <Suspense
+                fallback={
+                  <ExerciseLazyFallback
+                    label={loadingText(
+                      'جارٍ تحميل تحدي الصيد AR...',
+                      'Loading AR catch challenge...',
+                      'กำลังโหลดเกมจับคำ AR...'
+                    )}
+                  />
+                }
+              >
                 <CatchArena
                   subject={matchedCatchEntry.subject}
                   exercise={matchedCatchEntry.exercise}
                   subscriber={effectiveSubscriber}
                   subscriberToken={effectiveSubscriberToken}
                   isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
+                  langOverride={canToggleAdminTest ? adminPreviewLang : undefined}
                 />
               </Suspense>
             ) : (
@@ -783,7 +867,7 @@ export default function HotspotModal({
   if (isWritingHotspot) {
     return (
       <div
-        dir="rtl"
+        dir={isRtlModal ? 'rtl' : 'ltr'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="hotspot-modal-title"
@@ -803,7 +887,7 @@ export default function HotspotModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={closeAriaLabel}
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -813,13 +897,24 @@ export default function HotspotModal({
 
           <div className="relative flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 bg-slate-50">
             {matchedWritingEntry ? (
-              <Suspense fallback={<ExerciseLazyFallback label="جارٍ تحميل لوحة الكتابة AR..." />}>
+              <Suspense
+                fallback={
+                  <ExerciseLazyFallback
+                    label={loadingText(
+                      'جارٍ تحميل لوحة الكتابة AR...',
+                      'Loading AR writing board...',
+                      'กำลังโหลดกระดานเขียน AR...'
+                    )}
+                  />
+                }
+              >
                 <WritingArena
                   subject={matchedWritingEntry.subject}
                   lesson={matchedWritingEntry.lesson}
                   subscriber={effectiveSubscriber}
                   subscriberToken={effectiveSubscriberToken}
                   isPreview={Boolean(adminToken && effectiveSubscriber?.id === 'ADMIN')}
+                  langOverride={canToggleAdminTest ? adminPreviewLang : undefined}
                 />
               </Suspense>
             ) : (

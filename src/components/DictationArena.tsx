@@ -5,6 +5,7 @@ import {
   getExDynamicText,
   getExStaticText,
   getExerciseTrLocal,
+  type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
 import {
@@ -48,6 +49,7 @@ interface DictationArenaProps {
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   adminToken?: string | null;
+  langOverride?: ExerciseLang;
 }
 
 interface TokenTile {
@@ -71,6 +73,7 @@ export default function DictationArena({
   subscriber,
   subscriberToken,
   adminToken,
+  langOverride,
 }: DictationArenaProps) {
   // Auto-detect exact spoke-2 question type (5 modes) even if sheet omits "النمط:"
   const questionType = useMemo(
@@ -92,8 +95,8 @@ export default function DictationArena({
   const maxVoiceSec = Math.max(2, Math.min(120, Number(exercise.durationSeconds) || 5));
 
   const activeLang = useMemo(
-    () => getActiveUiLang(subscriber?.preferredLang),
-    [subscriber?.preferredLang]
+    () => getActiveUiLang(subscriber?.preferredLang, langOverride),
+    [subscriber?.preferredLang, langOverride]
   );
   const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
     getExerciseTrLocal('dictation')
@@ -625,12 +628,12 @@ export default function DictationArena({
               </span>
               {isVoiceOnly && (
                 <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
-                  إدخال صوت فقط ({maxVoiceSec} ث)
+                  {dt('voice_only_badge')} ({maxVoiceSec} {dt('sec_unit')})
                 </span>
               )}
               {lockOnMistake && (
                 <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
-                  لا يمكن التراجع
+                  {dt('no_undo_badge')}
                 </span>
               )}
             </div>
@@ -639,8 +642,8 @@ export default function DictationArena({
                 (isDirectMode
                   ? dt('input_placeholder')
                   : parsedBlanks.hasBlanks
-                    ? 'اختر الحرف أو الكلمة المناسبة لإكمال الفراغ'
-                    : 'رتّب البطاقات لتكوين الإجابة الصحيحة')}
+                    ? dt('blank_default_title')
+                    : dt('order_default_title'))}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {localizedSubjectName} — #{exercise.exerciseNumber}
@@ -658,10 +661,10 @@ export default function DictationArena({
               />
               <span>
                 {loadingAudio
-                  ? 'جارٍ التحضير...'
+                  ? dt('preparing_msg')
                   : playingAudio === 'normal'
-                    ? 'إيقاف الصوت'
-                    : 'استمع للكلمة / الجملة'}
+                    ? dt('stop_audio_btn')
+                    : dt('listen_btn')}
               </span>
             </button>
             <button
@@ -670,7 +673,7 @@ export default function DictationArena({
               className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 text-xs font-bold transition-colors cursor-pointer"
             >
               <Volume2 className={`w-3.5 h-3.5 ${playingAudio === 'slow' ? 'animate-pulse' : ''}`} />
-              <span>{playingAudio === 'slow' ? 'إيقاف' : 'بطيء'}</span>
+              <span>{playingAudio === 'slow' ? dt('stop_short') : dt('slow_btn')}</span>
             </button>
           </div>
         </div>
@@ -689,7 +692,7 @@ export default function DictationArena({
               className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-indigo-700 cursor-pointer"
             >
               <HelpCircle className="w-3.5 h-3.5" />
-              <span>{showHint ? 'إخفاء التلميح' : 'عرض تلميح'}</span>
+              <span>{showHint ? dt('hide_hint_btn') : dt('show_hint_btn')}</span>
             </button>
             {showHint && (
               <p className="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
@@ -716,8 +719,8 @@ export default function DictationArena({
         <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
           <div className="text-xs font-semibold text-slate-700">
             {isVoiceOnly
-              ? `أجب بصوتك فقط (المدة: ${maxVoiceSec} ث)`
-              : `يمكنك الإجابة بالفأرة أو بالصوت (${maxVoiceSec} ث)`}
+              ? `${dt('voice_only_prompt')} (${maxVoiceSec} ${dt('sec_unit')})`
+              : `${dt('voice_or_tap_prompt')} (${maxVoiceSec} ${dt('sec_unit')})`}
           </div>
           <div className="flex items-center gap-2">
             {!recordingVoice ? (
@@ -728,7 +731,7 @@ export default function DictationArena({
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 text-xs font-bold cursor-pointer disabled:opacity-40"
               >
                 <Mic className="w-3.5 h-3.5" />
-                <span>{voiceChecking ? 'جارٍ التحليل...' : 'أجب بالصوت'}</span>
+                <span>{voiceChecking ? dt('analyzing_msg') : dt('answer_voice_btn')}</span>
               </button>
             ) : (
               <button
@@ -737,14 +740,14 @@ export default function DictationArena({
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 text-white hover:bg-rose-700 text-xs font-bold cursor-pointer"
               >
                 <Square className="w-3 h-3 fill-current" />
-                <span>إيقاف ({voiceSeconds} ث)</span>
+                <span>{dt('stop_short')} ({voiceSeconds} {dt('sec_unit')})</span>
               </button>
             )}
           </div>
         </div>
         {voiceTranscript && (
           <div className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-3 py-2">
-            <span className="font-semibold">المسموع: </span>
+            <span className="font-semibold">{dt('heard_label')}: </span>
             <span className="font-bold">{voiceTranscript}</span>
           </div>
         )}
@@ -759,8 +762,8 @@ export default function DictationArena({
             <div className="space-y-1.5">
               <span className="text-xs font-bold text-slate-700">
                 {questionType === 'fill_letter'
-                  ? 'أكمل الحرف الناقص داخل الكلمة:'
-                  : 'أكمل الكلمة الناقصة داخل الجملة:'}
+                  ? dt('blank_letter_prompt')
+                  : dt('blank_word_prompt')}
               </span>
               <div
                 className={`min-h-[88px] p-4 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 flex flex-wrap items-center justify-center ${
@@ -821,7 +824,7 @@ export default function DictationArena({
 
             {!isDirectMode && (
               <div className="space-y-1.5">
-                <span className="text-xs font-bold text-slate-700">اختر من الخيارات التالية:</span>
+                <span className="text-xs font-bold text-slate-700">{dt('choose_options_label')}</span>
                 <div className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap gap-2 items-center justify-center">
                   {pool.map((tile) => {
                     const isUsed = usedBlankTileIds.has(tile.id);
@@ -852,7 +855,7 @@ export default function DictationArena({
           </div>
         ) : isDirectMode ? (
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-slate-700">اكتب الإجابة هنا:</label>
+            <label className="block text-xs font-bold text-slate-700">{dt('type_answer_label')}</label>
             <textarea
               rows={3}
               value={typedAnswer}
@@ -860,7 +863,7 @@ export default function DictationArena({
                 setTypedAnswer(e.target.value);
                 if (result) setResult(null);
               }}
-              placeholder="استمع أولاً ثم اكتب الجملة أو الكلمة..."
+              placeholder={dt('input_placeholder')}
               className="w-full px-4 py-3 rounded-xl border-2 border-slate-200 focus:border-indigo-600 focus:outline-none text-base font-semibold leading-relaxed bg-slate-50"
             />
           </div>
@@ -869,7 +872,7 @@ export default function DictationArena({
             {/* Answer Slots */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700">إجابتك بالترتيب:</span>
+                <span className="text-xs font-bold text-slate-700">{dt('your_order_label')}</span>
                 {selected.length > 0 && (
                   <button
                     type="button"
@@ -877,14 +880,14 @@ export default function DictationArena({
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>إعادة الترتيب</span>
+                    <span>{dt('reorder_btn')}</span>
                   </button>
                 )}
               </div>
               <div className="min-h-[76px] p-3 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 flex flex-wrap gap-2 items-center">
                 {selected.length === 0 ? (
                   <span className="text-xs text-slate-400">
-                    اضغط على البطاقات بالأسفل لوضعها هنا بالترتيب الصحيح...
+                    {dt('tap_cards_hint')}
                   </span>
                 ) : (
                   selected.map((tile) => (
@@ -917,11 +920,11 @@ export default function DictationArena({
 
             {/* Shuffled Pool */}
             <div className="space-y-1.5">
-              <span className="text-xs font-bold text-slate-700">البطاقات المتاحة:</span>
+              <span className="text-xs font-bold text-slate-700">{dt('available_cards_label')}</span>
               <div className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap gap-2 items-center">
                 {pool.length === 0 ? (
                   <span className="text-xs text-emerald-700 font-semibold">
-                    تم استخدام كل البطاقات — اضغط «تحقق وإرسال».
+                    {dt('all_cards_used')}
                   </span>
                 ) : (
                   pool.map((tile) => (
@@ -959,14 +962,14 @@ export default function DictationArena({
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
           <div className="text-[11px] text-slate-500 tabular-nums">
             {lockedByMistake
-              ? 'تم قفل التمرين بعد المحاولة (لا يمكن التراجع)'
+              ? dt('attempts_locked')
               : retryStatus.isUnlimited
-                ? `محاولات غير محدودة (تم إرسال ${attemptsUsed})`
+                ? `${dt('attempts_unlimited')} (${attemptsUsed})`
                 : retryStatus.isDisabled
                   ? retryStatus.canRetry
-                    ? 'محاولة واحدة فقط (منع الإعادة)'
-                    : 'تمت المحاولة (منع الإعادة)'
-                  : `المتبقي: ${retryStatus.remainingRetries} من ${retryStatus.maxRetries}`}
+                    ? dt('attempt_single')
+                    : dt('attempts_locked')
+                  : `${dt('attempts_remaining')}: ${retryStatus.remainingRetries} / ${retryStatus.maxRetries}`}
           </div>
           <div className="flex items-center gap-2">
             {!lockOnMistake && (
@@ -976,7 +979,7 @@ export default function DictationArena({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>مسح</span>
+                <span>{dt('clear_btn')}</span>
               </button>
             )}
             <button
@@ -1012,17 +1015,17 @@ export default function DictationArena({
               )}
               <span>
                 {result.isExact
-                  ? 'إجابة صحيحة تماماً!'
+                  ? dt('correct_msg')
                   : result.percentage >= 70
-                    ? 'إجابة قريبة جداً!'
-                    : 'حاول مرة أخرى لمطابقة الإجابة الصحيحة'}
+                    ? dt('almost_msg')
+                    : dt('wrong_msg')}
               </span>
             </div>
             <span className="text-lg font-extrabold tabular-nums">{result.percentage}%</span>
           </div>
           {!result.isExact && (
             <div className="text-xs opacity-90">
-              <span className="font-semibold">الإجابة الصحيحة: </span>
+              <span className="font-semibold">{dt('expected_label')}: </span>
               <span className="font-bold">{result.expectedDisplay}</span>
             </div>
           )}
@@ -1036,7 +1039,7 @@ export default function DictationArena({
       {/* Previous Attempts */}
       {previousForThis.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
-          <h4 className="text-xs font-bold text-slate-700">محاولاتك السابقة لهذا التمرين</h4>
+          <h4 className="text-xs font-bold text-slate-700">{dt('previous_attempts_title')}</h4>
           <div className="space-y-1.5">
             {previousForThis.slice(0, 5).map((item, idx) => (
               <div

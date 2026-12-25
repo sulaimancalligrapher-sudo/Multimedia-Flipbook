@@ -5,6 +5,7 @@ import {
   getExDynamicText,
   getExStaticText,
   getExerciseTrLocal,
+  type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
 import {
@@ -48,6 +49,7 @@ interface PronunciationArenaProps {
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   adminToken?: string | null;
+  langOverride?: ExerciseLang;
 }
 
 interface HybridEvalState {
@@ -69,11 +71,12 @@ export default function PronunciationArena({
   subscriber,
   subscriberToken,
   adminToken,
+  langOverride,
 }: PronunciationArenaProps) {
   const [playingModel, setPlayingModel] = useState<'none' | 'normal' | 'slow'>('none');
   const activeLang = useMemo(
-    () => getActiveUiLang(subscriber?.preferredLang),
-    [subscriber?.preferredLang]
+    () => getActiveUiLang(subscriber?.preferredLang, langOverride),
+    [subscriber?.preferredLang, langOverride]
   );
   const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
     getExerciseTrLocal('pronunciation')
@@ -519,10 +522,10 @@ export default function PronunciationArena({
               />
               <span>
                 {loadingModel
-                  ? 'جارٍ التحضير...'
+                  ? pt('preparing_msg')
                   : playingModel === 'normal'
-                    ? 'إيقاف الصوت'
-                    : 'استمع للنطق النموذجي'}
+                    ? pt('stop_audio_btn')
+                    : pt('listen_btn')}
               </span>
             </button>
             <button
@@ -531,7 +534,7 @@ export default function PronunciationArena({
               className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 text-xs font-bold cursor-pointer"
             >
               <Volume2 className={`w-3.5 h-3.5 ${playingModel === 'slow' ? 'animate-pulse' : ''}`} />
-              <span>{playingModel === 'slow' ? 'إيقاف' : 'بطيء'}</span>
+              <span>{playingModel === 'slow' ? pt('stop_short') : pt('slow_btn')}</span>
             </button>
           </div>
           {modelNotice && (
@@ -545,18 +548,18 @@ export default function PronunciationArena({
       {/* Recording Studio */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-sm font-bold text-slate-900">سجّل نطقك الآن</h4>
+          <h4 className="text-sm font-bold text-slate-900">{pt('studio_title')}</h4>
           <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 tabular-nums">
-            <span>الحد الأقصى: {maxSec} ث</span>
+            <span>{pt('max_duration_label')}: {maxSec} {pt('sec_unit')}</span>
             <span className="text-slate-300">|</span>
             <span>
               {retryStatus.isUnlimited
-                ? 'محاولات غير محدودة'
+                ? pt('attempts_unlimited')
                 : retryStatus.isDisabled
                   ? retryStatus.canRetry
-                    ? 'محاولة واحدة فقط'
-                    : 'تمت المحاولة (منع الإعادة)'
-                  : `المتبقي: ${retryStatus.remainingRetries} من ${retryStatus.maxRetries}`}
+                    ? pt('attempt_single')
+                    : pt('attempts_done')
+                  : `${pt('attempts_remaining')}: ${retryStatus.remainingRetries} / ${retryStatus.maxRetries}`}
             </span>
           </div>
         </div>
@@ -571,7 +574,7 @@ export default function PronunciationArena({
             >
               <Mic className="w-5 h-5" />
               <span>
-                {!retryStatus.canRetry && subscriberToken ? 'اكتملت المحاولات المسموحة' : 'ابدأ التسجيل'}
+                {!retryStatus.canRetry && subscriberToken ? pt('attempts_exhausted') : pt('record_btn')}
               </span>
             </button>
           )}
@@ -580,7 +583,7 @@ export default function PronunciationArena({
             <div className="flex flex-col items-center gap-3">
               <div className="text-lg font-extrabold text-rose-600 tabular-nums flex items-center gap-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping" />
-                <span>{seconds} ث</span>
+                <span>{seconds} {pt('sec_unit')}</span>
               </div>
               <button
                 type="button"
@@ -588,7 +591,7 @@ export default function PronunciationArena({
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-rose-600 text-white hover:bg-rose-700 text-sm font-bold cursor-pointer"
               >
                 <Square className="w-4 h-4 fill-current" />
-                <span>إيقاف التسجيل</span>
+                <span>{pt('stop_btn')}</span>
               </button>
             </div>
           )}
@@ -603,7 +606,7 @@ export default function PronunciationArena({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>إعادة التسجيل</span>
+                  <span>{pt('reset_btn')}</span>
                 </button>
                 <button
                   type="button"
@@ -620,7 +623,7 @@ export default function PronunciationArena({
                   className="inline-flex items-center gap-1.5 px-6 py-2 rounded-xl bg-teal-600 text-white hover:bg-teal-700 text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{submitting ? 'جارٍ التقييم والإرسال...' : 'تقييم وإرسال للمعلم'}</span>
+                  <span>{submitting ? pt('sending_teacher_msg') : pt('send_teacher_btn')}</span>
                 </button>
               </div>
             </div>
@@ -652,7 +655,7 @@ export default function PronunciationArena({
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>النتيجة</span>
+                    <span>{pt('tab_result')}</span>
                   </button>
                   <button
                     type="button"
@@ -662,7 +665,7 @@ export default function PronunciationArena({
                     }`}
                   >
                     <Headphones className="w-3.5 h-3.5" />
-                    <span>مقارنة صوتية</span>
+                    <span>{pt('tab_acoustic')}</span>
                   </button>
                   <button
                     type="button"
@@ -672,7 +675,7 @@ export default function PronunciationArena({
                     }`}
                   >
                     <Activity className="w-3.5 h-3.5" />
-                    <span>مقارنة بصرية</span>
+                    <span>{pt('tab_visual')}</span>
                   </button>
                 </div>
 
@@ -681,10 +684,10 @@ export default function PronunciationArena({
                   <div className="p-4 space-y-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <div className="font-bold text-sm">التقدير: {aiEval.grade}</div>
+                        <div className="font-bold text-sm">{pt('grade_label')}: {aiEval.grade}</div>
                         {aiEval.requiredRepetitions > 1 && (
                           <div className="text-[11px] opacity-80">
-                            التكرار: {aiEval.repetitionsDetected} / {aiEval.requiredRepetitions}
+                            {aiEval.repetitionsDetected} / {aiEval.requiredRepetitions}
                           </div>
                         )}
                       </div>
@@ -692,7 +695,7 @@ export default function PronunciationArena({
                     </div>
                     {aiEval.transcript && (
                       <div className="bg-white/80 rounded-xl border border-slate-200/70 px-3 py-2 text-center">
-                        <span className="block text-[10px] text-slate-500">النطق المسموع</span>
+                        <span className="block text-[10px] text-slate-500">{pt('heard_label')}</span>
                         <span
                           className="text-xl font-bold text-emerald-700"
                           style={{ fontFamily: 'var(--font-display)' }}
@@ -704,7 +707,7 @@ export default function PronunciationArena({
                     {aiEval.feedback && <p className="leading-relaxed opacity-90">{aiEval.feedback}</p>}
                     {(card.makhrajTip || card.notes) && (
                       <p className="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5">
-                        نصيحة المخرج: {card.makhrajTip || card.notes}
+                        {pt('makhraj_label')}: {card.makhrajTip || card.notes}
                       </p>
                     )}
                   </div>
@@ -715,15 +718,15 @@ export default function PronunciationArena({
                   <div className="p-4 space-y-3 text-xs bg-white/60">
                     <div className="grid grid-cols-2 gap-2.5">
                       <div className="bg-white p-3 rounded-xl border border-indigo-100 text-center">
-                        <span className="block text-[10px] text-slate-500 mb-0.5">مطابقة النص والتشكيل</span>
+                        <span className="block text-[10px] text-slate-500 mb-0.5">{pt('text_match_label')}</span>
                         <span className="text-lg font-extrabold text-indigo-700 tabular-nums">
                           {aiEval.textMatchScore}%
                         </span>
                       </div>
                       <div className="bg-white p-3 rounded-xl border border-purple-100 text-center">
-                        <span className="block text-[10px] text-slate-500 mb-0.5">تطابق البصمة مع المعلم</span>
+                        <span className="block text-[10px] text-slate-500 mb-0.5">{pt('acoustic_match_label')}</span>
                         <span className="text-lg font-extrabold text-purple-700 tabular-nums">
-                          {aiEval.acoustic ? `${aiEval.acoustic.similarityScore}%` : 'غير متوفر'}
+                          {aiEval.acoustic ? `${aiEval.acoustic.similarityScore}%` : '—'}
                         </span>
                       </div>
                     </div>
@@ -779,7 +782,7 @@ export default function PronunciationArena({
       {/* Previous Submissions */}
       {previousForCard.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
-          <h4 className="text-xs font-bold text-slate-700">تسجيلاتك السابقة لهذه البطاقة</h4>
+          <h4 className="text-xs font-bold text-slate-700">{pt('previous_recordings_title')}</h4>
           <div className="space-y-1.5">
             {previousForCard.slice(0, 5).map((item, idx) => (
               <div
@@ -788,12 +791,12 @@ export default function PronunciationArena({
               >
                 <div className="min-w-0">
                   <span className="text-slate-700 font-semibold">
-                    {item.grade || item.status || 'تم الإرسال'}
+                    {item.grade || item.status || pt('completed_badge')}
                     {item.selfScore > 0 ? ` (${item.selfScore}%)` : ''}
                   </span>
                   {item.spokenText && (
                     <span className="block text-[11px] text-slate-500 truncate">
-                      المسموع: {item.spokenText}
+                      {pt('heard_label')}: {item.spokenText}
                     </span>
                   )}
                 </div>
@@ -804,7 +807,7 @@ export default function PronunciationArena({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-teal-700 font-bold hover:underline shrink-0"
                   >
-                    <span>فتح التسجيل</span>
+                    <span>{pt('open_recording_btn')}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}

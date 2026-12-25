@@ -36,6 +36,7 @@ import {
   getActiveUiLang,
   getExDynamicText,
   getExerciseTrLocal,
+  type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
 
@@ -45,6 +46,7 @@ interface WritingArenaProps {
   subscriber?: SubscriberProfile | null;
   subscriberToken?: string | null;
   isPreview?: boolean;
+  langOverride?: ExerciseLang;
   onSubmitted?: () => void;
 }
 
@@ -58,6 +60,7 @@ export default function WritingArena({
   subscriber,
   subscriberToken,
   isPreview = false,
+  langOverride,
   onSubmitted,
 }: WritingArenaProps) {
   const initialPrefs = useMemo(() => loadWritingBoardPrefs(), []);
@@ -85,8 +88,8 @@ export default function WritingArena({
   );
   const [writingHistory, setWritingHistory] = useState<WritingHistoryItem[]>([]);
   const activeLang = useMemo(
-    () => getActiveUiLang(subscriber?.preferredLang),
-    [subscriber?.preferredLang]
+    () => getActiveUiLang(subscriber?.preferredLang, langOverride),
+    [subscriber?.preferredLang, langOverride]
   );
   const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
     getExerciseTrLocal('writing')
