@@ -103,7 +103,7 @@ export const DEFAULT_PAID_MODEL_LIMITS: Record<string, number> = {
 };
 
 // Module-scope Gemini SDK clients (never instantiate per request)
-const ai = new GoogleGenAI({
+export const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: {
     headers: { 'User-Agent': 'aistudio-build' },

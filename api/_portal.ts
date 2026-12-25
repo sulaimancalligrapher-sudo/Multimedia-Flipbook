@@ -1,4 +1,9 @@
 import {
+  ai,
+  extractGeminiHttpStatus,
+  recordAiCall,
+} from './_aiUsage.js';
+import {
   callOwnAppsScriptGet,
   callOwnAppsScriptPost,
   readJsonBody,
@@ -158,6 +163,80 @@ export async function handlePortalRequest(req: ApiRequest, res: ApiResponse): Pr
       reauthRequired: true,
       error: 'يتطلب صلاحية المشرف لتعديل إعدادات الصفحة العامة أو الطلبات.',
     });
+    return;
+  }
+
+  if (action === 'translate_portal_text') {
+    const text = String(body.text || '').trim();
+    const sourceLang = String(body.sourceLang || 'ar').trim().toLowerCase();
+    const targetLang = String(body.targetLang || 'en').trim().toLowerCase();
+    if (!text || sourceLang === targetLang) {
+      res.status(200).json({ success: true, translatedText: text });
+      return;
+    }
+
+    const langName = (code: string) => {
+      if (code === 'en') return 'English';
+      if (code === 'th') return 'Thai';
+      if (code === 'ar') return 'Arabic';
+      return code;
+    };
+
+    if (process.env.GEMINI_API_KEY?.trim()) {
+      try {
+        const prompt = `Translate the following ${langName(sourceLang)} text accurately and naturally into ${langName(targetLang)}. Preserve the exact meaning for a language-learning lesson. Return ONLY the translated text with no quotes, no explanation, and no extra words.\n\nText:\n${text}`;
+        const interaction = await ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          input: prompt,
+          store: false,
+        });
+        const usage = (interaction as { usage?: Record<string, unknown> } | null)?.usage || {};
+        const promptTokens = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0) || 0;
+        const candidatesTokens = Number(usage.output_tokens ?? usage.completion_tokens ?? 0) || 0;
+        const totalTokens = Number(usage.total_tokens ?? promptTokens + candidatesTokens) || 0;
+        recordAiCall({
+          model: 'gemini-3.5-flash-lite',
+          feature: 'other',
+          ok: true,
+          statusCode: 200,
+          promptTokens,
+          candidatesTokens,
+          totalTokens,
+        });
+        const translatedText = String(interaction.output_text || '').trim().replace(/^["'«»“”]+|["'«»“”]+$/g, '').trim();
+        if (translatedText) {
+          res.status(200).json({ success: true, translatedText, provider: 'gemini' });
+          return;
+        }
+      } catch (err) {
+        recordAiCall({
+          model: 'gemini-3.5-flash-lite',
+          feature: 'other',
+          ok: false,
+          statusCode: extractGeminiHttpStatus(err),
+          errorMessage: err instanceof Error ? err.message : 'translation error',
+        });
+      }
+    }
+
+    // Fallback to Google Apps Script LanguageApp.translate if Gemini unavailable
+    try {
+      const result = await callOwnAppsScriptPost(body);
+      const translatedText = String(result.translatedText || '').trim();
+      if (result.success !== false && translatedText && translatedText !== text) {
+        res.status(200).json({ ...result, success: true, translatedText, provider: 'apps_script' });
+        return;
+      }
+      res.status(400).json({
+        success: false,
+        error: String(result.error || 'تعذر تنفيذ الترجمة التلقائية حالياً. تأكد من مفتاح Gemini أو تحديث Apps Script.'),
+      });
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ الترجمة التلقائية.',
+      });
+    }
     return;
   }
 

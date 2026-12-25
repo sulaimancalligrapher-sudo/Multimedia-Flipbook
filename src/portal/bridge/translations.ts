@@ -37,6 +37,44 @@ async function translateOne(
   return clean;
 }
 
+export async function translateTextStrict(
+  text: string,
+  targetLang: SupportedLang,
+  sourceLang: SupportedLang = 'ar'
+): Promise<{ ok: boolean; text: string; error?: string }> {
+  const clean = String(text || '').trim();
+  if (!clean) return { ok: false, text: '', error: 'النص فارغ.' };
+  if (targetLang === sourceLang) return { ok: true, text: clean };
+  try {
+    const res = await callGoogleSheetsPost('/api/portal', {
+      action: 'translate_portal_text',
+      text: clean,
+      sourceLang,
+      targetLang,
+    });
+    const translated =
+      typeof res.translatedText === 'string'
+        ? res.translatedText.trim()
+        : typeof res.data?.translatedText === 'string'
+          ? String(res.data.translatedText).trim()
+          : '';
+    if (res.success && translated) {
+      return { ok: true, text: translated };
+    }
+    return {
+      ok: false,
+      text: '',
+      error: String(res.error || 'تعذرت الترجمة التلقائية.'),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      text: '',
+      error: err instanceof Error ? err.message : 'تعذر الاتصال بخدمة الترجمة.',
+    };
+  }
+}
+
 export async function translateSingleWithAI(
   text: string,
   _webhookUrl?: string,

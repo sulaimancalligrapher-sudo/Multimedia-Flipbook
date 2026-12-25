@@ -18,6 +18,7 @@ import {
   Keyboard,
   Languages,
   Layers,
+  Loader2,
   Lock,
   Mic,
   PenTool,
@@ -227,6 +228,8 @@ export default function AdminWorkspace({
 
   const [sheetsBooks, setSheetsBooks] = useState<BookSummary[]>([]);
   const [sheetsBusy, setSheetsBusy] = useState(false);
+  const [openingBookTitle, setOpeningBookTitle] = useState<string | null>(null);
+  const [openingBookStage, setOpeningBookStage] = useState<string>('');
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -713,6 +716,8 @@ export default function AdminWorkspace({
     setPendingDraftRestore(null);
     setPendingLeaveAction(null);
     setSheetsBusy(true);
+    setOpeningBookTitle(book.title);
+    setOpeningBookStage('جارٍ جلب بيانات الكتاب والنقاط التفاعلية...');
     try {
       const sheetRes = await fetchBookByIdFromSheets(book.id, adminToken, scriptUrlOverride);
       if (sheetRes.reauthRequired) {
@@ -731,12 +736,14 @@ export default function AdminWorkspace({
         return;
       }
 
+      setOpeningBookStage('جارٍ تحميل ملف PDF من المصدر...');
       const fetchUrl = resolvePdfFetchUrl(pdfLink);
       const pdfRes = await fetch(fetchUrl);
       if (!pdfRes.ok) {
         throw new Error('تعذر جلب ملف PDF من الرابط؛ تأكد أن مشاركة Drive مضبوطة على "أي شخص لديه الرابط"');
       }
       const buffer = await pdfRes.arrayBuffer();
+      setOpeningBookStage('جارٍ تجهيز الصفحات داخل المحرر...');
       const loaded = await loadPdfFromBytes(new Uint8Array(buffer));
       setLocalRendered({});
       setEditorPage(1);
@@ -774,6 +781,8 @@ export default function AdminWorkspace({
       });
     } finally {
       setSheetsBusy(false);
+      setOpeningBookTitle(null);
+      setOpeningBookStage('');
     }
   };
 
@@ -2413,6 +2422,7 @@ export default function AdminWorkspace({
                 {sheetsBooks.length > 0 && (
                   <select
                     aria-label="التبديل إلى كتاب محفوظ"
+                    disabled={Boolean(openingBookTitle) || sheetsBusy}
                     value={sheetsBooks.some((b) => b.id === activeConfig?.id) ? activeConfig?.id : ''}
                     onChange={(e) => {
                       const target = sheetsBooks.find((b) => b.id === e.target.value);
@@ -2420,7 +2430,7 @@ export default function AdminWorkspace({
                         runWithUnsavedGuard(() => void handleOpenBookInEditor(target));
                       }
                     }}
-                    className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-sky-600"
+                    className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-sky-600 disabled:opacity-50 disabled:cursor-wait"
                   >
                     <option value="">اختر كتاباً من الجدول...</option>
                     {sheetsBooks.map((b) => (
@@ -3405,6 +3415,37 @@ export default function AdminWorkspace({
         adminToken={adminToken}
         onClose={() => setPreviewHotspot(null)}
       />
+
+      {openingBookTitle && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-busy="true"
+          aria-live="assertive"
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 select-none cursor-wait"
+          dir="rtl"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-6 text-center space-y-3 pointer-events-auto">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600">
+              <Loader2 className="w-6 h-6 animate-spin" />
+            </div>
+            <h3 className="text-base font-extrabold text-slate-900">
+              جارٍ فتح الكتاب...
+            </h3>
+            <p className="text-xs font-bold text-sky-800 truncate px-2">
+              {openingBookTitle}
+            </p>
+            <p className="text-xs text-slate-600">
+              {openingBookStage || 'يرجى الانتظار...'}
+            </p>
+            <p className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              يرجى الانتظار وعدم النقر أو اللمس حتى يكتمل تحميل صفحات الكتاب.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

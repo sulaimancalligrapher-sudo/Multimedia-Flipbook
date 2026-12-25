@@ -9,7 +9,8 @@ import {
   uploadAudioBlobToStorage,
   type AudioStorageTarget,
 } from '../utils/audioStudio';
-import { translateSingleWithAI } from '../portal/bridge/translations';
+import { setPortalAuthContext } from '../portal/bridge/portalApi';
+import { translateTextStrict } from '../portal/bridge/translations';
 import type { ExerciseLang } from '../utils/exerciseTranslations';
 
 interface QuickAudioActionProps {
@@ -68,22 +69,31 @@ export default function QuickAudioAction({
     setPreferredAudioStorage(next);
   };
 
+  useEffect(() => {
+    if (adminToken) {
+      setPortalAuthContext({ adminToken });
+    }
+  }, [adminToken]);
+
   const handleTranslate = async () => {
     const src = textToRead.trim();
     if (!src) {
       setStatus({ ok: false, msg: 'اكتب النص العربي أولاً للترجمة' });
       return;
     }
+    if (adminToken) {
+      setPortalAuthContext({ adminToken });
+    }
     setBusy('tr');
     setStatus(null);
     try {
-      const res = await translateSingleWithAI(src, undefined, 'ar');
-      const translated = (lang === 'th' ? res.th : res.en).trim();
-      if (!translated) {
-        setStatus({ ok: false, msg: 'تعذرت الترجمة التلقائية' });
+      const targetLang = lang === 'th' ? 'th' : 'en';
+      const res = await translateTextStrict(src, targetLang, 'ar');
+      if (!res.ok || !res.text.trim()) {
+        setStatus({ ok: false, msg: res.error || 'تعذرت الترجمة التلقائية' });
         return;
       }
-      updateTrText(translated);
+      updateTrText(res.text.trim());
       setStatus({ ok: true, msg: 'تمت الترجمة — راجعها أو عدّلها ثم اضغط توليد' });
     } catch {
       setStatus({ ok: false, msg: 'تعذر الاتصال بخدمة الترجمة' });
