@@ -239,6 +239,7 @@ export const APPS_SCRIPT_PORTAL_POST_HANDLERS = String.raw`
         ? [{ deviceId: regDeviceId, location: regLocDisplay || 'تسجيل جديد', lastLogin: nowSub }]
         : [];
       const tgDeepLink = cleanBotUser ? ('https://t.me/' + cleanBotUser + '?start=' + newRegId) : '';
+      const tgQrUrl = tgDeepLink ? buildQrImageUrlGS(tgDeepLink) : '';
       let extractedPhotoUrl = String(subObj.photoUrl || '').trim();
       let extractedHandwrittenUrl = String(subObj.handwrittenNameUrl || '').trim();
       try {
