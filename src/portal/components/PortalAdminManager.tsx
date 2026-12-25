@@ -38,6 +38,7 @@ import {
   Smartphone,
   ShieldOff,
   AlertTriangle,
+  Filter,
 } from 'lucide-react';
 import {
   BlockedContactEntry,
@@ -217,7 +218,9 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
   const getClassroomsForProg = (progId?: string) =>
     courseClassrooms.filter((c) => c.programId === progId);
 
-  // Translation section filter state
+  // Translation section filter state (split Static UI vs Dynamic Content)
+  const [transSubMode, setTransSubMode] = useState<'static' | 'dynamic'>('static');
+  const [showOnlyUntranslatedPortal, setShowOnlyUntranslatedPortal] = useState(false);
   const [transItemSection, setTransItemSection] = useState<'about' | 'programs' | 'gallery' | 'videos'>('about');
   const [translatingPortalKey, setTranslatingPortalKey] = useState<string | null>(null);
   const [batchTranslatingPortal, setBatchTranslatingPortal] = useState(false);
@@ -3620,14 +3623,144 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
             </div>
           </div>
 
+          {/* Two Clear Sub-Tabs: Static UI Texts vs Dynamic Content (with live untranslated badges) */}
+          {(() => {
+            const isMissingTri = (ar?: string, en?: string, th?: string) =>
+              Boolean(String(ar || '').trim()) &&
+              (!String(en || '').trim() || !String(th || '').trim());
+
+            const staticMissingCount = PORTAL_UI_TEXT_METADATA.reduce((acc, m) => {
+              const e = portalData.settings.uiTexts?.[m.key];
+              return acc + (e && isMissingTri(e.ar, e.en, e.th) ? 1 : 0);
+            }, 0);
+
+            const settingsMissingCount = PORTAL_SETTINGS_TR_ROWS.reduce((acc, r) => {
+              const ar = String((portalData.settings as any)[r.arKey] || '');
+              const en = String((portalData.settings as any)[r.enKey] || '');
+              const th = String((portalData.settings as any)[r.thKey] || '');
+              return acc + (isMissingTri(ar, en, th) ? 1 : 0);
+            }, 0);
+
+            const sectionMissingMap: Record<'about' | 'programs' | 'gallery' | 'videos', number> = {
+              about: 0,
+              programs: 0,
+              gallery: 0,
+              videos: 0,
+            };
+            portalData.items.forEach((it) => {
+              const pairs: Array<[keyof PortalContentItem, keyof PortalContentItem, keyof PortalContentItem]> = [
+                ['title', 'titleEn', 'titleTh'],
+                ['subtitle', 'subtitleEn', 'subtitleTh'],
+                ['badgeText', 'badgeTextEn', 'badgeTextTh'],
+                ['description', 'descriptionEn', 'descriptionTh'],
+                ['linkLabel', 'linkLabelEn', 'linkLabelTh'],
+                ['metaPrimary', 'metaPrimaryEn', 'metaPrimaryTh'],
+                ['metaSecondary', 'metaSecondaryEn', 'metaSecondaryTh'],
+                ['duration', 'durationEn', 'durationTh'],
+                ['startDate', 'startDateEn', 'startDateTh'],
+                ['instructor', 'instructorEn', 'instructorTh'],
+              ];
+              let itemMiss = 0;
+              pairs.forEach(([a, e, t]) => {
+                if (isMissingTri(String(it[a] || ''), String(it[e] || ''), String(it[t] || ''))) {
+                  itemMiss += 1;
+                }
+              });
+              if (it.section in sectionMissingMap) {
+                sectionMissingMap[it.section as keyof typeof sectionMissingMap] += itemMiss;
+              }
+            });
+
+            const dynamicMissingCount =
+              settingsMissingCount +
+              sectionMissingMap.about +
+              sectionMissingMap.programs +
+              sectionMissingMap.gallery +
+              sectionMissingMap.videos;
+
+            return (
+              <div className="bg-white rounded-3xl p-3 border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTransSubMode('static')}
+                    className={`px-4 py-2 rounded-2xl text-xs font-extrabold border inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                      transSubMode === 'static'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>1. النصوص الثابتة (الأزرار والواجهة)</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        staticMissingCount > 0
+                          ? transSubMode === 'static'
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-amber-100 text-amber-800'
+                          : transSubMode === 'static'
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {staticMissingCount > 0 ? `ناقص ${staticMissingCount}` : 'مكتمل ✓'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTransSubMode('dynamic')}
+                    className={`px-4 py-2 rounded-2xl text-xs font-extrabold border inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                      transSubMode === 'dynamic'
+                        ? 'bg-emerald-800 text-white border-emerald-800'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>2. النصوص المتغيرة (الهوية والمحتوى الجديد)</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        dynamicMissingCount > 0
+                          ? transSubMode === 'dynamic'
+                            ? 'bg-amber-300 text-slate-950'
+                            : 'bg-amber-100 text-amber-800'
+                          : transSubMode === 'dynamic'
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {dynamicMissingCount > 0 ? `ناقص ${dynamicMissingCount}` : 'مكتمل ✓'}
+                    </span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOnlyUntranslatedPortal((v) => !v)}
+                  className={`px-3.5 py-2 rounded-2xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showOnlyUntranslatedPortal
+                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>{showOnlyUntranslatedPortal ? 'يعرض غير المترجم فقط' : 'عرض غير المترجم فقط'}</span>
+                </button>
+              </div>
+            );
+          })()}
+
           {/* 1. Static UI Buttons & Headings (uiTexts) */}
+          {transSubMode === 'static' && (
           <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
             <h4 className="text-sm font-extrabold text-slate-900 pb-2 border-b border-slate-100">
               1. نصوص وأزرار الواجهة الرئيسية وبطاقات البرامج (إظهار / إخفاء + ترجمة)
             </h4>
 
             <div className="space-y-2.5">
-              {PORTAL_UI_TEXT_METADATA.map((meta) => {
+              {PORTAL_UI_TEXT_METADATA.filter((meta) => {
+                if (!showOnlyUntranslatedPortal) return true;
+                const e = portalData.settings.uiTexts?.[meta.key];
+                return Boolean(e?.ar?.trim()) && (!e?.en?.trim() || !e?.th?.trim());
+              }).map((meta) => {
                 const entry = portalData.settings.uiTexts?.[meta.key] || {
                   ar: '',
                   en: '',
@@ -3712,15 +3845,24 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
               })}
             </div>
           </div>
+          )}
 
-          {/* 2. Academy Identity, Hero & Stage 1 Banner Translations */}
+          {/* 2. Academy Identity, Hero & Stage 1 Banner Translations (Dynamic) */}
+          {transSubMode === 'dynamic' && (
+          <>
           <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
             <h4 className="text-sm font-extrabold text-slate-900 pb-2 border-b border-slate-100">
-              2. ترجمة بيانات الهوية والقسم الترحيبي والمرحلة التمهيدية
+              بيانات الهوية والقسم الترحيبي والمرحلة التمهيدية
             </h4>
 
             <div className="space-y-3">
-              {PORTAL_SETTINGS_TR_ROWS.map((row) => {
+              {PORTAL_SETTINGS_TR_ROWS.filter((row) => {
+                if (!showOnlyUntranslatedPortal) return true;
+                const ar = String((portalData.settings as any)[row.arKey] || '').trim();
+                const en = String((portalData.settings as any)[row.enKey] || '').trim();
+                const th = String((portalData.settings as any)[row.thKey] || '').trim();
+                return Boolean(ar) && (!en || !th);
+              }).map((row) => {
                 const arVal = String((portalData.settings as any)[row.arKey] || '');
                 const isBusyRow = translatingPortalKey === `set_${row.arKey}`;
                 return (
@@ -3803,6 +3945,27 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
             <div className="space-y-4">
               {portalData.items
                 .filter((it) => it.section === transItemSection)
+                .filter((it) => {
+                  if (!showOnlyUntranslatedPortal) return true;
+                  const checks: Array<[keyof PortalContentItem, keyof PortalContentItem, keyof PortalContentItem]> = [
+                    ['title', 'titleEn', 'titleTh'],
+                    ['subtitle', 'subtitleEn', 'subtitleTh'],
+                    ['badgeText', 'badgeTextEn', 'badgeTextTh'],
+                    ['description', 'descriptionEn', 'descriptionTh'],
+                    ['linkLabel', 'linkLabelEn', 'linkLabelTh'],
+                    ['metaPrimary', 'metaPrimaryEn', 'metaPrimaryTh'],
+                    ['metaSecondary', 'metaSecondaryEn', 'metaSecondaryTh'],
+                    ['duration', 'durationEn', 'durationTh'],
+                    ['startDate', 'startDateEn', 'startDateTh'],
+                    ['instructor', 'instructorEn', 'instructorTh'],
+                  ];
+                  return checks.some(([a, e, t]) => {
+                    const av = String(it[a] || '').trim();
+                    const ev = String(it[e] || '').trim();
+                    const tv = String(it[t] || '').trim();
+                    return Boolean(av) && (!ev || !tv);
+                  });
+                })
                 .map((it) => {
                   const baseFieldRows: {
                     label: string;
@@ -3966,6 +4129,8 @@ export const PortalAdminManager: React.FC<PortalAdminManagerProps> = ({
                 })}
             </div>
           </div>
+          </>
+          )}
         </div>
       )}
 

@@ -30,6 +30,7 @@ import {
   extractHomeLayoutConfig,
   extractHomeUiTexts,
   fetchHomeContentFromSheets,
+  getHomeUiText,
   getLocalHomeContentBlocks,
   getLocalHomeLayoutConfig,
   stripSystemHomeBlocks,
@@ -204,6 +205,34 @@ export default function LibraryView({
   const [corrections, setCorrections] = useState<TeacherCorrectionRecord[]>([]);
   const [corrOpen, setCorrOpen] = useState(false);
 
+  const [activeLang, setActiveLang] = useState<'ar' | 'en' | 'th'>(() => {
+    try {
+      const saved = String(localStorage.getItem('flipbook_portal_lang') || '')
+        .trim()
+        .toLowerCase();
+      if (saved === 'ar' || saved === 'en' || saved === 'th') return saved;
+    } catch {}
+    const subLang = String(subscriber?.preferredLang || '')
+      .trim()
+      .toLowerCase();
+    if (subLang === 'ar' || subLang === 'en' || subLang === 'th') return subLang;
+    return 'ar';
+  });
+
+  const isRtlUi = activeLang === 'ar';
+
+  const handleSwitchLang = useCallback((next: 'ar' | 'en' | 'th') => {
+    setActiveLang(next);
+    try {
+      localStorage.setItem('flipbook_portal_lang', next);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = activeLang;
+    document.documentElement.dir = activeLang === 'ar' ? 'rtl' : 'ltr';
+  }, [activeLang]);
+
   useEffect(() => {
     let cancelled = false;
     fetchHomeContentFromSheets()
@@ -218,6 +247,14 @@ export default function LibraryView({
       cancelled = true;
     };
   }, []);
+
+  const homeUiTexts = useMemo(() => extractHomeUiTexts(homeBlocks), [homeBlocks]);
+
+  const t = useCallback(
+    (key: string, fallback?: string) =>
+      getHomeUiText(homeUiTexts, key, activeLang) || fallback || '',
+    [homeUiTexts, activeLang]
+  );
 
   const loadCorrections = useCallback(async () => {
     if (!subscriber?.id) return;
@@ -235,7 +272,11 @@ export default function LibraryView({
     void loadCorrections();
   }, [subscriber?.id, subscriberToken, loadCorrections]);
 
-  const title = siteSettings.siteTitle?.trim() || 'مكتبة الكتب التفاعلية';
+  const rawSiteTitle = siteSettings.siteTitle?.trim() || '';
+  const title =
+    !rawSiteTitle || (activeLang !== 'ar' && rawSiteTitle === 'مكتبة الكتب التفاعلية')
+      ? t('library_heading_default', 'مكتبة الكتب التفاعلية')
+      : rawSiteTitle;
 
   const activeContentBlocks = useMemo(() => {
     return stripSystemHomeBlocks(homeBlocks).filter((b) => {
@@ -310,26 +351,54 @@ export default function LibraryView({
     { title: string; subtitle: string; icon: typeof Layers; accentCls: string }
   > = {
     program: {
-      title: 'برنامجي وكتبي',
-      subtitle: programLabel || 'الكتب المخصصة لبرنامجك التدريبي',
+      title: t('library_group_program', 'كتب البرنامج التدريبي'),
+      subtitle:
+        programLabel ||
+        (activeLang === 'ar'
+          ? 'الكتب المخصصة لبرنامجك التدريبي'
+          : activeLang === 'th'
+          ? 'หนังสือที่จัดไว้สำหรับหลักสูตรของคุณ'
+          : 'Books assigned to your training program'),
       icon: Layers,
       accentCls: 'bg-sky-50 text-sky-700 border-sky-200',
     },
     students: {
-      title: 'كتب خاصة بك',
-      subtitle: 'كتب مخصصة لحسابك بشكل مباشر',
+      title: t('library_group_students', 'كتب مخصّصة لك'),
+      subtitle:
+        activeLang === 'ar'
+          ? 'كتب مخصصة لحسابك بشكل مباشر'
+          : activeLang === 'th'
+          ? 'หนังสือที่กำหนดให้กับบัญชีของคุณโดยตรง'
+          : 'Books assigned directly to your account',
       icon: UserCheck,
       accentCls: 'bg-amber-50 text-amber-800 border-amber-200',
     },
     general: {
-      title: 'المكتبة العامة',
-      subtitle: 'كتب متاحة لجميع المشتركين',
+      title: t('library_group_general', 'المكتبة العامة'),
+      subtitle:
+        activeLang === 'ar'
+          ? 'كتب متاحة لجميع المشتركين'
+          : activeLang === 'th'
+          ? 'หนังสือที่เปิดให้สมาชิกทุกคนอ่าน'
+          : 'Books available to all subscribers',
       icon: Globe,
       accentCls: 'bg-slate-100 text-slate-700 border-slate-200',
     },
   };
 
   const renderBookCard = (book: BookSummary, idx: number) => {
+    const dirLabel =
+      book.direction === 'rtl'
+        ? t('library_filter_rtl', 'عربي')
+        : t('library_filter_ltr', 'إنجليزي');
+    const openLabel = t('library_open_book_btn', 'فتح الكتاب');
+    const arrowCls = isRtlUi
+      ? 'w-3 h-3 transition-transform duration-200 group-hover:-translate-x-0.5'
+      : 'w-3 h-3 rotate-180 transition-transform duration-200 group-hover:translate-x-0.5';
+    const cardArrowCls = isRtlUi
+      ? 'w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-1'
+      : 'w-3.5 h-3.5 rotate-180 transition-transform duration-200 group-hover:translate-x-1';
+
     if (layout.libraryDisplayMode === 'compact') {
       return (
         <article
@@ -350,11 +419,11 @@ export default function LibraryView({
             <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
               {book.author && <span className="truncate">{book.author}</span>}
               {book.author && <span aria-hidden="true">·</span>}
-              <span>{book.direction === 'rtl' ? 'عربي' : 'إنجليزي'}</span>
+              <span>{dirLabel}</span>
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 pt-0.5">
-              <span>فتح الكتاب</span>
-              <ArrowLeft className="w-3 h-3 transition-transform duration-200 group-hover:-translate-x-0.5" />
+              <span>{openLabel}</span>
+              <ArrowLeft className={arrowCls} />
             </span>
           </div>
         </article>
@@ -379,13 +448,13 @@ export default function LibraryView({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-500">
               {book.author && <span className="truncate">{book.author}</span>}
               {book.author && <span aria-hidden="true">·</span>}
-              <span>{book.direction === 'rtl' ? 'عربي' : 'إنجليزي'}</span>
+              <span>{dirLabel}</span>
             </div>
           </div>
           <div className="pt-1">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 group-hover:text-sky-700 transition-colors">
-              <span>فتح الكتاب</span>
-              <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-1" />
+              <span>{openLabel}</span>
+              <ArrowLeft className={cardArrowCls} />
             </span>
           </div>
         </div>
@@ -399,18 +468,22 @@ export default function LibraryView({
       return (
         <section
           key="welcome"
-          className="rounded-2xl bg-gradient-to-l from-slate-900 via-slate-800 to-sky-950 text-white p-5 sm:p-6 shadow-sm border border-slate-800"
+          className={`rounded-2xl ${
+            isRtlUi ? 'bg-gradient-to-l' : 'bg-gradient-to-r'
+          } from-slate-900 via-slate-800 to-sky-950 text-white p-5 sm:p-6 shadow-sm border border-slate-800`}
         >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1 min-w-0">
               <div className="text-[11px] font-semibold text-sky-200/90">
-                الصفحة الرئيسية للمشترك
+                {t('home_subscriber_label', 'الصفحة الرئيسية للمشترك')}
               </div>
               <h2
                 className="text-xl sm:text-2xl font-bold tracking-tight truncate"
                 style={{ fontFamily: 'var(--font-display)' }}
               >
-                مرحباً، {subscriber.name}
+                {t('welcome_greeting_student', 'مرحباً')}
+                {isRtlUi ? '، ' : ' '}
+                {subscriber.name}
               </h2>
               {programLabel && (
                 <p className="text-xs sm:text-sm text-slate-200/90 truncate">{programLabel}</p>
@@ -425,7 +498,7 @@ export default function LibraryView({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-bold transition-colors cursor-pointer"
                 >
                   <Calendar className="w-3.5 h-3.5" />
-                  <span>تقويم دروسي</span>
+                  <span>{t('home_calendar_btn', 'تقويم دروسي')}</span>
                 </button>
               )}
               {layout.showCorrectionsButton && (
@@ -438,7 +511,7 @@ export default function LibraryView({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer"
                 >
                   <ClipboardCheck className="w-3.5 h-3.5" />
-                  <span>تصحيحات المعلم</span>
+                  <span>{t('welcome_teacher_corrections_btn', 'تصحيحات المعلم')}</span>
                   {corrections.length > 0 && (
                     <span className="inline-flex items-center justify-center rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-bold">
                       {corrections.length}
@@ -454,7 +527,7 @@ export default function LibraryView({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold transition-colors"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>ربط تيليغرام</span>
+                  <span>{t('welcome_telegram_link_btn', 'ربط تيليغرام')}</span>
                 </a>
               )}
               {layout.showPublicPortalButton && onOpenPublicPortal && (
@@ -464,7 +537,7 @@ export default function LibraryView({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold transition-colors cursor-pointer"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>الصفحة العامة</span>
+                  <span>{t('home_public_portal_btn', 'الصفحة العامة')}</span>
                 </button>
               )}
             </div>
@@ -482,16 +555,8 @@ export default function LibraryView({
               blocks={homeBlocks}
               activeProgramId={subscriber?.programId}
               programsList={courseSchedule?.programs || []}
-              lang={(() => {
-                const subLang = String(subscriber?.preferredLang || '').trim().toLowerCase();
-                if (subLang === 'ar' || subLang === 'en' || subLang === 'th') return subLang;
-                try {
-                  const saved = localStorage.getItem('flipbook_portal_lang');
-                  if (saved === 'ar' || saved === 'en' || saved === 'th') return saved;
-                } catch {}
-                return 'ar';
-              })()}
-              uiTexts={extractHomeUiTexts(homeBlocks)}
+              lang={activeLang}
+              uiTexts={homeUiTexts}
             />
           </Suspense>
         </section>
@@ -500,8 +565,26 @@ export default function LibraryView({
 
     if (secId === 'library') {
       if (!layout.showLibrarySection) return null;
-      const heading = layout.libraryHeading || DEFAULT_HOME_LAYOUT_CONFIG.libraryHeading;
-      const subheading = layout.librarySubheading;
+      const rawHeading = layout.libraryHeading?.trim() || '';
+      const heading =
+        !rawHeading ||
+        rawHeading === DEFAULT_HOME_LAYOUT_CONFIG.libraryHeading ||
+        rawHeading === 'الإصدارات التفاعلية'
+          ? activeLang === 'ar'
+            ? rawHeading || t('library_heading_default', DEFAULT_HOME_LAYOUT_CONFIG.libraryHeading)
+            : t('library_heading_default', 'Interactive Library')
+          : rawHeading;
+      const rawSubheading = layout.librarySubheading?.trim() || '';
+      const subheading =
+        activeLang === 'ar'
+          ? rawSubheading
+          : rawSubheading === DEFAULT_HOME_LAYOUT_CONFIG.librarySubheading
+          ? activeLang === 'th'
+            ? 'เลือกหนังสือเพื่อเปิดหน้าเชิงโต้ตอบพร้อมคำอธิบาย สื่อ และแบบฝึกหัด'
+            : 'Choose a book to open interactive pages with audio, video, and exercises.'
+          : rawSubheading;
+      const forwardArrowCls = isRtlUi ? 'w-4 h-4' : 'w-4 h-4 rotate-180';
+
       return (
         <section key="library" className="space-y-6">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -520,20 +603,28 @@ export default function LibraryView({
             {showToolbar && !loading && (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 pointer-events-none absolute top-1/2 -translate-y-1/2 right-3" />
+                  <Search
+                    className={`w-4 h-4 text-slate-400 pointer-events-none absolute top-1/2 -translate-y-1/2 ${
+                      isRtlUi ? 'right-3' : 'left-3'
+                    }`}
+                  />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="ابحث عن كتاب أو مؤلف..."
-                    className="w-full sm:w-56 pr-9 pl-8 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-600"
+                    placeholder={t('library_search_placeholder', 'ابحث عن كتاب أو مؤلف...')}
+                    className={`w-full sm:w-56 ${
+                      isRtlUi ? 'pr-9 pl-8' : 'pl-9 pr-8'
+                    } py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-600`}
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      aria-label="مسح البحث"
-                      className="absolute top-1/2 -translate-y-1/2 left-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      aria-label={activeLang === 'ar' ? 'مسح البحث' : 'Clear search'}
+                      className={`absolute top-1/2 -translate-y-1/2 ${
+                        isRtlUi ? 'left-2.5' : 'right-2.5'
+                      } text-slate-400 hover:text-slate-700 cursor-pointer`}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -544,9 +635,9 @@ export default function LibraryView({
                   <div className="inline-flex rounded-xl bg-slate-200/70 p-1 shrink-0">
                     {(
                       [
-                        { id: 'all', label: 'الكل' },
-                        { id: 'rtl', label: 'عربي' },
-                        { id: 'ltr', label: 'إنجليزي' },
+                        { id: 'all', label: t('library_filter_all', 'الكل') },
+                        { id: 'rtl', label: t('library_filter_rtl', 'عربي') },
+                        { id: 'ltr', label: t('library_filter_ltr', 'إنجليزي') },
                       ] as const
                     ).map((item) => (
                       <button
@@ -584,9 +675,19 @@ export default function LibraryView({
                 <BookOpen className="w-6 h-6" />
               </div>
               <div className="space-y-1.5">
-                <h3 className="text-lg font-bold text-slate-900">لا توجد كتب منشورة حالياً</h3>
+                <h3 className="text-lg font-bold text-slate-900">
+                  {activeLang === 'ar'
+                    ? 'لا توجد كتب منشورة حالياً'
+                    : activeLang === 'th'
+                    ? 'ยังไม่มีหนังสือที่เผยแพร่'
+                    : 'No published books yet'}
+                </h3>
                 <p className="text-sm text-slate-600">
-                  يمكنك تصفح الكتاب التعليمي التجريبي لاستعراض تجربة القراءة التفاعلية والوسائط.
+                  {activeLang === 'ar'
+                    ? 'يمكنك تصفح الكتاب التعليمي التجريبي لاستعراض تجربة القراءة التفاعلية والوسائط.'
+                    : activeLang === 'th'
+                    ? 'คุณสามารถเปิดหนังสือตัวอย่างเพื่อทดลองประสบการณ์การอ่านเชิงโต้ตอบได้'
+                    : 'You can browse the interactive sample book to preview the reading experience.'}
                 </p>
               </div>
               <button
@@ -594,8 +695,14 @@ export default function LibraryView({
                 onClick={onOpenSample}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
               >
-                <span>فتح الكتاب التجريبي التفاعلي</span>
-                <ArrowLeft className="w-4 h-4" />
+                <span>
+                  {activeLang === 'ar'
+                    ? 'فتح الكتاب التجريبي التفاعلي'
+                    : activeLang === 'th'
+                    ? 'เปิดหนังสือตัวอย่าง'
+                    : 'Open Sample Book'}
+                </span>
+                <ArrowLeft className={forwardArrowCls} />
               </button>
             </div>
           ) : (
@@ -610,11 +717,25 @@ export default function LibraryView({
                     <div className="w-40 sm:w-44 md:w-48 shrink-0">
                       <BookCoverArt book={featuredBook} index={0} priority />
                     </div>
-                    <div className="flex-1 text-center sm:text-right space-y-3 min-w-0">
+                    <div
+                      className={`flex-1 text-center ${
+                        isRtlUi ? 'sm:text-right' : 'sm:text-left'
+                      } space-y-3 min-w-0`}
+                    >
                       <div className="flex items-center justify-center sm:justify-start gap-2 text-xs text-slate-500 font-medium">
-                        <span className="text-sky-700 font-semibold">أحدث إصدار</span>
+                        <span className="text-sky-700 font-semibold">
+                          {activeLang === 'ar'
+                            ? 'أحدث إصدار'
+                            : activeLang === 'th'
+                            ? 'ฉบับล่าสุด'
+                            : 'Latest Release'}
+                        </span>
                         <span aria-hidden="true">·</span>
-                        <span>{featuredBook.direction === 'rtl' ? 'تصفح عربي' : 'تصفح إنجليزي'}</span>
+                        <span>
+                          {featuredBook.direction === 'rtl'
+                            ? t('library_filter_rtl', 'عربي')
+                            : t('library_filter_ltr', 'إنجليزي')}
+                        </span>
                       </div>
                       <h3
                         className="text-2xl sm:text-3xl font-bold text-slate-900 group-hover:text-sky-800 transition-colors leading-snug"
@@ -639,8 +760,8 @@ export default function LibraryView({
                           }}
                           className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold group-hover:bg-sky-600 transition-colors cursor-pointer"
                         >
-                          <span>اقرأ الكتاب الآن</span>
-                          <ArrowLeft className="w-4 h-4" />
+                          <span>{t('library_read_now_btn', 'اقرأ الكتاب الآن')}</span>
+                          <ArrowLeft className={forwardArrowCls} />
                         </button>
                       </div>
                     </div>
@@ -651,7 +772,7 @@ export default function LibraryView({
               {filteredBooks.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-12 px-4 text-center space-y-2">
                   <p className="text-sm font-semibold text-slate-700">
-                    لا توجد كتب مطابقة للبحث الحالي
+                    {t('library_no_results', 'لا توجد كتب مطابقة للبحث الحالي')}
                   </p>
                   <button
                     type="button"
@@ -661,7 +782,7 @@ export default function LibraryView({
                     }}
                     className="text-xs font-semibold text-sky-700 hover:text-sky-900 underline cursor-pointer"
                   >
-                    عرض جميع الكتب
+                    {t('library_show_all_btn', 'عرض جميع الكتب')}
                   </button>
                 </div>
               ) : groupedSections ? (
@@ -693,7 +814,11 @@ export default function LibraryView({
                               </div>
                             </div>
                             <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                              {items.length} {items.length === 1 ? 'كتاب' : 'كتب'}
+                              {activeLang === 'ar'
+                                ? `${items.length} ${items.length === 1 ? 'كتاب' : 'كتب'}`
+                                : activeLang === 'th'
+                                ? `${items.length} เล่ม`
+                                : `${items.length} ${items.length === 1 ? 'book' : 'books'}`}
                             </span>
                           </div>
 
@@ -713,7 +838,9 @@ export default function LibraryView({
               ) : shelfBooks.length > 0 ? (
                 <div className="space-y-4">
                   {featuredBook && (
-                    <h3 className="text-sm font-bold text-slate-700">جميع الإصدارات</h3>
+                    <h3 className="text-sm font-bold text-slate-700">
+                      {t('library_show_all_btn', 'جميع الإصدارات')}
+                    </h3>
                   )}
                   <div
                     className={
@@ -738,10 +865,13 @@ export default function LibraryView({
   };
 
   return (
-    <div dir="rtl" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+    <div
+      dir={isRtlUi ? 'rtl' : 'ltr'}
+      className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900"
+    >
       {/* ONE Unified Sticky Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/90">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-3 min-w-0">
             {siteSettings.logoUrl ? (
               <div className="w-10 h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center p-1">
@@ -758,7 +888,7 @@ export default function LibraryView({
               </div>
             )}
             <h1
-              className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 truncate"
+              className="text-base sm:text-xl font-bold tracking-tight text-slate-900 truncate"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               {title}
@@ -766,18 +896,58 @@ export default function LibraryView({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <span className="hidden sm:inline text-xs font-medium text-slate-500 whitespace-nowrap tabular-nums">
+            <span className="hidden lg:inline text-xs font-medium text-slate-500 whitespace-nowrap tabular-nums">
               {loading
-                ? 'جارٍ التحديث...'
-                : `${orderedBooks.length} ${orderedBooks.length === 1 ? 'كتاب' : 'كتب'}`}
+                ? activeLang === 'ar'
+                  ? 'جارٍ التحديث...'
+                  : activeLang === 'th'
+                  ? 'กำลังอัปเดต...'
+                  : 'Updating...'
+                : activeLang === 'ar'
+                ? `${orderedBooks.length} ${orderedBooks.length === 1 ? 'كتاب' : 'كتب'}`
+                : activeLang === 'th'
+                ? `${orderedBooks.length} เล่ม`
+                : `${orderedBooks.length} ${orderedBooks.length === 1 ? 'book' : 'books'}`}
             </span>
+
+            {/* Language Switcher AR | EN | TH */}
+            <div
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-0.5 shrink-0"
+              role="group"
+              aria-label="Language"
+            >
+              <Globe className="w-3.5 h-3.5 text-slate-400 ms-1.5 me-0.5 hidden sm:inline" />
+              {(['ar', 'en', 'th'] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleSwitchLang(code)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold uppercase transition-colors cursor-pointer ${
+                    activeLang === code
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                  }`}
+                >
+                  {code.toUpperCase()}
+                </button>
+              ))}
+            </div>
+
             {subscriberName && (
               <div className="hidden md:flex flex-col items-end leading-tight max-w-[180px]">
-                <span className="text-xs font-semibold text-slate-800 truncate w-full text-left">
+                <span
+                  className={`text-xs font-semibold text-slate-800 truncate w-full ${
+                    isRtlUi ? 'text-left' : 'text-right'
+                  }`}
+                >
                   {subscriberName}
                 </span>
                 {programLabel && (
-                  <span className="text-[10px] text-sky-700 font-medium truncate w-full text-left">
+                  <span
+                    className={`text-[10px] text-sky-700 font-medium truncate w-full ${
+                      isRtlUi ? 'text-left' : 'text-right'
+                    }`}
+                  >
                     {programLabel}
                   </span>
                 )}
@@ -787,12 +957,12 @@ export default function LibraryView({
               <button
                 type="button"
                 onClick={onLogout}
-                title="تسجيل خروج"
-                aria-label="تسجيل خروج"
+                title={t('home_logout_btn', 'تسجيل خروج')}
+                aria-label={t('home_logout_btn', 'تسجيل خروج')}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs font-semibold transition-colors cursor-pointer shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">خروج</span>
+                <span className="hidden sm:inline">{t('home_logout_btn', 'خروج')}</span>
               </button>
             )}
           </div>
@@ -827,7 +997,7 @@ export default function LibraryView({
             studentName={subscriber.name}
             corrections={corrections}
             onRefresh={loadCorrections}
-            currentLang="ar"
+            currentLang={activeLang}
           />
         </Suspense>
       )}

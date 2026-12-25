@@ -35,7 +35,7 @@ function readInitialPortalLang(initialLang?: SupportedLang | null): SupportedLan
 
 interface PortalPublicPageProps {
   onOpenStudentLogin: () => void;
-  onInstantEnterStudent?: (student: { id: string; name: string }) => void;
+  onInstantEnterStudent?: (student: { id: string; name: string }) => Promise<void> | void;
   onBackToHome?: () => void;
   highlightedProgramSlug?: string;
   initialShareMode?: 'access' | 'register' | null;
@@ -57,6 +57,7 @@ export default function PortalPublicPage({
   );
   const [unifiedAccessOpen, setUnifiedAccessOpen] = useState(initialShareMode === 'access');
   const [regOpen, setRegOpen] = useState(initialShareMode === 'register');
+  const [enteringStudent, setEnteringStudent] = useState(false);
   const [regProgramTitle, setRegProgramTitle] = useState<string | undefined>(undefined);
   const [programRequestItem, setProgramRequestItem] = useState<PortalContentItem | null>(null);
 
@@ -153,6 +154,24 @@ export default function PortalPublicPage({
         </button>
       )}
 
+      {enteringStudent && (
+        <div
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-[120] bg-slate-900/90 backdrop-blur-sm flex items-center justify-center p-6 text-center"
+        >
+          <div className="bg-white rounded-3xl px-8 py-7 shadow-2xl max-w-sm w-full space-y-3">
+            <div className="w-10 h-10 mx-auto rounded-full border-4 border-emerald-200 border-t-emerald-600 animate-spin" />
+            <div className="text-sm font-extrabold text-slate-900">
+              {lang === 'en'
+                ? 'Signing you in and preparing your home page...'
+                : lang === 'th'
+                  ? 'กำลังเข้าสู่ระบบและเตรียมหน้าหลักของคุณ...'
+                  : 'جارٍ تسجيل دخولك وتجهيز صفحتك الرئيسية...'}
+            </div>
+          </div>
+        </div>
+      )}
+
       <UnifiedAccessModal
         isOpen={unifiedAccessOpen}
         onClose={() => setUnifiedAccessOpen(false)}
@@ -175,11 +194,19 @@ export default function PortalPublicPage({
           preselectedProgramLabel={regProgramTitle}
           currentLang={lang}
           onSelectLang={setLang}
-          onInstantEnterStudentPage={(student) => {
-            setRegOpen(false);
+          onInstantEnterStudentPage={async (student) => {
             if (onInstantEnterStudent && student?.id && student?.name) {
-              onInstantEnterStudent({ id: student.id, name: student.name });
+              setEnteringStudent(true);
+              setRegOpen(false);
+              try {
+                await onInstantEnterStudent({ id: student.id, name: student.name });
+              } catch {
+                setEnteringStudent(false);
+              }
+              // Keep overlay visible briefly until route changes; reset only if still mounted on portal
+              window.setTimeout(() => setEnteringStudent(false), 4500);
             } else {
+              setRegOpen(false);
               onOpenStudentLogin();
             }
           }}

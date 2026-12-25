@@ -867,8 +867,8 @@ export default function App() {
       >
         <PortalPublicPage
           onOpenStudentLogin={() => navigate('/?page=login')}
-          onInstantEnterStudent={(stu) => {
-            void handleSubscriberLogin(stu.name, stu.id);
+          onInstantEnterStudent={async (stu) => {
+            await handleSubscriberLogin(stu.name, stu.id);
           }}
           onBackToHome={isAuthenticated ? () => navigate('/') : undefined}
           highlightedProgramSlug={route.sub || undefined}
@@ -977,8 +977,8 @@ export default function App() {
       >
         <PortalPublicPage
           onOpenStudentLogin={() => navigate('/?page=login')}
-          onInstantEnterStudent={(stu) => {
-            void handleSubscriberLogin(stu.name, stu.id);
+          onInstantEnterStudent={async (stu) => {
+            await handleSubscriberLogin(stu.name, stu.id);
           }}
           highlightedProgramSlug={route.sub || undefined}
         />
