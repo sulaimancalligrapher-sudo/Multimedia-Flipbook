@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Edit3,
   Eye,
+  Languages,
   Plus,
   Puzzle,
   RefreshCw,
@@ -11,6 +12,8 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
+import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   MatchingExercise,
   MatchingHistoryItem,
@@ -68,7 +71,7 @@ export default function MatchingAdminTab({
   onUploadMedia,
   onPreviewExercise,
 }: MatchingAdminTabProps) {
-  const [subView, setSubView] = useState<'exercises' | 'results'>('exercises');
+  const [subView, setSubView] = useState<'exercises' | 'results' | 'translations'>('exercises');
   const [subjects, setSubjects] = useState<MatchingLessonSubject[]>([]);
   const [history, setHistory] = useState<MatchingHistoryItem[]>([]);
   const [busy, setBusy] = useState(false);
@@ -310,6 +313,18 @@ export default function MatchingAdminTab({
           >
             <Users className="w-3.5 h-3.5" />
             <span>نتائج المشتركين ({history.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('translations')}
+            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+              subView === 'translations'
+                ? 'bg-indigo-600 text-white'
+                : 'border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+            }`}
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>الترجمة</span>
           </button>
           <button
             type="button"
@@ -717,7 +732,7 @@ export default function MatchingAdminTab({
             )}
           </div>
         </div>
-      ) : (
+      ) : subView === 'results' ? (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           {history.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-500">
@@ -759,6 +774,27 @@ export default function MatchingAdminTab({
             </div>
           )}
         </div>
+      ) : (
+        <ExerciseTranslationsPanel
+          moduleKey="matching"
+          adminToken={adminToken}
+          dynamicItems={subjects.flatMap<ExerciseDynamicItem>((subj) => [
+            {
+              key: `subj_${subj.id || subj.subjectName}`,
+              labelAr: 'عنوان الموضوع',
+              group: subj.subjectName,
+              ar: subj.subjectName,
+            },
+            ...subj.exercises
+              .filter((ex) => ex.questionText?.trim())
+              .map((ex) => ({
+                key: `ex_${ex.id || `${subj.subjectName}_${ex.exerciseNumber}`}_q`,
+                labelAr: `سؤال تمرين #${ex.exerciseNumber}`,
+                group: subj.subjectName,
+                ar: ex.questionText.trim(),
+              })),
+          ])}
+        />
       )}
     </div>
   );

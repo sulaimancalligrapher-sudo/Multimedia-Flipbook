@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Eye,
+  Languages,
   Mic,
   Pencil,
   Plus,
@@ -16,6 +17,8 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
+import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   PronunciationCard,
   PronunciationDifficultyLevel,
@@ -100,7 +103,7 @@ export default function PronunciationAdminTab({
   onUploadMedia,
   onPreviewCard,
 }: PronunciationAdminTabProps) {
-  const [subTab, setSubTab] = useState<'manage' | 'results'>('manage');
+  const [subTab, setSubTab] = useState<'manage' | 'results' | 'translations'>('manage');
   const [subjects, setSubjects] = useState<PronunciationLessonSubject[]>([]);
   const [categories, setCategories] = useState<string[]>([...DEFAULT_PRONUNCIATION_CATEGORIES]);
   const [history, setHistory] = useState<PronunciationHistoryItem[]>([]);
@@ -451,6 +454,18 @@ export default function PronunciationAdminTab({
               }`}
             >
               التسجيلات ({history.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('translations')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                subTab === 'translations'
+                  ? 'bg-indigo-600 text-white shadow-2xs'
+                  : 'text-indigo-700 hover:bg-indigo-50'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>الترجمة</span>
             </button>
           </div>
           <button
@@ -964,7 +979,7 @@ export default function PronunciationAdminTab({
             </div>
           </div>
         </div>
-      ) : (
+      ) : subTab === 'results' ? (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
@@ -1027,7 +1042,7 @@ export default function PronunciationAdminTab({
             </table>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Manage Subjects Modal */}
       {subjectModalOpen && (
@@ -1249,6 +1264,48 @@ export default function PronunciationAdminTab({
             </div>
           </div>
         </div>
+      )}
+      {subTab === 'translations' && (
+        <ExerciseTranslationsPanel
+          moduleKey="pronunciation"
+          adminToken={adminToken}
+          dynamicItems={subjects.flatMap<ExerciseDynamicItem>((subj) => [
+            {
+              key: `subj_${subj.id || subj.subjectName}`,
+              labelAr: 'عنوان الموضوع',
+              group: subj.subjectName,
+              ar: subj.subjectName,
+            },
+            ...subj.cards.flatMap<ExerciseDynamicItem>((card) => {
+              const list: ExerciseDynamicItem[] = [];
+              if (card.meaning?.trim()) {
+                list.push({
+                  key: `card_${card.id || card.cardNumber}_meaning`,
+                  labelAr: `معنى «${card.word}»`,
+                  group: subj.subjectName,
+                  ar: card.meaning.trim(),
+                });
+              }
+              if (card.makhrajTip?.trim()) {
+                list.push({
+                  key: `card_${card.id || card.cardNumber}_tip`,
+                  labelAr: `إرشاد مخرج «${card.word}»`,
+                  group: subj.subjectName,
+                  ar: card.makhrajTip.trim(),
+                });
+              }
+              if (card.exampleSentence?.trim()) {
+                list.push({
+                  key: `card_${card.id || card.cardNumber}_ex`,
+                  labelAr: `مثال «${card.word}»`,
+                  group: subj.subjectName,
+                  ar: card.exampleSentence.trim(),
+                });
+              }
+              return list;
+            }),
+          ])}
+        />
       )}
     </div>
   );

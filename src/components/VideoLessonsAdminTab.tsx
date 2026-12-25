@@ -791,7 +791,7 @@ export default function VideoLessonsAdminTab({
             )}
           </div>
         </div>
-      ) : (
+      ) : subTab === 'submissions' ? (
         /* Student Submissions & Teacher Corrections */
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -997,7 +997,7 @@ export default function VideoLessonsAdminTab({
             </div>
           )}
         </div>
-      )}
+      ) : null}
       {subTab === 'translations' && (
         <VideoLessonTranslationsPanel
           adminToken={adminToken}

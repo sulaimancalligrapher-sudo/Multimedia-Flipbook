@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { Languages, PenTool, X } from 'lucide-react';
+import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
+import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   WritingLesson,
   WritingLessonSubject,
@@ -67,6 +69,7 @@ export default function WritingAdminTab({
   const [arIntroReward, setArIntroReward] = useState<ARRewardTier>(() =>
     getStoredARIntroReward()
   );
+  const [panelTab, setPanelTab] = useState<'manage' | 'translations'>('manage');
   const [previewModal, setPreviewModal] = useState<{
     subject: WritingLessonSubject;
     lesson: WritingLesson;
@@ -169,30 +172,81 @@ export default function WritingAdminTab({
 
   return (
     <div className="space-y-4 rounded-3xl bg-slate-950 p-2 sm:p-4" dir="rtl">
-      <SettingsView
-        embedded
-        webhookUrl="/api/writing"
-        onBackToWhiteboard={handleOpenPreview}
-        onPreviewLesson={handlePreviewSpecificLesson}
-        templates={templates}
-        onUpdateTemplates={handleUpdateTemplates}
-        boardStyle={boardStyle}
-        onSelectBoardStyle={handleSelectBoardStyle}
-        guideColor={guideColor}
-        onSelectGuideColor={handleSelectGuideColor}
-        templateOpacity={templateOpacity}
-        onChangeTemplateOpacity={setTemplateOpacity}
-        saveArCameraPhoto={saveArCameraPhoto}
-        onToggleSaveArCameraPhoto={handleToggleSaveArCameraPhoto}
-        arRewards={arRewards}
-        onUpdateARRewards={handleUpdateARRewards}
-        arIntroReward={arIntroReward}
-        onUpdateARIntroReward={handleUpdateARIntroReward}
-        onPreviewARReward={() => {
-          handleSelectBoardStyle('ar_camera');
-          handleOpenPreview();
-        }}
-      />
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-2">
+        <button
+          type="button"
+          onClick={() => setPanelTab('manage')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer transition-colors ${
+            panelTab === 'manage'
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+          }`}
+        >
+          <PenTool className="h-3.5 w-3.5" />
+          <span>إدارة دروس الكتابة AR</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelTab('translations')}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer transition-colors ${
+            panelTab === 'translations'
+              ? 'bg-indigo-600 text-white'
+              : 'bg-slate-800 text-indigo-300 hover:bg-slate-700'
+          }`}
+        >
+          <Languages className="h-3.5 w-3.5" />
+          <span>الترجمة (ثابتة ومتغيرة)</span>
+        </button>
+      </div>
+
+      {panelTab === 'translations' ? (
+        <ExerciseTranslationsPanel
+          moduleKey="writing"
+          adminToken={adminToken}
+          darkTheme
+          dynamicItems={subjects.flatMap<ExerciseDynamicItem>((subj) => [
+            {
+              key: `subj_${subj.id || subj.subjectName}`,
+              labelAr: 'عنوان الموضوع',
+              group: subj.subjectName,
+              ar: subj.subjectName,
+            },
+            ...subj.lessons
+              .filter((l) => l.title?.trim())
+              .map((l) => ({
+                key: `lesson_${l.id || `${subj.subjectName}_${l.lessonNumber}`}_title`,
+                labelAr: `درس #${l.lessonNumber}`,
+                group: subj.subjectName,
+                ar: l.title.trim(),
+              })),
+          ])}
+        />
+      ) : (
+        <SettingsView
+          embedded
+          webhookUrl="/api/writing"
+          onBackToWhiteboard={handleOpenPreview}
+          onPreviewLesson={handlePreviewSpecificLesson}
+          templates={templates}
+          onUpdateTemplates={handleUpdateTemplates}
+          boardStyle={boardStyle}
+          onSelectBoardStyle={handleSelectBoardStyle}
+          guideColor={guideColor}
+          onSelectGuideColor={handleSelectGuideColor}
+          templateOpacity={templateOpacity}
+          onChangeTemplateOpacity={setTemplateOpacity}
+          saveArCameraPhoto={saveArCameraPhoto}
+          onToggleSaveArCameraPhoto={handleToggleSaveArCameraPhoto}
+          arRewards={arRewards}
+          onUpdateARRewards={handleUpdateARRewards}
+          arIntroReward={arIntroReward}
+          onUpdateARIntroReward={handleUpdateARIntroReward}
+          onPreviewARReward={() => {
+            handleSelectBoardStyle('ar_camera');
+            handleOpenPreview();
+          }}
+        />
+      )}
 
       {previewModal && (
         <div

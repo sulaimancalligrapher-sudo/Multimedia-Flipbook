@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   Keyboard,
+  Languages,
   Pencil,
   Plus,
   RefreshCw,
@@ -14,6 +15,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
+import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   DictationExercise,
   DictationExerciseMode,
@@ -75,7 +78,7 @@ export default function DictationAdminTab({
   onUploadMedia,
   onPreviewExercise,
 }: DictationAdminTabProps) {
-  const [subTab, setSubTab] = useState<'manage' | 'results'>('manage');
+  const [subTab, setSubTab] = useState<'manage' | 'results' | 'translations'>('manage');
   const [subjects, setSubjects] = useState<DictationLessonSubject[]>([]);
   const [history, setHistory] = useState<DictationHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -358,6 +361,18 @@ export default function DictationAdminTab({
               }`}
             >
               النتائج ({history.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('translations')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                subTab === 'translations'
+                  ? 'bg-indigo-600 text-white shadow-2xs'
+                  : 'text-indigo-700 hover:bg-indigo-50'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>الترجمة</span>
             </button>
           </div>
           <button
@@ -895,7 +910,7 @@ export default function DictationAdminTab({
             </div>
           </div>
         </div>
-      ) : (
+      ) : subTab === 'results' ? (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
@@ -941,7 +956,7 @@ export default function DictationAdminTab({
             </table>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Manage Subjects Modal */}
       {subjectModalOpen && (
@@ -1066,6 +1081,40 @@ export default function DictationAdminTab({
             </div>
           </div>
         </div>
+      )}
+      {subTab === 'translations' && (
+        <ExerciseTranslationsPanel
+          moduleKey="dictation"
+          adminToken={adminToken}
+          dynamicItems={subjects.flatMap<ExerciseDynamicItem>((subj) => [
+            {
+              key: `subj_${subj.id || subj.subjectName}`,
+              labelAr: 'عنوان الموضوع',
+              group: subj.subjectName,
+              ar: subj.subjectName,
+            },
+            ...subj.exercises.flatMap<ExerciseDynamicItem>((ex) => {
+              const list: ExerciseDynamicItem[] = [];
+              if (ex.questionText?.trim()) {
+                list.push({
+                  key: `ex_${ex.id || `${subj.subjectName}_${ex.exerciseNumber}`}_q`,
+                  labelAr: `سؤال تمرين #${ex.exerciseNumber}`,
+                  group: subj.subjectName,
+                  ar: ex.questionText.trim(),
+                });
+              }
+              if (ex.hint?.trim()) {
+                list.push({
+                  key: `ex_${ex.id || `${subj.subjectName}_${ex.exerciseNumber}`}_hint`,
+                  labelAr: `تلميح تمرين #${ex.exerciseNumber}`,
+                  group: subj.subjectName,
+                  ar: ex.hint.trim(),
+                });
+              }
+              return list;
+            }),
+          ])}
+        />
       )}
     </div>
   );

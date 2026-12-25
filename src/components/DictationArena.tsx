@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  fetchExerciseTrFromSheets,
+  getActiveUiLang,
+  getExDynamicText,
+  getExStaticText,
+  getExerciseTrLocal,
+  type ExerciseTranslationsData,
+} from '../utils/exerciseTranslations';
+import {
   CheckCircle2,
   HelpCircle,
   Keyboard,
@@ -82,6 +90,49 @@ export default function DictationArena({
   const isVoiceOnly = exercise.inputMode === 'voice_only';
   const lockOnMistake = Boolean(exercise.lockOnMistake);
   const maxVoiceSec = Math.max(2, Math.min(120, Number(exercise.durationSeconds) || 5));
+
+  const activeLang = useMemo(
+    () => getActiveUiLang(subscriber?.preferredLang),
+    [subscriber?.preferredLang]
+  );
+  const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
+    getExerciseTrLocal('dictation')
+  );
+  useEffect(() => {
+    let cancelled = false;
+    void fetchExerciseTrFromSheets('dictation').then((loaded) => {
+      if (!cancelled) setExTr(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const dt = useCallback(
+    (key: string) => getExStaticText(exTr, 'dictation', key, activeLang),
+    [exTr, activeLang]
+  );
+  const localizedSubjectName = useMemo(
+    () =>
+      getExDynamicText(
+        exTr,
+        `subj_${subject.id || subject.subjectName}`,
+        subject.subjectName,
+        activeLang
+      ),
+    [exTr, subject.id, subject.subjectName, activeLang]
+  );
+  const localizedQuestionText = useMemo(
+    () =>
+      parsedQuestion.text
+        ? getExDynamicText(
+            exTr,
+            `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+            parsedQuestion.text,
+            activeLang
+          )
+        : '',
+    [exTr, exercise.id, subject.subjectName, exercise.exerciseNumber, parsedQuestion.text, activeLang]
+  );
 
   const isDirectMode = exercise.mode === 'type_dictation';
   const expectedDisplay = useMemo(
@@ -559,7 +610,10 @@ export default function DictationArena({
     : selected.map((t) => t.label).join(' ');
 
   return (
-    <div dir="rtl" className="max-w-3xl mx-auto p-4 sm:p-6 space-y-5">
+    <div
+      dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+      className="max-w-3xl mx-auto p-4 sm:p-6 space-y-5"
+    >
       {/* Header Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -567,7 +621,7 @@ export default function DictationArena({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
                 <Keyboard className="w-3.5 h-3.5" />
-                <span>{getDictationTypeLabel(questionType)}</span>
+                <span>{dt('title_badge')} • {getDictationTypeLabel(questionType)}</span>
               </span>
               {isVoiceOnly && (
                 <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
@@ -581,15 +635,15 @@ export default function DictationArena({
               )}
             </div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-2">
-              {parsedQuestion.text ||
+              {localizedQuestionText ||
                 (isDirectMode
-                  ? 'استمع ثم اكتب ما سمعته بدقة'
+                  ? dt('input_placeholder')
                   : parsedBlanks.hasBlanks
                     ? 'اختر الحرف أو الكلمة المناسبة لإكمال الفراغ'
                     : 'رتّب البطاقات لتكوين الإجابة الصحيحة')}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              الموضوع: {subject.subjectName} — تمرين #{exercise.exerciseNumber}
+              {localizedSubjectName} — #{exercise.exerciseNumber}
             </p>
           </div>
 
@@ -932,7 +986,7 @@ export default function DictationArena({
               className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{submitting ? 'جارٍ الحفظ...' : 'تحقق وإرسال'}</span>
+              <span>{submitting ? '...' : dt('submit_btn')}</span>
             </button>
           </div>
         </div>

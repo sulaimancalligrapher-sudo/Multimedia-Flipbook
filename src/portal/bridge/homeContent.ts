@@ -15,6 +15,17 @@ export const NAVBAR_CONTROLS_BLOCK_ID = '__system_navbar_controls__';
 export const HOME_UI_TEXTS_BLOCK_ID = '__system_home_ui_texts__';
 export const HOME_LAYOUT_CONFIG_BLOCK_ID = '__system_home_layout__';
 export const VIDEO_UI_TEXTS_BLOCK_ID = '__system_video_ui_texts__';
+export const EXERCISE_TR_BLOCK_PREFIX = '__system_ex_tr_';
+
+export function isSystemHomeBlockId(id: string): boolean {
+  return (
+    id === NAVBAR_CONTROLS_BLOCK_ID ||
+    id === HOME_UI_TEXTS_BLOCK_ID ||
+    id === HOME_LAYOUT_CONFIG_BLOCK_ID ||
+    id === VIDEO_UI_TEXTS_BLOCK_ID ||
+    id.startsWith(EXERCISE_TR_BLOCK_PREFIX)
+  );
+}
 
 export type HomeSectionId = 'welcome' | 'content' | 'library';
 export type LibraryGroupId = 'program' | 'students' | 'general';
@@ -217,10 +228,7 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
     .filter(
       (b) =>
         b &&
-        (b.id === NAVBAR_CONTROLS_BLOCK_ID ||
-          b.id === HOME_UI_TEXTS_BLOCK_ID ||
-          b.id === HOME_LAYOUT_CONFIG_BLOCK_ID ||
-          b.id === VIDEO_UI_TEXTS_BLOCK_ID ||
+        (isSystemHomeBlockId(String(b.id || '').trim()) ||
           b.title ||
           b.body ||
           b.mediaUrl ||
@@ -229,11 +237,7 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
     )
     .map((b, idx) => {
       const bid = String(b.id || `home_blk_${idx + 1}`).trim();
-      const isSystem =
-        bid === NAVBAR_CONTROLS_BLOCK_ID ||
-        bid === HOME_UI_TEXTS_BLOCK_ID ||
-        bid === HOME_LAYOUT_CONFIG_BLOCK_ID ||
-        bid === VIDEO_UI_TEXTS_BLOCK_ID;
+      const isSystem = isSystemHomeBlockId(bid);
       const rawType = String(b.type || 'announcement').trim().toLowerCase();
       const type: HomeBlockType =
         rawType === 'slideshow' || rawType === 'video' || rawType === 'link'
@@ -433,13 +437,7 @@ export function extractHomeLayoutConfig(blocks: HomeContentBlock[]): HomeLayoutC
 }
 
 export function stripSystemHomeBlocks(blocks: HomeContentBlock[]): HomeContentBlock[] {
-  return blocks.filter(
-    (b) =>
-      b.id !== NAVBAR_CONTROLS_BLOCK_ID &&
-      b.id !== HOME_UI_TEXTS_BLOCK_ID &&
-      b.id !== HOME_LAYOUT_CONFIG_BLOCK_ID &&
-      b.id !== VIDEO_UI_TEXTS_BLOCK_ID
-  );
+  return blocks.filter((b) => !isSystemHomeBlockId(String(b.id || '').trim()));
 }
 
 export function mergeHomeLayoutIntoBlocks(
@@ -467,6 +465,9 @@ export function mergeHomeNavbarControlsIntoBlocks(
 ): HomeContentBlock[] {
   const existingLayout = blocks.find((b) => b.id === HOME_LAYOUT_CONFIG_BLOCK_ID);
   const existingVideoUi = blocks.find((b) => b.id === VIDEO_UI_TEXTS_BLOCK_ID);
+  const existingExerciseTrBlocks = blocks.filter((b) =>
+    String(b.id || '').trim().startsWith(EXERCISE_TR_BLOCK_PREFIX)
+  );
   const userBlocks = stripSystemHomeBlocks(blocks).map((b, idx) => ({ ...b, sortOrder: idx + 1 }));
   const sysBlock: HomeContentBlock = {
     id: NAVBAR_CONTROLS_BLOCK_ID,
@@ -498,9 +499,14 @@ export function mergeHomeNavbarControlsIntoBlocks(
     enabled: false,
     sortOrder: 10001,
   };
-  return existingVideoUi
-    ? [...userBlocks, sysBlock, uiTextsBlock, layoutBlock, existingVideoUi]
-    : [...userBlocks, sysBlock, uiTextsBlock, layoutBlock];
+  return [
+    ...userBlocks,
+    sysBlock,
+    uiTextsBlock,
+    layoutBlock,
+    ...(existingVideoUi ? [existingVideoUi] : []),
+    ...existingExerciseTrBlocks,
+  ];
 }
 
 export function getLocalHomeContentBlocks(): HomeContentBlock[] {

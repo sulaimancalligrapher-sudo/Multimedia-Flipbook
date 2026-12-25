@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  fetchExerciseTrFromSheets,
+  getActiveUiLang,
+  getExDynamicText,
+  getExStaticText,
+  getExerciseTrLocal,
+  type ExerciseTranslationsData,
+} from '../utils/exerciseTranslations';
+import {
   Activity,
   CheckCircle2,
   ExternalLink,
@@ -63,6 +71,48 @@ export default function PronunciationArena({
   adminToken,
 }: PronunciationArenaProps) {
   const [playingModel, setPlayingModel] = useState<'none' | 'normal' | 'slow'>('none');
+  const activeLang = useMemo(
+    () => getActiveUiLang(subscriber?.preferredLang),
+    [subscriber?.preferredLang]
+  );
+  const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
+    getExerciseTrLocal('pronunciation')
+  );
+  useEffect(() => {
+    let cancelled = false;
+    void fetchExerciseTrFromSheets('pronunciation').then((loaded) => {
+      if (!cancelled) setExTr(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const pt = useCallback(
+    (key: string) => getExStaticText(exTr, 'pronunciation', key, activeLang),
+    [exTr, activeLang]
+  );
+  const localizedSubjectName = useMemo(
+    () =>
+      getExDynamicText(
+        exTr,
+        `subj_${subject.id || subject.subjectName}`,
+        subject.subjectName,
+        activeLang
+      ),
+    [exTr, subject.id, subject.subjectName, activeLang]
+  );
+  const localizedMeaning = useMemo(
+    () =>
+      card.meaning
+        ? getExDynamicText(
+            exTr,
+            `card_${card.id || card.cardNumber}_meaning`,
+            card.meaning,
+            activeLang
+          )
+        : '',
+    [exTr, card.id, card.cardNumber, card.meaning, activeLang]
+  );
   const [loadingModel, setLoadingModel] = useState(false);
   const [modelNotice, setModelNotice] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
@@ -410,7 +460,10 @@ export default function PronunciationArena({
   };
 
   return (
-    <div dir="rtl" className="max-w-2xl mx-auto p-4 sm:p-6 space-y-5">
+    <div
+      dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+      className="max-w-2xl mx-auto p-4 sm:p-6 space-y-5"
+    >
       {/* Vocabulary Word Card */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
         {card.imageUrl && (
@@ -426,10 +479,10 @@ export default function PronunciationArena({
         <div className="p-6 text-center space-y-3">
           <div className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded-full">
             <span>
-              {subject.subjectName} — بطاقة #{card.cardNumber}
+              {pt('title_badge')} • {localizedSubjectName} — #{card.cardNumber}
             </span>
             {card.category && <span>· {card.category}</span>}
-            {targetRepeats > 1 && <span>· التكرار المطلوب: {targetRepeats}</span>}
+            {targetRepeats > 1 && <span>· ×{targetRepeats}</span>}
           </div>
 
           <h3
@@ -439,7 +492,9 @@ export default function PronunciationArena({
             {card.word}
           </h3>
 
-          {card.meaning && <p className="text-sm font-semibold text-slate-600">{card.meaning}</p>}
+          {localizedMeaning && (
+            <p className="text-sm font-semibold text-slate-600">{localizedMeaning}</p>
+          )}
 
           {(card.autoReadText || card.exampleSentence) && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800">
@@ -556,7 +611,7 @@ export default function PronunciationArena({
                   onClick={() => void handleEvaluatePronunciation()}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  <span>{evaluating ? 'جارٍ فحص النطق...' : 'فحص الدرجة بالذكاء'}</span>
+                  <span>{evaluating ? pt('analyzing_msg') : pt('submit_btn')}</span>
                 </button>
                 <button
                   type="button"

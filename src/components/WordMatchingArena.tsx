@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  fetchExerciseTrFromSheets,
+  getActiveUiLang,
+  getExDynamicText,
+  getExStaticText,
+  getExerciseTrLocal,
+  type ExerciseTranslationsData,
+} from '../utils/exerciseTranslations';
+import {
   AlertCircle,
   Award,
   CheckCircle2,
@@ -85,6 +93,37 @@ export default function WordMatchingArena({
       : typeof exercise.maxRetries === 'number'
         ? exercise.maxRetries
         : 3;
+
+  const activeLang = useMemo(
+    () => getActiveUiLang(subscriber?.preferredLang),
+    [subscriber?.preferredLang]
+  );
+  const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
+    getExerciseTrLocal('matching')
+  );
+  useEffect(() => {
+    let cancelled = false;
+    void fetchExerciseTrFromSheets('matching').then((loaded) => {
+      if (!cancelled) setExTr(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const mt = useCallback(
+    (key: string) => getExStaticText(exTr, 'matching', key, activeLang),
+    [exTr, activeLang]
+  );
+  const localizedSubjectName = useMemo(
+    () =>
+      getExDynamicText(
+        exTr,
+        `subj_${subject.id || subject.subjectName}`,
+        subject.subjectName,
+        activeLang
+      ),
+    [exTr, subject.id, subject.subjectName, activeLang]
+  );
 
   const [interactionMode, setInteractionMode] = useState<'tap' | 'voice'>(
     allowVoiceOnly ? 'voice' : 'tap'
@@ -595,18 +634,21 @@ export default function WordMatchingArena({
 
   if (!allowPlayingNow && latestSubmission) {
     return (
-      <div dir="rtl" className="p-6 max-w-xl mx-auto text-center space-y-4">
+      <div
+        dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+        className="p-6 max-w-xl mx-auto text-center space-y-4"
+      >
         <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
           <Lock className="w-7 h-7" />
         </div>
         <h3 className="text-lg font-extrabold text-slate-900">
-          تم إكمال هذا التمرين واستنفاد المحاولات
+          {mt('completed_badge')}
         </h3>
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-bold">
-          {latestSubmission.formulaString || `النسبة: ${latestSubmission.percentage}%`}
+          {latestSubmission.formulaString || `${mt('score_label')}: ${latestSubmission.percentage}%`}
         </div>
         <p className="text-xs text-slate-500">
-          الموضوع: {subject.subjectName} — تمرين #{exercise.exerciseNumber}
+          {localizedSubjectName} — #{exercise.exerciseNumber}
         </p>
       </div>
     );
@@ -617,12 +659,15 @@ export default function WordMatchingArena({
   const canRetry = adminToken || maxRetries < 0 ? true : attemptsUsed < maxRetries + 1;
 
   return (
-    <div dir="rtl" className="p-4 sm:p-6 space-y-5 max-w-4xl mx-auto">
+    <div
+      dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+      className="p-4 sm:p-6 space-y-5 max-w-4xl mx-auto"
+    >
       {/* Header stats + mode switch */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4">
         <div className="space-y-0.5">
           <div className="text-xs font-semibold text-sky-700">
-            {subject.subjectName} • تمرين #{exercise.exerciseNumber}
+            {mt('title_badge')} • {localizedSubjectName} • #{exercise.exerciseNumber}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <span>التقدم: <strong className="text-slate-900 tabular-nums">{doneCount}/{totalPairs}</strong></span>

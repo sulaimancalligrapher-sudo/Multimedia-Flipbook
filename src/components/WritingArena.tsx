@@ -31,6 +31,13 @@ import {
   loadWritingBoardPrefs,
   saveWritingBoardPrefs,
 } from '../utils/writingClient';
+import {
+  fetchExerciseTrFromSheets,
+  getActiveUiLang,
+  getExDynamicText,
+  getExerciseTrLocal,
+  type ExerciseTranslationsData,
+} from '../utils/exerciseTranslations';
 
 interface WritingArenaProps {
   subject: WritingLessonSubject;
@@ -77,6 +84,23 @@ export default function WritingArena({
     getStoredARIntroReward()
   );
   const [writingHistory, setWritingHistory] = useState<WritingHistoryItem[]>([]);
+  const activeLang = useMemo(
+    () => getActiveUiLang(subscriber?.preferredLang),
+    [subscriber?.preferredLang]
+  );
+  const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
+    getExerciseTrLocal('writing')
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchExerciseTrFromSheets('writing').then((loaded) => {
+      if (!cancelled) setExTr(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Configure local sheetService auth context (never points outside this app)
   useEffect(() => {
@@ -162,12 +186,50 @@ export default function WritingArena({
     };
   }, [subscriber]);
 
+  const localizedTemplates = useMemo(() => {
+    if (activeLang === 'ar') return allTemplates;
+    return allTemplates.map((t) => ({
+      ...t,
+      topic: t.topic
+        ? getExDynamicText(exTr, `subj_ws_${t.topic}`, t.topic, activeLang)
+        : t.topic,
+      title: t.title
+        ? getExDynamicText(
+            exTr,
+            `lesson_${t.id || `${t.topic}_${t.slotIndex}`}_title`,
+            t.title,
+            activeLang
+          )
+        : t.title,
+    }));
+  }, [allTemplates, exTr, activeLang]);
+
+  const localizedSelected = useMemo(() => {
+    if (!selectedTemplate || activeLang === 'ar') return selectedTemplate;
+    return (
+      localizedTemplates.find((t) => t.id === selectedTemplate.id) || {
+        ...selectedTemplate,
+        title: selectedTemplate.title
+          ? getExDynamicText(
+              exTr,
+              `lesson_${selectedTemplate.id || `${selectedTemplate.topic}_${selectedTemplate.slotIndex}`}_title`,
+              selectedTemplate.title,
+              activeLang
+            )
+          : selectedTemplate.title,
+      }
+    );
+  }, [selectedTemplate, localizedTemplates, exTr, activeLang]);
+
   return (
-    <div className="min-h-[540px] w-full overflow-hidden rounded-3xl bg-slate-950" dir="rtl">
+    <div
+      className="min-h-[540px] w-full overflow-hidden rounded-3xl bg-slate-950"
+      dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+    >
       <FullARWritingArena
-        allTemplates={allTemplates}
+        allTemplates={localizedTemplates}
         onUpdateTemplates={setAllTemplates}
-        selectedTemplate={selectedTemplate}
+        selectedTemplate={localizedSelected}
         onSelectTemplate={setSelectedTemplate}
         boardStyle={boardStyle}
         onSelectBoardStyle={handleSelectBoardStyle}
@@ -188,7 +250,7 @@ export default function WritingArena({
           onSubmitted?.();
         }}
         onRefreshWritingHistory={() => void refreshHistory()}
-        currentLang="ar"
+        currentLang={activeLang}
       />
     </div>
   );

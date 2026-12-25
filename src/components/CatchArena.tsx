@@ -28,6 +28,13 @@ import {
   fetchCatchHistory,
   fetchCatchSubjects,
 } from '../utils/catchClient';
+import {
+  fetchExerciseTrFromSheets,
+  getActiveUiLang,
+  getExDynamicText,
+  getExerciseTrLocal,
+  type ExerciseTranslationsData,
+} from '../utils/exerciseTranslations';
 
 interface CatchArenaProps {
   subject: CatchLessonSubject;
@@ -64,6 +71,23 @@ export default function CatchArena({
   const [arIntroReward, setArIntroReward] = useState<ARRewardTier>(() =>
     getStoredCatchARIntroReward()
   );
+  const activeLang = useMemo(
+    () => getActiveUiLang(subscriber?.preferredLang),
+    [subscriber?.preferredLang]
+  );
+  const [exTr, setExTr] = useState<ExerciseTranslationsData>(() =>
+    getExerciseTrLocal('catch')
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchExerciseTrFromSheets('catch').then((loaded) => {
+      if (!cancelled) setExTr(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     setCatchAuthContext({
@@ -143,13 +167,33 @@ export default function CatchArena({
     };
   }, [subscriber]);
 
+  const localizedSubjects = useMemo(() => {
+    if (activeLang === 'ar') return subjects;
+    return subjects.map((s) => ({
+      ...s,
+      subjectName: getExDynamicText(exTr, `subj_${s.id || s.subjectName}`, s.subjectName, activeLang),
+      exercises: s.exercises.map((ex) => ({
+        ...ex,
+        questionText: getExDynamicText(
+          exTr,
+          `ex_${ex.id || `${s.subjectName}_${ex.exerciseNumber}`}_q`,
+          ex.questionText,
+          activeLang
+        ),
+      })),
+    }));
+  }, [subjects, exTr, activeLang]);
+
   return (
-    <div className="min-h-[520px] w-full overflow-hidden rounded-3xl bg-slate-950" dir="rtl">
+    <div
+      className="min-h-[520px] w-full overflow-hidden rounded-3xl bg-slate-950"
+      dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+    >
       <FullCatchArena
-        subjects={subjects}
+        subjects={localizedSubjects}
         currentStudent={currentStudent}
         webhookUrl="/api/catch"
-        currentLang="ar"
+        currentLang={activeLang}
         activeSubjectId={activeSubjectId}
         activeExerciseIndex={activeExerciseIndex}
         onSelectSubjectExercise={(subjId, exIdx) => {
@@ -169,7 +213,7 @@ export default function CatchArena({
       <CatchLessonsModal
         isOpen={lessonsOpen}
         onClose={() => setLessonsOpen(false)}
-        subjects={subjects}
+        subjects={localizedSubjects}
         activeSubjectId={activeSubjectId}
         activeExerciseIndex={activeExerciseIndex}
         onSelectSubjectExercise={(subjId, exIdx) => {
@@ -179,7 +223,7 @@ export default function CatchArena({
         }}
         catchHistory={catchHistory}
         currentStudent={currentStudent}
-        currentLang="ar"
+        currentLang={activeLang}
       />
     </div>
   );
