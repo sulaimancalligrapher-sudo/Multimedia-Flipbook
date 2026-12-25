@@ -2,7 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { DrawingTemplate, LessonStep } from '../types/drawing';
 import { formatDirectImageUrl } from '../utils/urlHelper';
 import { audioService } from '../services/audioService';
-import { getArabicOrdinal, getStepAudioPrompt } from '../services/sheetService';
+import { getArabicOrdinal, getStepAudioPrompt, sheetService } from '../services/sheetService';
+import QuickAudioAction from '../../components/QuickAudioAction';
+import { resolvePlayableAudioUrl } from '../../utils/audioStudio';
 import {
   X,
   Play,
@@ -223,6 +225,14 @@ export const StepMakerModal: React.FC<StepMakerModalProps> = ({
   // Update audio hint text for a specific step
   const handleUpdateStepAudio = (stepId: string, audioHint: string) => {
     setSteps(prev => prev.map(s => s.id === stepId ? { ...s, audioHint } : s));
+  };
+
+  const handleUpdateStepField = (
+    stepId: string,
+    field: 'audioUrl' | 'audioUrlEn' | 'audioUrlTh',
+    value: string
+  ) => {
+    setSteps(prev => prev.map(s => s.id === stepId ? { ...s, [field]: value } : s));
   };
 
   // Canvas Click: Computes coordinates RELATIVE TO THE IMAGE BOUNDS [0, 1]
@@ -477,6 +487,11 @@ export const StepMakerModal: React.FC<StepMakerModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            if (s.audioUrl?.trim()) {
+                              const el = new Audio(resolvePlayableAudioUrl(s.audioUrl));
+                              void el.play().catch(() => audioService.speakArabic(getStepAudioPrompt(s)));
+                              return;
+                            }
                             const textToSpeak = getStepAudioPrompt(s);
                             audioService.speakArabic(textToSpeak);
                           }}
@@ -497,7 +512,7 @@ export const StepMakerModal: React.FC<StepMakerModalProps> = ({
                     </div>
 
                     {/* Audio Hint Input Field for This Specific Step */}
-                    <div>
+                    <div className="space-y-1.5">
                       <input
                         type="text"
                         value={s.audioHint || ''}
@@ -505,6 +520,66 @@ export const StepMakerModal: React.FC<StepMakerModalProps> = ({
                         placeholder={`نص القراءة الآلية (اتركه فارغاً لنطق: ${defaultLabel})`}
                         className="w-full px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700/80 text-xs text-slate-100 placeholder-slate-500 focus:outline-hidden focus:border-amber-500"
                       />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={s.audioUrl || ''}
+                        onChange={(e) => handleUpdateStepField(s.id, 'audioUrl', e.target.value)}
+                        placeholder="رابط صوت الخطوة المحفوظ (AR - Drive/Cloudinary)"
+                        className="w-full px-3 py-1 rounded-lg bg-slate-900 border border-slate-700/70 text-[11px] text-slate-200 placeholder-slate-500"
+                      />
+                      <QuickAudioAction
+                        adminToken={sheetService.getAdminToken()}
+                        textToRead={getStepAudioPrompt(s)}
+                        lang="ar"
+                        audioUrl={s.audioUrl || ''}
+                        filePrefix={`step_${s.stepNumber}`}
+                        onAudioSaved={(url) => handleUpdateStepField(s.id, 'audioUrl', url)}
+                        compact
+                        dark
+                      />
+                      <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
+                        <div className="space-y-1">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={s.audioUrlEn || ''}
+                            onChange={(e) => handleUpdateStepField(s.id, 'audioUrlEn', e.target.value)}
+                            placeholder="EN step audio URL"
+                            className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-[10px] text-slate-300"
+                          />
+                          <QuickAudioAction
+                            adminToken={sheetService.getAdminToken()}
+                            textToRead={s.audioHint || `Step ${s.stepNumber}`}
+                            lang="en"
+                            audioUrl={s.audioUrlEn || ''}
+                            filePrefix={`step_${s.stepNumber}_en`}
+                            onAudioSaved={(url) => handleUpdateStepField(s.id, 'audioUrlEn', url)}
+                            compact
+                            dark
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={s.audioUrlTh || ''}
+                            onChange={(e) => handleUpdateStepField(s.id, 'audioUrlTh', e.target.value)}
+                            placeholder="TH step audio URL"
+                            className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-[10px] text-slate-300"
+                          />
+                          <QuickAudioAction
+                            adminToken={sheetService.getAdminToken()}
+                            textToRead={s.audioHint || `ขั้นตอนที่ ${s.stepNumber}`}
+                            lang="th"
+                            audioUrl={s.audioUrlTh || ''}
+                            filePrefix={`step_${s.stepNumber}_th`}
+                            onAudioSaved={(url) => handleUpdateStepField(s.id, 'audioUrlTh', url)}
+                            compact
+                            dark
+                          />
+                        </div>
+                      </div>
                     </div>
                   </div>
                 );

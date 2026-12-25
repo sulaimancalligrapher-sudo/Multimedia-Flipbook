@@ -254,6 +254,7 @@ export default function AdminWorkspace({
   const [bookMetaMap, setBookMetaMap] = useState<BookMetaMap>(() => getBookMetaLocal());
   const [bookCategoryInput, setBookCategoryInput] = useState('عام');
   const [bookPrimaryLangInput, setBookPrimaryLangInput] = useState<BookLangFilter>('all');
+  const [bookIsPublicTrialInput, setBookIsPublicTrialInput] = useState(false);
   const [bookEnPdfInput, setBookEnPdfInput] = useState('');
   const [bookEnTitleInput, setBookEnTitleInput] = useState('');
   const [bookThPdfInput, setBookThPdfInput] = useState('');
@@ -511,6 +512,7 @@ export default function AdminWorkspace({
     setBookPublishedInput(true);
     setBookCategoryInput('عام');
     setBookPrimaryLangInput('all');
+    setBookIsPublicTrialInput(false);
     setBookEnPdfInput('');
     setBookEnTitleInput('');
     setBookThPdfInput('');
@@ -537,6 +539,7 @@ export default function AdminWorkspace({
     setBookPublishedInput(book.published);
     setBookCategoryInput(meta?.category || 'عام');
     setBookPrimaryLangInput(meta?.primaryLang || 'all');
+    setBookIsPublicTrialInput(Boolean(meta?.isPublicTrial));
     setBookEnPdfInput(meta?.editions?.en?.pdfUrl || '');
     setBookEnTitleInput(meta?.editions?.en?.title || '');
     setBookThPdfInput(meta?.editions?.th?.pdfUrl || '');
@@ -658,6 +661,7 @@ export default function AdminWorkspace({
         [generatedId]: {
           category: bookCategoryInput.trim() || 'عام',
           primaryLang: bookPrimaryLangInput,
+          isPublicTrial: bookIsPublicTrialInput,
           editions:
             bookEnPdfInput.trim() ||
             bookEnTitleInput.trim() ||
@@ -1666,6 +1670,23 @@ export default function AdminWorkspace({
                     />
                   </div>
                 </div>
+
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bookIsPublicTrialInput}
+                    onChange={(e) => setBookIsPublicTrialInput(e.target.checked)}
+                    className="mt-0.5 accent-amber-600"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="block text-[11px] font-bold text-amber-900">
+                      كتاب تجريبي / إعلاني عام (يفتح للجميع بدون تسجيل دخول)
+                    </span>
+                    <span className="block text-[10px] text-amber-800/80">
+                      أي زائر يملك رابط الكتاب يمكنه التصفح والنقر على التفاعلات وتجربة التمارين دون حفظ إجابات.
+                    </span>
+                  </div>
+                </label>
               </div>
 
 
@@ -2134,6 +2155,11 @@ export default function AdminWorkspace({
                                   >
                                     {book.published ? 'منشور' : 'مسودة'}
                                   </span>
+                                  {meta?.isPublicTrial && (
+                                    <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-bold">
+                                      تجريبي عام (بدون دخول)
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                                   <span className="font-mono">{book.id}</span>
@@ -2532,6 +2558,7 @@ export default function AdminWorkspace({
               />
             ) : activePdfDoc && activeConfig ? (
               <HotspotEditor
+                adminToken={adminToken}
                 numPages={activeNumPages}
                 currentPage={editorPage}
                 renderedPages={mergedRendered}

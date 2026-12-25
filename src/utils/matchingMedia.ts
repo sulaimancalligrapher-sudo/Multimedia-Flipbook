@@ -13,6 +13,8 @@ export interface ParsedMatchingCard {
   type: MatchingCardType;
   text: string;
   mediaUrl: string;
+  imageUrl: string;
+  audioUrl: string;
   rawValue: string;
 }
 
@@ -87,59 +89,123 @@ export function getQuestionPlainText(rawQuestion?: string): string {
 export function parseMatchingCardValue(raw?: string): ParsedMatchingCard {
   const trimmed = String(raw || '').trim();
   if (!trimmed) {
-    return { type: 'text', text: '', mediaUrl: '', rawValue: '' };
+    return { type: 'text', text: '', mediaUrl: '', imageUrl: '', audioUrl: '', rawValue: '' };
   }
   const sepIdx = trimmed.indexOf('::');
   const firstPart = (sepIdx !== -1 ? trimmed.slice(0, sepIdx) : trimmed).trim();
   const spokenPart = (sepIdx !== -1 ? trimmed.slice(sepIdx + 2) : '').trim();
 
+  // Check multi-media pipe syntax inside firstPart: "صورة:... | صوت:..."
+  if (firstPart.includes('|')) {
+    const segs = firstPart
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let imageUrl = '';
+    let audioUrl = '';
+    let extraText = '';
+    for (const seg of segs) {
+      if (IMAGE_PREFIX_RE.test(seg)) {
+        imageUrl = seg.replace(IMAGE_PREFIX_RE, '').trim();
+      } else if (AUDIO_PREFIX_RE.test(seg)) {
+        audioUrl = seg.replace(AUDIO_PREFIX_RE, '').trim();
+      } else if (IMAGE_EXT_RE.test(seg) || seg.startsWith('data:image/')) {
+        imageUrl = seg;
+      } else if (AUDIO_EXT_RE.test(seg) || seg.startsWith('data:audio/')) {
+        audioUrl = seg;
+      } else if (!extraText) {
+        extraText = seg;
+      }
+    }
+    const text = spokenPart || extraText;
+    if (imageUrl || audioUrl) {
+      return {
+        type: imageUrl ? 'image' : 'audio',
+        mediaUrl: imageUrl || audioUrl,
+        imageUrl,
+        audioUrl,
+        text,
+        rawValue: trimmed,
+      };
+    }
+  }
+
   if (IMAGE_PREFIX_RE.test(firstPart)) {
+    const imageUrl = firstPart.replace(IMAGE_PREFIX_RE, '').trim();
     return {
       type: 'image',
-      mediaUrl: firstPart.replace(IMAGE_PREFIX_RE, '').trim(),
+      mediaUrl: imageUrl,
+      imageUrl,
+      audioUrl: '',
       text: spokenPart,
       rawValue: trimmed,
     };
   }
   if (AUDIO_PREFIX_RE.test(firstPart)) {
+    const audioUrl = firstPart.replace(AUDIO_PREFIX_RE, '').trim();
     return {
       type: 'audio',
-      mediaUrl: firstPart.replace(AUDIO_PREFIX_RE, '').trim(),
+      mediaUrl: audioUrl,
+      imageUrl: '',
+      audioUrl,
       text: spokenPart,
       rawValue: trimmed,
     };
   }
   if (IMAGE_EXT_RE.test(firstPart) || firstPart.startsWith('data:image/')) {
-    return { type: 'image', mediaUrl: firstPart, text: spokenPart, rawValue: trimmed };
+    return {
+      type: 'image',
+      mediaUrl: firstPart,
+      imageUrl: firstPart,
+      audioUrl: '',
+      text: spokenPart,
+      rawValue: trimmed,
+    };
   }
   if (AUDIO_EXT_RE.test(firstPart) || firstPart.startsWith('data:audio/')) {
-    return { type: 'audio', mediaUrl: firstPart, text: spokenPart, rawValue: trimmed };
+    return {
+      type: 'audio',
+      mediaUrl: firstPart,
+      imageUrl: '',
+      audioUrl: firstPart,
+      text: spokenPart,
+      rawValue: trimmed,
+    };
   }
-  return { type: 'text', text: trimmed, mediaUrl: '', rawValue: trimmed };
+  return { type: 'text', text: trimmed, mediaUrl: '', imageUrl: '', audioUrl: '', rawValue: trimmed };
 }
 
 export function formatMatchingCardValue(card: {
-  type: MatchingCardType;
+  type?: MatchingCardType;
   text: string;
-  mediaUrl: string;
+  mediaUrl?: string;
+  imageUrl?: string;
+  audioUrl?: string;
 }): string {
   const cleanText = (card.text || '').trim();
-  const cleanUrl = (card.mediaUrl || '').trim();
-  if (card.type === 'image') {
-    if (!cleanUrl) return cleanText;
-    return cleanText ? `صورة:${cleanUrl} :: ${cleanText}` : `صورة:${cleanUrl}`;
+  const img = (card.imageUrl || (card.type === 'image' ? card.mediaUrl : '') || '').trim();
+  const aud = (card.audioUrl || (card.type === 'audio' ? card.mediaUrl : '') || '').trim();
+
+  if (img && aud) {
+    const head = `صورة:${img} | صوت:${aud}`;
+    return cleanText ? `${head} :: ${cleanText}` : head;
   }
-  if (card.type === 'audio') {
-    if (!cleanUrl) return cleanText;
-    return cleanText ? `صوت:${cleanUrl} :: ${cleanText}` : `صوت:${cleanUrl}`;
+  if (img) {
+    return cleanText ? `صورة:${img} :: ${cleanText}` : `صورة:${img}`;
+  }
+  if (aud) {
+    return cleanText ? `صوت:${aud} :: ${cleanText}` : `صوت:${aud}`;
   }
   return cleanText;
 }
 
 export function getCardAdminPreview(raw?: string): string {
   const parsed = parseMatchingCardValue(raw);
-  if (parsed.type === 'image') return parsed.text ? `صورة: ${parsed.text}` : 'صورة';
-  if (parsed.type === 'audio') return parsed.text ? `صوت: ${parsed.text}` : 'ملف صوتي';
+  if (parsed.imageUrl && parsed.audioUrl) {
+    return parsed.text ? `صورة + صوت: ${parsed.text}` : 'صورة + صوت';
+  }
+  if (parsed.imageUrl) return parsed.text ? `صورة: ${parsed.text}` : 'صورة';
+  if (parsed.audioUrl) return parsed.text ? `صوت: ${parsed.text}` : 'ملف صوتي';
   return parsed.text;
 }
 

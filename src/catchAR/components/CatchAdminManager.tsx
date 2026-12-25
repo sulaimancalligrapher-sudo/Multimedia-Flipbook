@@ -11,7 +11,9 @@ import {
   DEFAULT_DRIVE_AUDIO_FOLDER_ID,
   DEFAULT_WEBHOOK_URL,
   STORAGE_KEY_CATCH_CURRICULUM,
+  getCatchAdminToken,
 } from '../bridge/catchApi';
+import QuickAudioAction from '../../components/QuickAudioAction';
 import {
   QuestionBlockType,
   parseQuestionBlocks,
@@ -1406,36 +1408,47 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
                   )}
 
                   {blockType === 'audio' && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={qAudioUrl}
-                        onChange={(e) => setQAudioUrl(e.target.value)}
-                        placeholder="https://drive.google.com/..."
-                        dir="ltr"
-                        className="flex-1 min-w-[180px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleOpenVoiceModal}
-                        className="inline-flex items-center gap-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[11px] font-bold cursor-pointer shrink-0"
-                      >
-                        <Mic className="w-3.5 h-3.5" />
-                        <span>تسجيل صوت</span>
-                      </button>
-                      {qAudioUrl.trim() && (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={qAudioUrl}
+                          onChange={(e) => setQAudioUrl(e.target.value)}
+                          placeholder="https://drive.google.com/..."
+                          dir="ltr"
+                          className="flex-1 min-w-[180px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800"
+                        />
                         <button
                           type="button"
-                          onClick={() => handlePlayPreviewAudio('catch-q-aud', qAudioUrl)}
-                          className="inline-flex items-center gap-1 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-[11px] font-bold cursor-pointer shrink-0"
+                          onClick={handleOpenVoiceModal}
+                          className="inline-flex items-center gap-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[11px] font-bold cursor-pointer shrink-0"
                         >
-                          {playingAudioKey === 'catch-q-aud' ? (
-                            <Pause className="w-3.5 h-3.5" />
-                          ) : (
-                            <Play className="w-3.5 h-3.5" />
-                          )}
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>تسجيل صوت</span>
                         </button>
-                      )}
+                        {qAudioUrl.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => handlePlayPreviewAudio('catch-q-aud', qAudioUrl)}
+                            className="inline-flex items-center gap-1 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-[11px] font-bold cursor-pointer shrink-0"
+                          >
+                            {playingAudioKey === 'catch-q-aud' ? (
+                              <Pause className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <QuickAudioAction
+                        adminToken={getCatchAdminToken()}
+                        textToRead={qText || correctAnswer || ''}
+                        lang="ar"
+                        audioUrl={qAudioUrl}
+                        filePrefix={`catch_q_${editingInfo?.exerciseNumber || 1}`}
+                        onAudioSaved={setQAudioUrl}
+                        compact
+                      />
                     </div>
                   )}
                 </div>

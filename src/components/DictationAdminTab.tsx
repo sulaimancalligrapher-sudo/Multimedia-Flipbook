@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
+import QuickAudioAction from './QuickAudioAction';
 import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   DictationExercise,
@@ -563,6 +564,14 @@ export default function DictationAdminTab({
                     </>
                   )}
                 </div>
+                <QuickAudioAction
+                  adminToken={adminToken}
+                  textToRead={draft.targetText.replace(/\|/g, ' ').trim() || draft.questionText || ''}
+                  lang="ar"
+                  audioUrl={draft.audioUrl || ''}
+                  filePrefix={`dict_${draft.exerciseNumber}`}
+                  onAudioSaved={(url) => setDraft((p) => ({ ...p, audioUrl: url }))}
+                />
               </div>
             </div>
 

@@ -589,8 +589,21 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
       autoStartNextRepRef.current = false;
       setIsLessonStarted(true);
       if (template?.steps && template.steps[0] && !template.hideDots && !template.hideImage) {
-        const prompt = getStepAudioPrompt(template.steps[0]);
-        setTimeout(() => audioService.speakArabic(prompt), 250);
+        const st0 = template.steps[0];
+        const langNow = typeof window !== 'undefined' ? (localStorage.getItem('flipbook_portal_lang') || 'ar') : 'ar';
+        const savedUrl =
+          (langNow === 'en' && st0.audioUrlEn?.trim()) ||
+          (langNow === 'th' && st0.audioUrlTh?.trim()) ||
+          st0.audioUrl?.trim() ||
+          '';
+        const prompt = getStepAudioPrompt(st0);
+        setTimeout(() => {
+          if (savedUrl) {
+            void new Audio(savedUrl).play().catch(() => audioService.speakArabic(prompt));
+          } else {
+            audioService.speakArabic(prompt);
+          }
+        }, 250);
       }
     } else {
       setIsLessonStarted(false);
@@ -2278,8 +2291,19 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
     setStepAlert(null);
     stepScoresRef.current = [];
     if (template?.steps && template.steps[currentStepIndex] && !template.hideDots && !template.hideImage) {
-      const prompt = getStepAudioPrompt(template.steps[currentStepIndex]);
-      audioService.speakArabic(prompt);
+      const st = template.steps[currentStepIndex];
+      const langNow = typeof window !== 'undefined' ? (localStorage.getItem('flipbook_portal_lang') || 'ar') : 'ar';
+      const savedUrl =
+        (langNow === 'en' && st.audioUrlEn?.trim()) ||
+        (langNow === 'th' && st.audioUrlTh?.trim()) ||
+        st.audioUrl?.trim() ||
+        '';
+      const prompt = getStepAudioPrompt(st);
+      if (savedUrl) {
+        void new Audio(savedUrl).play().catch(() => audioService.speakArabic(prompt));
+      } else {
+        audioService.speakArabic(prompt);
+      }
     }
   };
 

@@ -213,6 +213,10 @@ class LocalFlipbookSheetService {
     this.auth = { ...this.auth, ...ctx };
   }
 
+  public getAdminToken(): string {
+    return String(this.auth.adminToken || '');
+  }
+
   public getStoredSheetUrl(): string {
     return DEFAULT_SHEET_URL;
   }

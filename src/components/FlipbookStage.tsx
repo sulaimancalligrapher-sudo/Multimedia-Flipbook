@@ -13,6 +13,7 @@ import {
   MonitorPlay,
   Play,
   Puzzle,
+  Volume2,
 } from 'lucide-react';
 import type { HotspotItem, HotspotKind, ReadingDirection } from '../types/flipbook';
 import {
@@ -50,6 +51,8 @@ function getKindIcon(kind: HotspotKind) {
       return <Puzzle className="w-3.5 h-3.5 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3.5 h-3.5 shrink-0" />;
+    case 'quick_audio':
+      return <Volume2 className="w-3.5 h-3.5 shrink-0" />;
     case 'image':
       return <ImageIcon className="w-3.5 h-3.5 shrink-0" />;
     case 'model3d':
@@ -94,8 +97,14 @@ function HotspotButtonsLayer({
     <div dir={activeLang === 'ar' ? 'rtl' : 'ltr'} className="absolute inset-0 pointer-events-none">
       {hotspots.map((spot) => {
         const isFlashing = flashingHotspotId === spot.id;
-        const baseStyle = isFlashing
-          ? 'border-2 border-sky-500 bg-sky-500/25 ring-2 ring-sky-500/60 shadow-sm'
+        const isInstantPlaying =
+          spot.kind === 'quick_audio' &&
+          typeof document !== 'undefined' &&
+          document.body.dataset.playingHotspotId === spot.id;
+        const baseStyle = isInstantPlaying
+          ? 'border-2 border-emerald-500 bg-emerald-500/20 ring-2 ring-emerald-500/60 shadow-sm animate-pulse'
+          : isFlashing
+            ? 'border-2 border-sky-500 bg-sky-500/25 ring-2 ring-sky-500/60 shadow-sm'
           : spot.indicatorStyle === 'invisible'
             ? 'border border-transparent hover:border-sky-500/50 hover:bg-sky-500/10 active:bg-sky-500/22'
             : spot.indicatorStyle === 'badge_only'

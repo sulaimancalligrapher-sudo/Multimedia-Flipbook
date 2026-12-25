@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
+import QuickAudioAction from './QuickAudioAction';
 import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   PronunciationCard,
@@ -720,6 +721,14 @@ export default function PronunciationAdminTab({
                   </>
                 )}
               </div>
+              <QuickAudioAction
+                adminToken={adminToken}
+                textToRead={draft.autoReadText || draft.word || ''}
+                lang="ar"
+                audioUrl={draft.audioUrl || ''}
+                filePrefix={`pron_${draft.cardNumber}`}
+                onAudioSaved={(url) => setDraft((p) => ({ ...p, audioUrl: url }))}
+              />
             </div>
 
             {/* Makhraj Tip + Repeat Count */}

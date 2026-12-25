@@ -19,6 +19,9 @@ export interface LessonStep {
   endX: number;   // Normalized [0, 1]
   endY: number;   // Normalized [0, 1]
   audioHint?: string;
+  audioUrl?: string;
+  audioUrlEn?: string;
+  audioUrlTh?: string;
 }
 
 export interface DrawingTemplate {

@@ -23,7 +23,9 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  Volume2,
 } from 'lucide-react';
+import QuickAudioAction from './QuickAudioAction';
 import type {
   CatchLessonSubject,
   DictationLessonSubject,
@@ -67,6 +69,8 @@ function renderPreviewKindIcon(kind: HotspotKind) {
       return <PenTool className="w-3 h-3 shrink-0" />;
     case 'audio':
       return <Headphones className="w-3 h-3 shrink-0" />;
+    case 'quick_audio':
+      return <Volume2 className="w-3 h-3 shrink-0" />;
     case 'image':
       return <ImageIcon className="w-3 h-3 shrink-0" />;
     case 'model3d':
@@ -79,6 +83,7 @@ function renderPreviewKindIcon(kind: HotspotKind) {
 }
 
 interface HotspotEditorProps {
+  adminToken?: string | null;
   numPages: number;
   currentPage: number;
   renderedPages: Record<number, string>;
@@ -142,6 +147,7 @@ async function cropHotspotFromPageImage(
 }
 
 export default function HotspotEditor({
+  adminToken,
   numPages,
   currentPage,
   renderedPages,
@@ -672,7 +678,8 @@ export default function HotspotEditor({
                   <option value="pronunciation">نطق ومفردات (بطاقة صوتية)</option>
                   <option value="catch">تحدي الصيد AR (لعبة سقوط)</option>
                   <option value="writing">الكتابة AR (لوحة تتبع ورسم)</option>
-                  <option value="audio">تشغيل صوت</option>
+                  <option value="audio">تشغيل صوت (نافذة مشغّل)</option>
+                  <option value="quick_audio">صوت مباشر / قراءة آلية (بدون نافذة)</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
                   <option value="exercise">رابط خارجي لتمرين</option>
                 </select>
@@ -1337,6 +1344,72 @@ export default function HotspotEditor({
                   placeholder="https://drive.google.com/file/d/.../view"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-sky-600"
                 />
+                {adminToken && (
+                  <div className="mt-1.5 space-y-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <input
+                      type="text"
+                      value={selectedHotspot.autoReadText || ''}
+                      onChange={(e) => updateSelected({ autoReadText: e.target.value })}
+                      placeholder="نص للقراءة الآلية (اختياري — يُستخدم لتوليد الصوت وحفظه مرة واحدة)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                    <QuickAudioAction
+                      adminToken={adminToken}
+                      textToRead={selectedHotspot.autoReadText || selectedHotspot.description || selectedHotspot.title || ''}
+                      lang="ar"
+                      audioUrl={selectedHotspot.audioUrl || ''}
+                      filePrefix={`hs_${selectedHotspot.id}`}
+                      onAudioSaved={(url) => updateSelected({ audioUrl: url })}
+                    />
+                    {selectedHotspot.kind === 'quick_audio' && (
+                      <div className="pt-2 border-t border-slate-200 space-y-2">
+                        <p className="text-[10px] font-bold text-emerald-800">
+                          أصوات إضافية للغات الأخرى (يعمل الصوت المطابق للغة المشترك مباشرة بدون نافذة):
+                        </p>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-semibold text-slate-600">English Audio (EN)</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={selectedHotspot.audioUrlEn || ''}
+                            onChange={(e) => updateSelected({ audioUrlEn: e.target.value })}
+                            placeholder="https://.../audio-en.mp3"
+                            className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-[11px]"
+                          />
+                          <QuickAudioAction
+                            adminToken={adminToken}
+                            textToRead={selectedHotspot.autoReadText || selectedHotspot.title || ''}
+                            lang="en"
+                            audioUrl={selectedHotspot.audioUrlEn || ''}
+                            filePrefix={`hs_${selectedHotspot.id}_en`}
+                            onAudioSaved={(url) => updateSelected({ audioUrlEn: url })}
+                            compact
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-semibold text-slate-600">Thai Audio (TH)</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={selectedHotspot.audioUrlTh || ''}
+                            onChange={(e) => updateSelected({ audioUrlTh: e.target.value })}
+                            placeholder="https://.../audio-th.mp3"
+                            className="w-full px-2 py-1 rounded border border-slate-200 bg-white text-[11px]"
+                          />
+                          <QuickAudioAction
+                            adminToken={adminToken}
+                            textToRead={selectedHotspot.autoReadText || selectedHotspot.title || ''}
+                            lang="th"
+                            audioUrl={selectedHotspot.audioUrlTh || ''}
+                            filePrefix={`hs_${selectedHotspot.id}_th`}
+                            onAudioSaved={(url) => updateSelected({ audioUrlTh: url })}
+                            compact
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>

@@ -28,31 +28,34 @@ import {
 } from '../utils/matchingClient';
 import {
   formatMatchingCardValue,
+  formatQuestionBlocks,
   getCardAdminPreview,
   getQuestionPlainText,
   parseMatchingCardValue,
-  type MatchingCardType,
+  parseQuestionBlocks,
+  type QuestionBlock,
 } from '../utils/matchingMedia';
+import QuickAudioAction from './QuickAudioAction';
 
 interface EditablePairRow {
   id: string;
-  rightType: MatchingCardType;
   rightText: string;
-  rightMediaUrl: string;
-  leftType: MatchingCardType;
+  rightImageUrl: string;
+  rightAudioUrl: string;
   leftText: string;
-  leftMediaUrl: string;
+  leftImageUrl: string;
+  leftAudioUrl: string;
 }
 
 function emptyPairRow(idx: number): EditablePairRow {
   return {
     id: `p-${Date.now().toString(36)}-${idx}`,
-    rightType: 'text',
     rightText: '',
-    rightMediaUrl: '',
-    leftType: 'text',
+    rightImageUrl: '',
+    rightAudioUrl: '',
     leftText: '',
-    leftMediaUrl: '',
+    leftImageUrl: '',
+    leftAudioUrl: '',
   };
 }
 
@@ -82,6 +85,8 @@ export default function MatchingAdminTab({
   const [subjectName, setSubjectName] = useState('');
   const [exerciseNumber, setExerciseNumber] = useState(1);
   const [questionText, setQuestionText] = useState('صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا');
+  const [questionImageUrl, setQuestionImageUrl] = useState('');
+  const [questionAudioUrl, setQuestionAudioUrl] = useState('');
   const [inputMode, setInputMode] = useState<'both' | 'voice_only'>('both');
   const [durationSeconds, setDurationSeconds] = useState(4);
   const [lockOnMistake, setLockOnMistake] = useState(false);
@@ -118,6 +123,8 @@ export default function MatchingAdminTab({
     setSubjectName('');
     setExerciseNumber(1);
     setQuestionText('صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا');
+    setQuestionImageUrl('');
+    setQuestionAudioUrl('');
     setInputMode('both');
     setDurationSeconds(4);
     setLockOnMistake(false);
@@ -131,7 +138,13 @@ export default function MatchingAdminTab({
   const loadExerciseIntoForm = (subj: MatchingLessonSubject, ex: MatchingExercise) => {
     setSubjectName(subj.subjectName);
     setExerciseNumber(ex.exerciseNumber);
-    setQuestionText(ex.questionText);
+    const qBlocks = parseQuestionBlocks(ex.questionText);
+    const qTexts = qBlocks.filter((b) => b.type === 'text').map((b) => b.value);
+    const qImg = qBlocks.find((b) => b.type === 'image')?.value || '';
+    const qAud = qBlocks.find((b) => b.type === 'audio')?.value || '';
+    setQuestionText(qTexts.join(' — ') || (qImg || qAud ? '' : ex.questionText));
+    setQuestionImageUrl(qImg);
+    setQuestionAudioUrl(qAud);
     setInputMode(ex.inputMode === 'voice_only' ? 'voice_only' : 'both');
     setDurationSeconds(Number(ex.durationSeconds) > 0 ? Number(ex.durationSeconds) : 4);
     setLockOnMistake(Boolean(ex.lockOnMistake));
@@ -145,12 +158,12 @@ export default function MatchingAdminTab({
         const l = parseMatchingCardValue(p.leftText);
         return {
           id: p.id || `p-${idx}`,
-          rightType: r.type,
           rightText: r.text,
-          rightMediaUrl: r.mediaUrl,
-          leftType: l.type,
+          rightImageUrl: r.imageUrl,
+          rightAudioUrl: r.audioUrl,
           leftText: l.text,
-          leftMediaUrl: l.mediaUrl,
+          leftImageUrl: l.imageUrl,
+          leftAudioUrl: l.audioUrl,
         };
       })
     );
@@ -171,14 +184,14 @@ export default function MatchingAdminTab({
       .map((row, idx) => ({
         id: row.id || `p-${idx + 1}`,
         rightText: formatMatchingCardValue({
-          type: row.rightType,
           text: row.rightText,
-          mediaUrl: row.rightMediaUrl,
+          imageUrl: row.rightImageUrl,
+          audioUrl: row.rightAudioUrl,
         }),
         leftText: formatMatchingCardValue({
-          type: row.leftType,
           text: row.leftText,
-          mediaUrl: row.leftMediaUrl,
+          imageUrl: row.leftImageUrl,
+          audioUrl: row.leftAudioUrl,
         }),
       }))
       .filter((p) => p.rightText && p.leftText);
@@ -188,10 +201,19 @@ export default function MatchingAdminTab({
       return;
     }
 
+    const qBlocks: QuestionBlock[] = [];
+    if (questionText.trim()) qBlocks.push({ type: 'text', value: questionText.trim() });
+    if (questionImageUrl.trim()) qBlocks.push({ type: 'image', value: questionImageUrl.trim() });
+    if (questionAudioUrl.trim()) qBlocks.push({ type: 'audio', value: questionAudioUrl.trim() });
+    const serializedQuestion =
+      qBlocks.length > 0
+        ? formatQuestionBlocks(qBlocks)
+        : 'صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا';
+
     const exPayload: MatchingExercise = {
       id: `${cleanSubject}-${exerciseNumber}`,
       exerciseNumber: Math.max(1, Number(exerciseNumber) || 1),
-      questionText: questionText.trim() || 'صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا',
+      questionText: serializedQuestion,
       pairs: serializedPairs,
       inputMode,
       durationSeconds: Math.max(2, Number(durationSeconds) || 4),
@@ -250,13 +272,13 @@ export default function MatchingAdminTab({
     }
   };
 
-  const handleUploadCardMedia = async (
+  const handleUploadCardImage = async (
     rowIdx: number,
     side: 'right' | 'left',
     file: File
   ) => {
     if (!onUploadMedia) return;
-    const key = `${rowIdx}-${side}`;
+    const key = `${rowIdx}-${side}-img`;
     setUploadingKey(key);
     try {
       const res = await onUploadMedia(file);
@@ -266,13 +288,29 @@ export default function MatchingAdminTab({
             idx !== rowIdx
               ? row
               : side === 'right'
-                ? { ...row, rightMediaUrl: res.url || '' }
-                : { ...row, leftMediaUrl: res.url || '' }
+                ? { ...row, rightImageUrl: res.url || '' }
+                : { ...row, leftImageUrl: res.url || '' }
           )
         );
-        setNotice({ ok: true, text: 'تم رفع الملف إلى Google Drive وربطه بالبطاقة.' });
+        setNotice({ ok: true, text: 'تم رفع الصورة وربطها بالبطاقة.' });
       } else {
-        setNotice({ ok: false, text: res.error || 'تعذر الرفع إلى Drive' });
+        setNotice({ ok: false, text: res.error || 'تعذر رفع الصورة' });
+      }
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const handleUploadQuestionImage = async (file: File) => {
+    if (!onUploadMedia) return;
+    setUploadingKey('question-img');
+    try {
+      const res = await onUploadMedia(file);
+      if (res.url) {
+        setQuestionImageUrl(res.url);
+        setNotice({ ok: true, text: 'تم رفع صورة السؤال وربطها بالتمرين.' });
+      } else {
+        setNotice({ ok: false, text: res.error || 'تعذر رفع صورة السؤال' });
       }
     } finally {
       setUploadingKey(null);
@@ -392,16 +430,76 @@ export default function MatchingAdminTab({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                نص السؤال (يدعم الفصل بـ | لإضافة صورة:url أو صوت:url)
-              </label>
-              <input
-                type="text"
-                value={questionText}
-                onChange={(e) => setQuestionText(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm"
-              />
+            <div className="space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  نص السؤال (تُحفظ الصورة والصوت مع النص في خلية واحدة تلقائياً)
+                </label>
+                <input
+                  type="text"
+                  value={questionText}
+                  onChange={(e) => setQuestionText(e.target.value)}
+                  placeholder="صِلْ بَيْنَ الكَلِمَةِ وَمَا يُنَاسِبُهَا"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    رابط صورة السؤال (اختياري)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={questionImageUrl}
+                      onChange={(e) => setQuestionImageUrl(e.target.value)}
+                      placeholder="https://.../question.jpg"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                    {onUploadMedia && (
+                      <label className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer shrink-0 inline-flex items-center gap-1 hover:bg-slate-100">
+                        <Upload className="w-3 h-3" />
+                        <span>{uploadingKey === 'question-img' ? '...' : 'رفع'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void handleUploadQuestionImage(f);
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    رابط صوت السؤال (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={questionAudioUrl}
+                    onChange={(e) => setQuestionAudioUrl(e.target.value)}
+                    placeholder="https://.../question.mp3"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                  />
+                  <QuickAudioAction
+                    adminToken={adminToken}
+                    textToRead={questionText}
+                    lang="ar"
+                    audioUrl={questionAudioUrl}
+                    filePrefix={`match_q_${exerciseNumber}`}
+                    onAudioSaved={setQuestionAudioUrl}
+                    compact
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -506,25 +604,8 @@ export default function MatchingAdminTab({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {/* Right side */}
-                    <div className="space-y-1.5 bg-white p-2.5 rounded-lg border border-slate-200">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold text-slate-500">اليمين</span>
-                        <select
-                          value={row.rightType}
-                          onChange={(e) =>
-                            setPairs((prev) =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, rightType: e.target.value as MatchingCardType } : r
-                              )
-                            )
-                          }
-                          className="text-[10px] border border-slate-200 rounded px-1.5 py-0.5"
-                        >
-                          <option value="text">نص</option>
-                          <option value="image">صورة</option>
-                          <option value="audio">صوت</option>
-                        </select>
-                      </div>
+                    <div className="space-y-2 bg-white p-2.5 rounded-lg border border-slate-200">
+                      <span className="block text-[10px] font-bold text-slate-600">اليمين</span>
                       <input
                         type="text"
                         value={row.rightText}
@@ -533,65 +614,73 @@ export default function MatchingAdminTab({
                             prev.map((r, i) => (i === idx ? { ...r, rightText: e.target.value } : r))
                           )
                         }
-                        placeholder={row.rightType === 'text' ? 'الكلمة اليمنى' : 'النص المخفي للمطابقة الصوتية'}
+                        placeholder="النص / الكلمة (أو النص المخفي للصوت)"
                         className="w-full px-2 py-1.5 rounded border border-slate-200 text-xs"
                       />
-                      {row.rightType !== 'text' && (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            dir="ltr"
-                            value={row.rightMediaUrl}
-                            onChange={(e) =>
-                              setPairs((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, rightMediaUrl: e.target.value } : r
-                                )
-                              )
-                            }
-                            placeholder="رابط الملف أو ارفعه"
-                            className="flex-1 px-2 py-1 rounded border border-slate-200 text-[11px]"
-                          />
-                          {onUploadMedia && (
-                            <label className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold cursor-pointer shrink-0 inline-flex items-center gap-0.5">
-                              <Upload className="w-3 h-3" />
-                              <span>{uploadingKey === `${idx}-right` ? '...' : 'رفع'}</span>
-                              <input
-                                type="file"
-                                accept={row.rightType === 'image' ? 'image/*' : 'audio/*'}
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  e.target.value = '';
-                                  if (f) void handleUploadCardMedia(idx, 'right', f);
-                                }}
-                              />
-                            </label>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Left side */}
-                    <div className="space-y-1.5 bg-white p-2.5 rounded-lg border border-slate-200">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold text-slate-500">اليسار (المطابق)</span>
-                        <select
-                          value={row.leftType}
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={row.rightImageUrl}
                           onChange={(e) =>
                             setPairs((prev) =>
                               prev.map((r, i) =>
-                                i === idx ? { ...r, leftType: e.target.value as MatchingCardType } : r
+                                i === idx ? { ...r, rightImageUrl: e.target.value } : r
                               )
                             )
                           }
-                          className="text-[10px] border border-slate-200 rounded px-1.5 py-0.5"
-                        >
-                          <option value="text">نص</option>
-                          <option value="image">صورة</option>
-                          <option value="audio">صوت</option>
-                        </select>
+                          placeholder="رابط الصورة (اختياري)"
+                          className="flex-1 px-2 py-1 rounded border border-slate-200 text-[11px]"
+                        />
+                        {onUploadMedia && (
+                          <label className="px-2 py-1 rounded bg-slate-50 border border-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer shrink-0 inline-flex items-center gap-0.5 hover:bg-slate-100">
+                            <Upload className="w-3 h-3" />
+                            <span>{uploadingKey === `${idx}-right-img` ? '...' : 'صورة'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (f) void handleUploadCardImage(idx, 'right', f);
+                              }}
+                            />
+                          </label>
+                        )}
                       </div>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={row.rightAudioUrl}
+                        onChange={(e) =>
+                          setPairs((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, rightAudioUrl: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="رابط الصوت (اختياري)"
+                        className="w-full px-2 py-1 rounded border border-slate-200 text-[11px]"
+                      />
+                      <QuickAudioAction
+                        adminToken={adminToken}
+                        textToRead={row.rightText}
+                        lang="ar"
+                        audioUrl={row.rightAudioUrl}
+                        filePrefix={`match_r_${idx + 1}`}
+                        onAudioSaved={(url) =>
+                          setPairs((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, rightAudioUrl: url } : r))
+                          )
+                        }
+                        compact
+                      />
+                    </div>
+
+                    {/* Left side */}
+                    <div className="space-y-2 bg-white p-2.5 rounded-lg border border-slate-200">
+                      <span className="block text-[10px] font-bold text-slate-600">اليسار (المطابق)</span>
                       <input
                         type="text"
                         value={row.leftText}
@@ -600,43 +689,68 @@ export default function MatchingAdminTab({
                             prev.map((r, i) => (i === idx ? { ...r, leftText: e.target.value } : r))
                           )
                         }
-                        placeholder={row.leftType === 'text' ? 'الكلمة اليسرى' : 'النص المخفي للمطابقة الصوتية'}
+                        placeholder="النص / الكلمة (أو النص المخفي للصوت)"
                         className="w-full px-2 py-1.5 rounded border border-slate-200 text-xs"
                       />
-                      {row.leftType !== 'text' && (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            dir="ltr"
-                            value={row.leftMediaUrl}
-                            onChange={(e) =>
-                              setPairs((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, leftMediaUrl: e.target.value } : r
-                                )
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={row.leftImageUrl}
+                          onChange={(e) =>
+                            setPairs((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, leftImageUrl: e.target.value } : r
                               )
-                            }
-                            placeholder="رابط الملف أو ارفعه"
-                            className="flex-1 px-2 py-1 rounded border border-slate-200 text-[11px]"
-                          />
-                          {onUploadMedia && (
-                            <label className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold cursor-pointer shrink-0 inline-flex items-center gap-0.5">
-                              <Upload className="w-3 h-3" />
-                              <span>{uploadingKey === `${idx}-left` ? '...' : 'رفع'}</span>
-                              <input
-                                type="file"
-                                accept={row.leftType === 'image' ? 'image/*' : 'audio/*'}
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  e.target.value = '';
-                                  if (f) void handleUploadCardMedia(idx, 'left', f);
-                                }}
-                              />
-                            </label>
-                          )}
-                        </div>
-                      )}
+                            )
+                          }
+                          placeholder="رابط الصورة (اختياري)"
+                          className="flex-1 px-2 py-1 rounded border border-slate-200 text-[11px]"
+                        />
+                        {onUploadMedia && (
+                          <label className="px-2 py-1 rounded bg-slate-50 border border-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer shrink-0 inline-flex items-center gap-0.5 hover:bg-slate-100">
+                            <Upload className="w-3 h-3" />
+                            <span>{uploadingKey === `${idx}-left-img` ? '...' : 'صورة'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (f) void handleUploadCardImage(idx, 'left', f);
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={row.leftAudioUrl}
+                        onChange={(e) =>
+                          setPairs((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, leftAudioUrl: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="رابط الصوت (اختياري)"
+                        className="w-full px-2 py-1 rounded border border-slate-200 text-[11px]"
+                      />
+                      <QuickAudioAction
+                        adminToken={adminToken}
+                        textToRead={row.leftText}
+                        lang="ar"
+                        audioUrl={row.leftAudioUrl}
+                        filePrefix={`match_l_${idx + 1}`}
+                        onAudioSaved={(url) =>
+                          setPairs((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, leftAudioUrl: url } : r))
+                          )
+                        }
+                        compact
+                      />
                     </div>
                   </div>
                 </div>

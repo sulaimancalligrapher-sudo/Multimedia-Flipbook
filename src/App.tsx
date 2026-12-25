@@ -19,6 +19,7 @@ import LibraryView from './components/LibraryView';
 import ResilientImage from './components/ResilientImage';
 import SocialFooter from './components/SocialFooter';
 import SubscriberLoginView from './components/SubscriberLoginView';
+import { resolvePlayableAudioUrl } from './utils/audioStudio';
 
 const StandaloneMarkingPage = lazy(() => import('./components/StandaloneMarkingPage'));
 const PortalPublicPage = lazy(() => import('./components/PortalPublicPage'));
@@ -270,14 +271,62 @@ export default function App() {
 
   const modalHistoryPushedRef = useRef<boolean>(false);
   const autoOpenedDeepLinkRef = useRef<string | null>(null);
+  const quickAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingHotspotId, setPlayingHotspotId] = useState<string | null>(null);
+  const [publicTrialCheckedFor, setPublicTrialCheckedFor] = useState<string | null>(null);
+
+  const stopQuickAudio = useCallback(() => {
+    if (quickAudioRef.current) {
+      try {
+        quickAudioRef.current.pause();
+        quickAudioRef.current.currentTime = 0;
+      } catch {}
+      quickAudioRef.current = null;
+    }
+    if (typeof document !== 'undefined') {
+      delete document.body.dataset.playingHotspotId;
+    }
+    setPlayingHotspotId(null);
+  }, []);
 
   const openHotspotModal = useCallback((spot: HotspotItem) => {
+    // Instant inline audio playback without opening any modal window
+    if (spot.kind === 'quick_audio') {
+      if (playingHotspotId === spot.id) {
+        stopQuickAudio();
+        return;
+      }
+      stopQuickAudio();
+      const lang = getActiveUiLang(subscriber?.preferredLang);
+      const rawUrl =
+        (lang === 'en' && spot.audioUrlEn?.trim()) ||
+        (lang === 'th' && spot.audioUrlTh?.trim()) ||
+        spot.audioUrl?.trim() ||
+        '';
+      const readText = (spot.autoReadText || spot.description || spot.title || '').trim();
+      const src = rawUrl
+        ? resolvePlayableAudioUrl(rawUrl)
+        : readText
+          ? `/api/tts-stream?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(readText)}`
+          : '';
+      if (!src) return;
+      const el = new Audio(src);
+      quickAudioRef.current = el;
+      if (typeof document !== 'undefined') {
+        document.body.dataset.playingHotspotId = spot.id;
+      }
+      setPlayingHotspotId(spot.id);
+      el.onended = () => stopQuickAudio();
+      el.onerror = () => stopQuickAudio();
+      void el.play().catch(() => stopQuickAudio());
+      return;
+    }
     setActiveHotspot(spot);
     if (!modalHistoryPushedRef.current) {
       window.history.pushState({ ...(window.history.state || {}), flipbookModal: 'hotspot', hotspotId: spot.id }, '');
       modalHistoryPushedRef.current = true;
     }
-  }, []);
+  }, [playingHotspotId, stopQuickAudio, subscriber?.preferredLang]);
 
   const closeHotspotModal = useCallback(() => {
     if (modalHistoryPushedRef.current) {
@@ -655,6 +704,28 @@ export default function App() {
       const isAuthorized = Boolean(subscriberToken || adminToken);
 
       if (!isAuthorized) {
+        if (route.view === 'reader' && route.bookId) {
+          if (route.bookId === 'sample-arabic-calligraphy-book') {
+            if (
+              config?.id !== 'sample-arabic-calligraphy-book' &&
+              loadingBookIdRef.current !== 'sample-arabic-calligraphy-book'
+            ) {
+              await loadSampleBook();
+            }
+            return;
+          }
+          const meta = await fetchBookMetaFromSheets().catch(() => bookMetaMap);
+          if (!active) return;
+          setBookMetaMap(meta);
+          setPublicTrialCheckedFor(route.bookId);
+          if (meta[route.bookId]?.isPublicTrial) {
+            if (config?.id !== route.bookId && loadingBookIdRef.current !== route.bookId) {
+              await loadRemoteBookFromSheets(route.bookId, route.page);
+            } else if (route.page && route.page >= 1 && numPages > 0) {
+              setCurrentPage(Math.min(route.page, numPages));
+            }
+          }
+        }
         return;
       }
 
@@ -796,7 +867,14 @@ export default function App() {
 
   // Lazy render current spread pages when in reader view
   const isAuthenticated = Boolean((subscriber && subscriberToken) || adminToken);
-  const showingBookReader = route.view === 'reader' && Boolean(route.bookId) && isAuthenticated;
+  const isPublicTrialBook = Boolean(
+    route.view === 'reader' &&
+      route.bookId &&
+      (route.bookId === 'sample-arabic-calligraphy-book' || bookMetaMap[route.bookId]?.isPublicTrial)
+  );
+  const isGuestTrialReader = !isAuthenticated && isPublicTrialBook;
+  const showingBookReader =
+    route.view === 'reader' && Boolean(route.bookId) && (isAuthenticated || isPublicTrialBook);
 
   useEffect(() => {
     if (!pdfDoc || numPages === 0 || !showingBookReader) return;
@@ -970,7 +1048,21 @@ export default function App() {
   // Unauthenticated visitors:
   // - ?page=login or direct /read?book=... opens SubscriberLoginView
   // - Default "/" opens PublicPortalView FIRST (no login required), then Login enters Home + Library!
-  if (!isAuthenticated) {
+  if (!isAuthenticated && !isGuestTrialReader) {
+    if (
+      route.view === 'reader' &&
+      route.bookId &&
+      publicTrialCheckedFor !== route.bookId
+    ) {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600"
+        >
+          جارٍ التحقق من صلاحية فتح الكتاب...
+        </div>
+      );
+    }
     if (route.view === 'login' || route.view === 'reader' || window.location.pathname.toLowerCase().startsWith('/library')) {
       return (
         <>
@@ -1202,11 +1294,24 @@ export default function App() {
                 >
                   {config?.title || 'الكتاب التفاعلي'}
                 </h1>
-                {subscriber && (
+                {subscriber ? (
                   <p className="hidden md:block text-[11px] text-slate-500 truncate -mt-0.5">
                     {subscriber.name}
                   </p>
-                )}
+                ) : isGuestTrialReader ? (
+                  <div className="flex items-center gap-2 -mt-0.5">
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800">
+                      نسخة تجريبية مجانية
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/?page=login')}
+                      className="text-[10px] font-bold text-sky-700 hover:text-sky-900 underline cursor-pointer"
+                    >
+                      سجّل لحفظ تقدمك
+                    </button>
+                  </div>
+                ) : null}
               </div>
             </div>
 

@@ -31,6 +31,10 @@ export function setCatchAuthContext(ctx: CatchAuthContext) {
   catchAuth = { ...catchAuth, ...ctx };
 }
 
+export function getCatchAdminToken(): string {
+  return String(catchAuth.adminToken || '');
+}
+
 export function extractPercentageFromMatchingText(
   text?: string | number | null,
   fallbackPct?: number

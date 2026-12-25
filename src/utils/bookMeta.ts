@@ -21,6 +21,7 @@ export interface BookEditionMeta {
 export interface BookMetaEntry {
   category?: string;
   primaryLang?: BookLangFilter;
+  isPublicTrial?: boolean;
   editions?: {
     en?: BookEditionMeta;
     th?: BookEditionMeta;
@@ -68,6 +69,7 @@ export function normalizeBookMetaMap(raw?: unknown): BookMetaMap {
     out[bookId] = {
       category: String(o.category || '').trim(),
       primaryLang,
+      isPublicTrial: Boolean(o.isPublicTrial),
       editions: en || th ? { en, th } : undefined,
     };
   }

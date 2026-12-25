@@ -5,6 +5,7 @@ export type HotspotKind =
   | 'image'
   | 'video'
   | 'audio'
+  | 'quick_audio'
   | 'model3d'
   | 'exercise'
   | 'interactive_video'
@@ -75,6 +76,9 @@ export interface HotspotItem {
   writingSubjectId?: string;
   writingLessonNumber?: number;
   audioUrl?: string;
+  audioUrlEn?: string;
+  audioUrlTh?: string;
+  autoReadText?: string;
   model3dUrl?: string;
   exercise?: SpokeExerciseLink;
 }
@@ -641,6 +645,9 @@ export interface WritingLessonStep {
   endX: number;   // Normalized [0, 1]
   endY: number;   // Normalized [0, 1]
   audioHint?: string;
+  audioUrl?: string;
+  audioUrlEn?: string;
+  audioUrlTh?: string;
 }
 
 export interface WritingLesson {

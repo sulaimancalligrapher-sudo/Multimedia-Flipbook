@@ -26,6 +26,7 @@ import {
   saveVideoUiTextsToSheets,
   type VideoUiTextsMap,
 } from '../utils/videoUiTexts';
+import QuickAudioAction from './QuickAudioAction';
 
 interface VideoLessonTranslationsPanelProps {
   adminToken: string;
@@ -745,6 +746,14 @@ export default function VideoLessonTranslationsPanel({
               onChange={(e) => updateLocaleField('explainSound', e.target.value)}
               placeholder="https://.../explain-audio.mp3"
               className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+            />
+            <QuickAudioAction
+              adminToken={adminToken}
+              textToRead={locData.instruction || locData.title || ''}
+              lang={locale}
+              audioUrl={locData.explainSound || ''}
+              filePrefix={`vid_${draft.id}_explain`}
+              onAudioSaved={(url) => updateLocaleField('explainSound', url)}
             />
           </div>
         </div>

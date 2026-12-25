@@ -54,9 +54,44 @@ function splitTextForTtsStream(text: string, maxLen = 170): string[] {
   return chunks;
 }
 
+type TtsLang = 'ar' | 'en' | 'th';
+
+function normalizeTtsLang(raw: unknown): TtsLang {
+  const s = String(raw || 'ar').trim().toLowerCase();
+  if (s === 'en' || s.startsWith('en-')) return 'en';
+  if (s === 'th' || s.startsWith('th-')) return 'th';
+  return 'ar';
+}
+
+const TTS_LANG_CONFIG: Record<
+  TtsLang,
+  { bcp47: string; tl: string; style: string; normalPrompt: string; slowPrompt: string }
+> = {
+  ar: {
+    bcp47: 'ar-SA',
+    tl: 'ar',
+    style: 'Clear, articulate classical Arabic teacher',
+    normalPrompt: 'انطق باللغة العربية الفصحى الواضحة مع إبراز مخارج الحروف والتشكيل.',
+    slowPrompt: 'انطق ببطء شديد وبوضوح فائق لكل حركة وسكون ومد لتعليم المبتدئين.',
+  },
+  en: {
+    bcp47: 'en-US',
+    tl: 'en',
+    style: 'Clear, friendly, articulate English teacher',
+    normalPrompt: 'Read this text clearly and naturally in English for language learners.',
+    slowPrompt: 'Read this text very slowly and clearly in English for beginners.',
+  },
+  th: {
+    bcp47: 'th-TH',
+    tl: 'th',
+    style: 'Clear, friendly, articulate Thai teacher',
+    normalPrompt: 'อ่านข้อความนี้เป็นภาษาไทยอย่างชัดเจนและเป็นธรรมชาติสำหรับผู้เรียน',
+    slowPrompt: 'อ่านข้อความนี้ช้าๆ และชัดเจนมากเป็นภาษาไทยสำหรับผู้เริ่มต้น',
+  },
+};
+
 /**
- * High-fidelity Arabic TTS via Gemini Studio Voice (gemini-3.8-flash-lite-tts, voice: Kore)
- * Ported from spoke-2 using dedicated v1beta Interactions API client.
+ * High-fidelity multi-language TTS (AR/EN/TH) via Gemini Studio Voice (gemini-3.8-flash-lite-tts, voice: Kore)
  */
 export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void> {
   if ((req.method || 'POST').toUpperCase() === 'OPTIONS') {
@@ -71,6 +106,8 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
   const body = await readJsonBody(req);
   const text = String(body.text || '').trim();
   const slow = Boolean(body.slow);
+  const lang = normalizeTtsLang(body.lang);
+  const langCfg = TTS_LANG_CONFIG[lang];
 
   if (!text) {
     res.status(400).json({ success: false, error: 'Text is required' });
@@ -99,9 +136,7 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
   }
 
   try {
-    const speedInstruction = slow
-      ? 'انطق ببطء شديد وبوضوح فائق لكل حركة وسكون ومد لتعليم المبتدئين.'
-      : 'انطق باللغة العربية الفصحى الواضحة مع إبراز مخارج الحروف والتشكيل.';
+    const speedInstruction = slow ? langCfg.slowPrompt : langCfg.normalPrompt;
 
     const interaction = await audioAi.interactions.create({
       model: TTS_MODEL,
@@ -112,7 +147,7 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
           annotations: [
             {
               type: 'speech_metadata',
-              style: 'Clear, articulate classical Arabic teacher',
+              style: langCfg.style,
             },
           ],
         },
@@ -121,7 +156,7 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
       generation_config: {
         speech_config: [
           {
-            language: 'ar-SA',
+            language: langCfg.bcp47,
             voice: 'Kore',
           },
         ],
@@ -156,6 +191,7 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
 
     res.status(200).json({
       success: true,
+      lang,
       audioBase64: audio.data,
       mimeType: audio.mime_type || 'audio/wav',
     });
@@ -178,9 +214,8 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
 }
 
 /**
- * Universal Arabic Audio Stream endpoint (exact spoke-2 fallback engine).
+ * Universal Multi-Language Audio Stream endpoint (AR / EN / TH).
  * Proxies Google Translate TTS server-side without CORS or Referer blocks.
- * Works on every browser/device even when Arabic Web Speech voices are missing.
  */
 export async function handleTtsStream(req: ApiRequest, res: ApiResponse): Promise<void> {
   if ((req.method || 'GET').toUpperCase() === 'OPTIONS') {
@@ -194,6 +229,9 @@ export async function handleTtsStream(req: ApiRequest, res: ApiResponse): Promis
     return;
   }
 
+  const lang = normalizeTtsLang(getQueryParam(req, 'lang'));
+  const tl = TTS_LANG_CONFIG[lang].tl;
+
   const chunks = splitTextForTtsStream(rawText.slice(0, 600));
   if (chunks.length === 0) {
     res.status(400).send('Empty text parameter');
@@ -203,9 +241,9 @@ export async function handleTtsStream(req: ApiRequest, res: ApiResponse): Promis
   try {
     const buffers: Buffer[] = [];
     for (const part of chunks) {
-      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${encodeURIComponent(
-        part
-      )}`;
+      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(
+        tl
+      )}&client=tw-ob&q=${encodeURIComponent(part)}`;
       const upstream = await fetch(ttsUrl, {
         headers: {
           'User-Agent':
