@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -96,37 +96,47 @@ export default function VideoLessonsAdminTab({
   const [draft, setDraft] = useState<VideoLesson>(createEmptyLesson);
   const [editingCorrection, setEditingCorrection] = useState<VideoCorrectionEntry | null>(null);
 
+  const onNoticeRef = useRef(onNotice);
+  const onLessonsUpdatedRef = useRef(onLessonsUpdated);
+  const onSessionExpiredRef = useRef(onSessionExpired);
+
+  useEffect(() => {
+    onNoticeRef.current = onNotice;
+    onLessonsUpdatedRef.current = onLessonsUpdated;
+    onSessionExpiredRef.current = onSessionExpired;
+  }, [onNotice, onLessonsUpdated, onSessionExpired]);
+
   const loadLessons = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetchVideoLessons();
       if (!res.success && res.error) {
-        onNotice('error', res.error);
+        onNoticeRef.current('error', res.error);
       }
       setLessons(res.lessons);
-      onLessonsUpdated(res.lessons);
+      onLessonsUpdatedRef.current(res.lessons);
     } finally {
       setLoading(false);
     }
-  }, [onLessonsUpdated, onNotice]);
+  }, []);
 
   const loadSubmissions = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetchVideoSubmissionsAdmin(adminToken);
       if (res.reauthRequired) {
-        onSessionExpired(res.error);
+        onSessionExpiredRef.current(res.error);
         return;
       }
       if (!res.success) {
-        onNotice('error', res.error || 'تعذر جلب إجابات الطلاب.');
+        onNoticeRef.current('error', res.error || 'تعذر جلب إجابات الطلاب.');
         return;
       }
       setSubmissions(res.submissions);
     } finally {
       setLoading(false);
     }
-  }, [adminToken, onNotice, onSessionExpired]);
+  }, [adminToken]);
 
   useEffect(() => {
     void loadLessons();

@@ -14,6 +14,7 @@ const STORAGE_KEY_HOME_LAYOUT = 'flipbook_home_layout_config_v1';
 export const NAVBAR_CONTROLS_BLOCK_ID = '__system_navbar_controls__';
 export const HOME_UI_TEXTS_BLOCK_ID = '__system_home_ui_texts__';
 export const HOME_LAYOUT_CONFIG_BLOCK_ID = '__system_home_layout__';
+export const VIDEO_UI_TEXTS_BLOCK_ID = '__system_video_ui_texts__';
 
 export type HomeSectionId = 'welcome' | 'content' | 'library';
 export type LibraryGroupId = 'program' | 'students' | 'general';
@@ -219,6 +220,7 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
         (b.id === NAVBAR_CONTROLS_BLOCK_ID ||
           b.id === HOME_UI_TEXTS_BLOCK_ID ||
           b.id === HOME_LAYOUT_CONFIG_BLOCK_ID ||
+          b.id === VIDEO_UI_TEXTS_BLOCK_ID ||
           b.title ||
           b.body ||
           b.mediaUrl ||
@@ -230,7 +232,8 @@ export function normalizeHomeContentBlocks(rawList: any[]): HomeContentBlock[] {
       const isSystem =
         bid === NAVBAR_CONTROLS_BLOCK_ID ||
         bid === HOME_UI_TEXTS_BLOCK_ID ||
-        bid === HOME_LAYOUT_CONFIG_BLOCK_ID;
+        bid === HOME_LAYOUT_CONFIG_BLOCK_ID ||
+        bid === VIDEO_UI_TEXTS_BLOCK_ID;
       const rawType = String(b.type || 'announcement').trim().toLowerCase();
       const type: HomeBlockType =
         rawType === 'slideshow' || rawType === 'video' || rawType === 'link'
@@ -434,7 +437,8 @@ export function stripSystemHomeBlocks(blocks: HomeContentBlock[]): HomeContentBl
     (b) =>
       b.id !== NAVBAR_CONTROLS_BLOCK_ID &&
       b.id !== HOME_UI_TEXTS_BLOCK_ID &&
-      b.id !== HOME_LAYOUT_CONFIG_BLOCK_ID
+      b.id !== HOME_LAYOUT_CONFIG_BLOCK_ID &&
+      b.id !== VIDEO_UI_TEXTS_BLOCK_ID
   );
 }
 
@@ -462,6 +466,7 @@ export function mergeHomeNavbarControlsIntoBlocks(
   uiTexts?: HomeUiTextsMap
 ): HomeContentBlock[] {
   const existingLayout = blocks.find((b) => b.id === HOME_LAYOUT_CONFIG_BLOCK_ID);
+  const existingVideoUi = blocks.find((b) => b.id === VIDEO_UI_TEXTS_BLOCK_ID);
   const userBlocks = stripSystemHomeBlocks(blocks).map((b, idx) => ({ ...b, sortOrder: idx + 1 }));
   const sysBlock: HomeContentBlock = {
     id: NAVBAR_CONTROLS_BLOCK_ID,
@@ -493,7 +498,9 @@ export function mergeHomeNavbarControlsIntoBlocks(
     enabled: false,
     sortOrder: 10001,
   };
-  return [...userBlocks, sysBlock, uiTextsBlock, layoutBlock];
+  return existingVideoUi
+    ? [...userBlocks, sysBlock, uiTextsBlock, layoutBlock, existingVideoUi]
+    : [...userBlocks, sysBlock, uiTextsBlock, layoutBlock];
 }
 
 export function getLocalHomeContentBlocks(): HomeContentBlock[] {

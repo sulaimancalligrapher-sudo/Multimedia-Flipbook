@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Captions,
   Film,
+  Filter,
   Headphones,
   Languages,
   Loader2,
   Save,
   Sparkles,
+  Type,
   Upload,
 } from 'lucide-react';
 import type {
@@ -17,6 +19,13 @@ import type {
 } from '../types/flipbook';
 import { setPortalAuthContext } from '../portal/bridge/portalApi';
 import { translateSingleWithAI } from '../portal/bridge/translations';
+import {
+  VIDEO_UI_TEXT_METADATA,
+  fetchVideoUiTextsFromSheets,
+  getLocalVideoUiTexts,
+  saveVideoUiTextsToSheets,
+  type VideoUiTextsMap,
+} from '../utils/videoUiTexts';
 
 interface VideoLessonTranslationsPanelProps {
   adminToken: string;
@@ -47,6 +56,7 @@ export default function VideoLessonTranslationsPanel({
   onUploadMedia,
   onNotice,
 }: VideoLessonTranslationsPanelProps) {
+  const [panelMode, setPanelMode] = useState<'dynamic' | 'static'>('dynamic');
   const [selectedId, setSelectedId] = useState<string>(() => lessons[0]?.id || '');
   const [locale, setLocale] = useState<TargetLocale>('en');
   const [draft, setDraft] = useState<VideoLesson | null>(() => lessons[0] || null);
@@ -54,9 +64,27 @@ export default function VideoLessonTranslationsPanel({
   const [translating, setTranslating] = useState(false);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
 
+  // Static Player UI Texts state
+  const [uiTexts, setUiTexts] = useState<VideoUiTextsMap>(() => getLocalVideoUiTexts());
+  const [savingUi, setSavingUi] = useState(false);
+  const [translatingUi, setTranslatingUi] = useState(false);
+  const [showOnlyMissingUi, setShowOnlyMissingUi] = useState(false);
+
   useEffect(() => {
     setPortalAuthContext({ adminToken });
   }, [adminToken]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchVideoUiTextsFromSheets()
+      .then((loaded) => {
+        if (!cancelled) setUiTexts(loaded);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedId && lessons.length > 0) {
@@ -75,10 +103,279 @@ export default function VideoLessonTranslationsPanel({
     }
   }, [selectedId, lessons]);
 
+  const staticMissingCount = useMemo(() => {
+    return VIDEO_UI_TEXT_METADATA.filter((m) => {
+      const row = uiTexts[m.key];
+      return !row?.en?.trim() || !row?.th?.trim();
+    }).length;
+  }, [uiTexts]);
+
+  const dynamicMissingCount = useMemo(() => {
+    let count = 0;
+    for (const l of lessons) {
+      if (l.title.trim() && (!l.translations?.en?.title?.trim() || !l.translations?.th?.title?.trim())) {
+        count += 1;
+      }
+      if (
+        l.instruction?.trim() &&
+        (!l.translations?.en?.instruction?.trim() || !l.translations?.th?.instruction?.trim())
+      ) {
+        count += 1;
+      }
+      for (const q of [...l.questions, ...l.audioQuestions]) {
+        const hasEn = l.translations?.en?.questions?.[q.id]?.question?.trim() ||
+          l.translations?.en?.audioQuestions?.[q.id]?.question?.trim();
+        const hasTh = l.translations?.th?.questions?.[q.id]?.question?.trim() ||
+          l.translations?.th?.audioQuestions?.[q.id]?.question?.trim();
+        if (q.question.trim() && (!hasEn || !hasTh)) count += 1;
+      }
+    }
+    return count;
+  }, [lessons]);
+
+  const handleSaveStaticUi = async () => {
+    setSavingUi(true);
+    try {
+      const res = await saveVideoUiTextsToSheets(adminToken, uiTexts);
+      onNotice(res.success ? 'success' : 'error', res.message);
+    } finally {
+      setSavingUi(false);
+    }
+  };
+
+  const handleAutoTranslateStaticUi = async () => {
+    setPortalAuthContext({ adminToken });
+    const targets = VIDEO_UI_TEXT_METADATA.filter((m) => {
+      const row = uiTexts[m.key];
+      return Boolean(row?.ar?.trim()) && (!row?.en?.trim() || !row?.th?.trim());
+    });
+    if (targets.length === 0) {
+      onNotice('success', 'جميع النصوص الثابتة لمشغّل الفيديو مترجمة بالفعل.');
+      return;
+    }
+    setTranslatingUi(true);
+    try {
+      const next: VideoUiTextsMap = { ...uiTexts };
+      for (const meta of targets) {
+        const row = next[meta.key] || { ar: '', en: '', th: '' };
+        const tr = await translateSingleWithAI(row.ar, '/api/portal', 'ar');
+        next[meta.key] = {
+          ar: row.ar,
+          en: row.en?.trim() || tr.en || '',
+          th: row.th?.trim() || tr.th || '',
+        };
+      }
+      setUiTexts(next);
+      onNotice('success', `تمت ترجمة ${targets.length} نصاً. اضغط حفظ لتثبيت التعديلات.`);
+    } catch {
+      onNotice('error', 'تعذر إتمام الترجمة التلقائية. تأكد من صلاحية المشرف.');
+    } finally {
+      setTranslatingUi(false);
+    }
+  };
+
+  const renderModeSwitcher = () => (
+    <div className="bg-white rounded-2xl border border-slate-200 p-2 flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setPanelMode('dynamic')}
+        className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+          panelMode === 'dynamic'
+            ? 'bg-slate-900 text-white'
+            : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+        }`}
+      >
+        <Film className="w-3.5 h-3.5" />
+        <span>النصوص المتغيرة (الدروس والأسئلة والدبلجة)</span>
+        {dynamicMissingCount > 0 && (
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+              panelMode === 'dynamic'
+                ? 'bg-amber-400 text-slate-950'
+                : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            {dynamicMissingCount} ناقص
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={() => setPanelMode('static')}
+        className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+          panelMode === 'static'
+            ? 'bg-indigo-600 text-white'
+            : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+        }`}
+      >
+        <Type className="w-3.5 h-3.5" />
+        <span>النصوص الثابتة (واجهة المشغّل)</span>
+        {staticMissingCount > 0 && (
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+              panelMode === 'static'
+                ? 'bg-amber-300 text-slate-950'
+                : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            {staticMissingCount} ناقص
+          </span>
+        )}
+      </button>
+    </div>
+  );
+
+  if (panelMode === 'static') {
+    const visibleItems = VIDEO_UI_TEXT_METADATA.filter((m) => {
+      if (!showOnlyMissingUi) return true;
+      const row = uiTexts[m.key];
+      return !row?.en?.trim() || !row?.th?.trim();
+    });
+    const groups = Array.from(new Set(visibleItems.map((m) => m.group)));
+
+    return (
+      <div className="space-y-4">
+        {renderModeSwitcher()}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="space-y-0.5">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                <Type className="w-4 h-4 text-indigo-600" />
+                <span>ترجمة أزرار ونصوص مشغّل الفيديو الثابتة</span>
+              </h3>
+              <p className="text-xs text-slate-500">
+                تتغير هذه النصوص تلقائياً داخل مشغّل الفيديو حسب لغة المشترك (عربي / إنجليزي / تايلاندي) وتُحفظ داخل نفس إعدادات النظام بدون أوراق إضافية.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowOnlyMissingUi((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                  showOnlyMissingUi
+                    ? 'bg-amber-100 border-amber-300 text-amber-900'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>عرض غير المترجم فقط</span>
+              </button>
+              <button
+                type="button"
+                disabled={translatingUi}
+                onClick={() => void handleAutoTranslateStaticUi()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {translatingUi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>{translatingUi ? 'جاري الترجمة...' : 'ترجمة غير المترجم تلقائياً'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingUi}
+                onClick={() => void handleSaveStaticUi()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingUi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>{savingUi ? 'جاري الحفظ...' : 'حفظ ترجمات الواجهة'}</span>
+              </button>
+            </div>
+          </div>
+
+          {visibleItems.length === 0 ? (
+            <div className="py-10 text-center text-sm font-semibold text-emerald-700 bg-emerald-50 rounded-xl border border-emerald-200">
+              ممتاز! جميع النصوص الثابتة لمشغّل الفيديو مترجمة إلى الإنجليزية والتايلاندية.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {groups.map((grp) => (
+                <div key={grp} className="space-y-2.5">
+                  <h4 className="text-xs font-extrabold text-slate-800 border-b border-slate-100 pb-1.5">
+                    {grp}
+                  </h4>
+                  <div className="space-y-2.5">
+                    {visibleItems
+                      .filter((m) => m.group === grp)
+                      .map((meta) => {
+                        const row = uiTexts[meta.key] || { ar: '', en: '', th: '' };
+                        const missing = !row.en.trim() || !row.th.trim();
+                        return (
+                          <div
+                            key={meta.key}
+                            className={`p-3 rounded-xl border space-y-2 ${
+                              missing
+                                ? 'bg-amber-50/60 border-amber-200'
+                                : 'bg-slate-50/70 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-bold text-slate-800">{meta.labelAr}</span>
+                              {missing && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
+                                  بحاجة لترجمة
+                                </span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                dir="rtl"
+                                value={row.ar}
+                                onChange={(e) =>
+                                  setUiTexts((prev) => ({
+                                    ...prev,
+                                    [meta.key]: { ...row, ar: e.target.value },
+                                  }))
+                                }
+                                placeholder="العربية"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                              />
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={row.en}
+                                onChange={(e) =>
+                                  setUiTexts((prev) => ({
+                                    ...prev,
+                                    [meta.key]: { ...row, en: e.target.value },
+                                  }))
+                                }
+                                placeholder="English"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                              />
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={row.th}
+                                onChange={(e) =>
+                                  setUiTexts((prev) => ({
+                                    ...prev,
+                                    [meta.key]: { ...row, th: e.target.value },
+                                  }))
+                                }
+                                placeholder="ไทย (Thai)"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (lessons.length === 0 || !draft) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-        أضف درس فيديو تفاعلي أولاً من تبويب «دروس الفيديو والأسئلة» لتتمكن من ترجمته أو إضافة روابط دبلجة وترجمة له.
+      <div className="space-y-4">
+        {renderModeSwitcher()}
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+          أضف درس فيديو تفاعلي أولاً من تبويب «دروس الفيديو والأسئلة» لتتمكن من ترجمته أو إضافة روابط دبلجة وترجمة له.
+        </div>
       </div>
     );
   }
@@ -296,7 +593,9 @@ export default function VideoLessonTranslationsPanel({
   };
 
   return (
-    <form onSubmit={handleSave} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
+    <div className="space-y-4">
+      {renderModeSwitcher()}
+      <form onSubmit={handleSave} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
       {/* Header & Lesson Selector */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-4">
         <div className="space-y-0.5">
@@ -510,6 +809,7 @@ export default function VideoLessonTranslationsPanel({
       {/* Question Translations */}
       {renderQuestionsSection('questions', 'ترجمة أسئلة التوقف في الفيديو')}
       {renderQuestionsSection('audioQuestions', 'ترجمة أسئلة الشرح الصوتي')}
-    </form>
+      </form>
+    </div>
   );
 }
