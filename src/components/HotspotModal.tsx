@@ -33,7 +33,15 @@ import type {
   WritingLessonSubject,
 } from '../types/flipbook';
 import { evaluateHotspotScheduleAccess } from '../utils/courseSchedule';
-import { getActiveUiLang, type ExerciseLang } from '../utils/exerciseTranslations';
+import {
+  fetchExerciseTrFromSheets,
+  getActiveUiLang,
+  getExDynamicText,
+  getExStaticText,
+  getExerciseTrLocal,
+  type ExerciseLang,
+  type ExerciseTranslationsData,
+} from '../utils/exerciseTranslations';
 import { resolveAudioUrl, resolveModel3dSource, resolveVideoSource } from '../utils/mediaLinks';
 import Model3DViewer, {
   type Model3DLoadingState,
@@ -115,9 +123,22 @@ export default function HotspotModal({
   });
   const [adminTestSave, setAdminTestSave] = useState(false);
   const [adminPreviewLang, setAdminPreviewLang] = useState<ExerciseLang>('ar');
+  const [hotspotTr, setHotspotTr] = useState<ExerciseTranslationsData>(() =>
+    getExerciseTrLocal('hotspots')
+  );
 
   useEffect(() => {
     setAdminPreviewLang('ar');
+  }, [hotspot?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchExerciseTrFromSheets('hotspots').then((loaded) => {
+      if (!cancelled) setHotspotTr(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [hotspot?.id]);
 
   const canToggleAdminTest = Boolean(adminToken && !subscriberToken);
@@ -125,8 +146,28 @@ export default function HotspotModal({
     ? adminPreviewLang
     : getActiveUiLang(subscriber?.preferredLang);
   const isRtlModal = effectiveModalLang === 'ar';
-  const closeAriaLabel =
-    effectiveModalLang === 'en' ? 'Close' : effectiveModalLang === 'th' ? 'ปิด' : 'إغلاق';
+  const ht = (key: string) => getExStaticText(hotspotTr, 'hotspots', key, effectiveModalLang);
+  const hsTitle = hotspot
+    ? getExDynamicText(hotspotTr, `hs_${hotspot.id}_title`, hotspot.title, effectiveModalLang)
+    : '';
+  const hsDesc =
+    hotspot && hotspot.description
+      ? getExDynamicText(hotspotTr, `hs_${hotspot.id}_desc`, hotspot.description, effectiveModalLang)
+      : '';
+  const hsImgCaption = (idx: number, raw?: string) =>
+    hotspot && raw
+      ? getExDynamicText(hotspotTr, `hs_${hotspot.id}_img_${idx}`, raw, effectiveModalLang)
+      : '';
+  const hsExerciseLabel =
+    hotspot?.exercise?.label
+      ? getExDynamicText(
+          hotspotTr,
+          `hs_${hotspot.id}_ex_label`,
+          hotspot.exercise.label,
+          effectiveModalLang
+        )
+      : '';
+  const closeAriaLabel = ht('close_btn');
   const loadingText = (ar: string, en: string, th: string) =>
     effectiveModalLang === 'en' ? en : effectiveModalLang === 'th' ? th : ar;
 
@@ -432,7 +473,7 @@ export default function HotspotModal({
     if (!access.allowed) {
       return (
         <div
-          dir="rtl"
+          dir={isRtlModal ? 'rtl' : 'ltr'}
           role="dialog"
           aria-modal="true"
           aria-labelledby="hotspot-modal-title"
@@ -448,12 +489,12 @@ export default function HotspotModal({
                 id="hotspot-modal-title"
                 className="text-sm sm:text-base font-bold text-slate-900 truncate"
               >
-                {hotspot.title}
+                {hsTitle}
               </h2>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="إغلاق"
+                aria-label={closeAriaLabel}
                 className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
@@ -466,8 +507,8 @@ export default function HotspotModal({
               <div className="space-y-2">
                 <h3 className="text-base font-bold text-slate-900">
                   {access.reason === 'archived'
-                    ? 'انتهت فترة هذا البرنامج'
-                    : 'سيظهر هذا الدرس في اليوم المحدد حسب برنامجك'}
+                    ? loadingText('انتهت فترة هذا البرنامج', 'This program has ended', 'ช่วงเวลาของหลักสูตรนี้สิ้นสุดแล้ว')
+                    : ht('schedule_locked_title')}
                 </h3>
                 {access.openDateLabel && access.reason === 'future' && (
                   <p className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold">
@@ -939,7 +980,7 @@ export default function HotspotModal({
     return (
       <>
         <div
-          dir="rtl"
+          dir={isRtlModal ? 'rtl' : 'ltr'}
           role="dialog"
           aria-modal="true"
           aria-labelledby="hotspot-modal-title"
@@ -955,7 +996,7 @@ export default function HotspotModal({
                 id="hotspot-modal-title"
                 className="text-sm sm:text-base font-bold text-slate-900 truncate"
               >
-                {hotspot.title}
+                {hsTitle}
               </h2>
             </div>
 
@@ -963,7 +1004,7 @@ export default function HotspotModal({
               <button
                 type="button"
                 onClick={() => setTransparent3d((v) => !v)}
-                title={transparent3d ? 'تحويل إلى خلفية صلبة' : 'تحويل إلى عرض شفاف فوق الكتاب'}
+                title={transparent3d ? ht('solid_label') : ht('transparent_label')}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 {transparent3d ? (
@@ -972,15 +1013,15 @@ export default function HotspotModal({
                   <Eye className="w-3.5 h-3.5 text-sky-600" />
                 )}
                 <span className="hidden sm:inline">
-                  {transparent3d ? 'شفاف' : 'صلب'}
+                  {transparent3d ? ht('transparent_label') : ht('solid_label')}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setAutoRotate3d((v) => !v)}
-                title="دوران تلقائي"
-                aria-label="دوران تلقائي"
+                title={ht('auto_rotate')}
+                aria-label={ht('auto_rotate')}
                 className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border text-xs cursor-pointer ${
                   autoRotate3d
                     ? 'bg-sky-600 text-white border-sky-600'
@@ -993,8 +1034,8 @@ export default function HotspotModal({
               <button
                 type="button"
                 onClick={() => modelViewerRef.current?.resetView()}
-                title="إعادة ضبط الزاوية"
-                aria-label="إعادة ضبط الزاوية"
+                title={ht('reset_view')}
+                aria-label={ht('reset_view')}
                 className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -1003,7 +1044,7 @@ export default function HotspotModal({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="إغلاق"
+                aria-label={closeAriaLabel}
                 className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1011,12 +1052,14 @@ export default function HotspotModal({
             </div>
           </div>
 
+          {renderAdminTestBar()}
+
           {/* Unboxed Full-Viewport 3D Canvas */}
           <div className="relative flex-1 min-h-0">
             <Model3DViewer
               ref={modelViewerRef}
               src={resolvedModel3d.src}
-              title={hotspot.title}
+              title={hsTitle}
               transparent={transparent3d}
               frameless
               hideInternalToolbar
@@ -1037,7 +1080,7 @@ export default function HotspotModal({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 underline"
                     >
-                      <span>فتح الملف في نافذة جديدة</span>
+                      <span>{ht('open_new_tab')}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
@@ -1047,7 +1090,7 @@ export default function HotspotModal({
 
             {!modelState.loading && !modelState.error && (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-xl bg-slate-900/75 text-white text-[11px] font-medium whitespace-nowrap">
-                اسحب للتدوير · قرّب بالإصبعين
+                {ht('drag_hint')}
               </div>
             )}
           </div>
@@ -1070,35 +1113,37 @@ export default function HotspotModal({
         <div
           className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto overscroll-contain rounded-2xl bg-white border border-slate-200 shadow-2xl"
           onClick={(e) => e.stopPropagation()}
-          dir="rtl"
+          dir={isRtlModal ? 'rtl' : 'ltr'}
         >
           <div className="sticky top-0 z-10 flex items-center justify-between gap-4 px-6 py-4 bg-white border-b border-slate-200">
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span className="font-mono tabular-nums">صفحة {hotspot.pageNumber}</span>
+                <span className="font-mono tabular-nums">{ht('page_label')} {hotspot.pageNumber}</span>
                 <span aria-hidden="true">·</span>
-                <span>بطاقة تفاعلية</span>
+                <span>{ht('card_badge')}</span>
               </div>
               <h2
                 id="hotspot-modal-title"
                 className="text-lg sm:text-xl font-bold text-slate-900 truncate mt-0.5"
               >
-                {hotspot.title}
+                {hsTitle}
               </h2>
             </div>
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={closeAriaLabel}
               className="w-10 h-10 inline-flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
+          {renderAdminTestBar()}
+
           <div className="p-6 space-y-6">
-            {hotspot.description && (
-              <p className="text-[15px] leading-relaxed text-slate-700">{hotspot.description}</p>
+            {hsDesc && (
+              <p className="text-[15px] leading-relaxed text-slate-700">{hsDesc}</p>
             )}
 
             {images.length > 0 && activeImg && (
@@ -1106,7 +1151,7 @@ export default function HotspotModal({
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                     <ImageIcon className="w-4 h-4 text-sky-600" />
-                    <span>الصور التوضيحية ({images.length})</span>
+                    <span>{ht('images_heading')} ({images.length})</span>
                   </h3>
                   {workingImageUrls[selectedImageIdx] && (
                     <button
@@ -1115,7 +1160,7 @@ export default function HotspotModal({
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
                     >
                       <Maximize2 className="w-3.5 h-3.5" />
-                      <span>تكبير ملء الشاشة</span>
+                      <span>{ht('zoom_fullscreen')}</span>
                     </button>
                   )}
                 </div>
@@ -1124,7 +1169,7 @@ export default function HotspotModal({
                   <ResilientImage
                     key={`${selectedImageIdx}-${activeImg.url}`}
                     src={activeImg.url}
-                    alt={activeImg.caption || hotspot.title}
+                    alt={hsImgCaption(selectedImageIdx, activeImg.caption) || hsTitle}
                     onLoadedSrc={(workingSrc) => {
                       setWorkingImageUrls((prev) => ({ ...prev, [selectedImageIdx]: workingSrc }));
                       setMediaPending(false);
@@ -1138,7 +1183,7 @@ export default function HotspotModal({
                   />
                   {activeImg.caption && (
                     <div className="px-4 py-2.5 bg-white border-t border-slate-200 text-xs text-slate-600">
-                      {activeImg.caption}
+                      {hsImgCaption(selectedImageIdx, activeImg.caption)}
                     </div>
                   )}
                 </div>
@@ -1158,7 +1203,7 @@ export default function HotspotModal({
                       >
                         <ResilientImage
                           src={img.url}
-                          alt={img.caption || `صورة ${idx + 1}`}
+                          alt={hsImgCaption(idx, img.caption) || `${idx + 1}`}
                           compactFallback
                           className="w-full h-full object-cover"
                         />
@@ -1174,7 +1219,7 @@ export default function HotspotModal({
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                     <Play className="w-4 h-4 text-sky-600" />
-                    <span>فيديو الشرح</span>
+                    <span>{ht('video_heading')}</span>
                   </h3>
                   {resolvedVideo.provider === 'drive' && hotspot.videoUrl && (
                     <a
@@ -1183,7 +1228,7 @@ export default function HotspotModal({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-900"
                     >
-                      <span>فتح في نافذة جديدة</span>
+                      <span>{ht('open_new_tab')}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
@@ -1192,7 +1237,7 @@ export default function HotspotModal({
                   {resolvedVideo.mode === 'iframe' ? (
                     <iframe
                       src={resolvedVideo.src}
-                      title={hotspot.title}
+                      title={hsTitle}
                       onLoad={() => setMediaPending(false)}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen
@@ -1207,7 +1252,7 @@ export default function HotspotModal({
                       className="w-full h-full"
                       src={resolvedVideo.src}
                     >
-                      المتصفح لا يدعم تشغيل الفيديو.
+                      {ht('video_unsupported')}
                     </video>
                   )}
                 </div>
@@ -1218,7 +1263,7 @@ export default function HotspotModal({
               <section className="space-y-2.5">
                 <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <Headphones className="w-4 h-4 text-sky-600" />
-                  <span>الشرح الصوتي</span>
+                  <span>{ht('audio_heading')}</span>
                 </h3>
                 <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
                   <audio
@@ -1235,7 +1280,7 @@ export default function HotspotModal({
                   />
                   {audioError && (
                     <p className="text-xs text-amber-700">
-                      تعذر تشغيل الملف الصوتي مباشرة. إذا كان من Google Drive تأكد من مشاركته للعامة ("أي شخص لديه الرابط").
+                      {ht('audio_error')}
                     </p>
                   )}
                 </div>
@@ -1247,7 +1292,7 @@ export default function HotspotModal({
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                     <Box className="w-4 h-4 text-sky-600" />
-                    <span>نموذج ثلاثي الأبعاد (3D)</span>
+                    <span>{ht('model3d_heading')}</span>
                   </h3>
                   {resolvedModel3d.provider === 'drive' && hotspot.model3dUrl && (
                     <a
@@ -1256,7 +1301,7 @@ export default function HotspotModal({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-900"
                     >
-                      <span>فتح الملف</span>
+                      <span>{ht('open_file')}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
@@ -1265,7 +1310,7 @@ export default function HotspotModal({
                   <div className="aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
                     <iframe
                       src={resolvedModel3d.src}
-                      title={hotspot.title}
+                      title={hsTitle}
                       onLoad={() => setMediaPending(false)}
                       allow="autoplay; fullscreen; xr-spatial-tracking"
                       allowFullScreen
@@ -1276,7 +1321,7 @@ export default function HotspotModal({
                   <Model3DViewer
                     ref={modelViewerRef}
                     src={resolvedModel3d.src}
-                    title={hotspot.title}
+                    title={hsTitle}
                     transparent={false}
                     onLoadingStateChange={setModelState}
                     abortSignal={abortController.signal}
@@ -1288,14 +1333,14 @@ export default function HotspotModal({
             {hotspot.exercise && safeExerciseUrl && (
               <section className="p-4 rounded-xl border border-slate-200 bg-slate-900 text-white">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-base font-bold">{hotspot.exercise.label}</div>
+                  <div className="text-base font-bold">{hsExerciseLabel}</div>
                   <a
                     href={safeExerciseUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
                   >
-                    <span>فتح الرابط</span>
+                    <span>{ht('open_link')}</span>
                     <ExternalLink className="w-4 h-4" />
                   </a>
                 </div>
@@ -1315,14 +1360,14 @@ export default function HotspotModal({
             <button
               type="button"
               onClick={() => setZoomedImageUrl(null)}
-              aria-label="تصغير الصورة"
+              aria-label={ht('zoom_out')}
               className="absolute top-4 left-4 w-11 h-11 rounded-xl bg-white/10 text-white hover:bg-white/20 inline-flex items-center justify-center cursor-pointer"
             >
               <Minimize2 className="w-5 h-5" />
             </button>
             <img
               src={zoomedImageUrl}
-              alt={hotspot.title}
+              alt={hsTitle}
               referrerPolicy="no-referrer"
               className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-2xl"
             />

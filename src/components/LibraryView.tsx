@@ -77,6 +77,7 @@ interface LibraryViewProps {
   onOpenPublicPortal?: () => void;
   onOpenBook: (bookId: string, page?: number, lesson?: ScheduleLessonRef) => void;
   onOpenSample: () => void;
+  onLangChange?: (lang: 'ar' | 'en' | 'th') => void;
 }
 
 const COVER_PALETTES = [
@@ -189,6 +190,7 @@ export default function LibraryView({
   onOpenPublicPortal,
   onOpenBook,
   onOpenSample,
+  onLangChange,
 }: LibraryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [directionFilter, setDirectionFilter] = useState<'all' | ReadingDirection>('all');
@@ -226,7 +228,8 @@ export default function LibraryView({
     try {
       localStorage.setItem('flipbook_portal_lang', next);
     } catch {}
-  }, []);
+    onLangChange?.(next);
+  }, [onLangChange]);
 
   useEffect(() => {
     document.documentElement.lang = activeLang;

@@ -15,6 +15,7 @@ export const NAVBAR_CONTROLS_BLOCK_ID = '__system_navbar_controls__';
 export const HOME_UI_TEXTS_BLOCK_ID = '__system_home_ui_texts__';
 export const HOME_LAYOUT_CONFIG_BLOCK_ID = '__system_home_layout__';
 export const VIDEO_UI_TEXTS_BLOCK_ID = '__system_video_ui_texts__';
+export const BOOK_META_BLOCK_ID = '__system_book_meta__';
 export const EXERCISE_TR_BLOCK_PREFIX = '__system_ex_tr_';
 
 export function isSystemHomeBlockId(id: string): boolean {
@@ -23,6 +24,7 @@ export function isSystemHomeBlockId(id: string): boolean {
     id === HOME_UI_TEXTS_BLOCK_ID ||
     id === HOME_LAYOUT_CONFIG_BLOCK_ID ||
     id === VIDEO_UI_TEXTS_BLOCK_ID ||
+    id === BOOK_META_BLOCK_ID ||
     id.startsWith(EXERCISE_TR_BLOCK_PREFIX)
   );
 }
@@ -465,6 +467,7 @@ export function mergeHomeNavbarControlsIntoBlocks(
 ): HomeContentBlock[] {
   const existingLayout = blocks.find((b) => b.id === HOME_LAYOUT_CONFIG_BLOCK_ID);
   const existingVideoUi = blocks.find((b) => b.id === VIDEO_UI_TEXTS_BLOCK_ID);
+  const existingBookMeta = blocks.find((b) => b.id === BOOK_META_BLOCK_ID);
   const existingExerciseTrBlocks = blocks.filter((b) =>
     String(b.id || '').trim().startsWith(EXERCISE_TR_BLOCK_PREFIX)
   );
@@ -505,6 +508,7 @@ export function mergeHomeNavbarControlsIntoBlocks(
     uiTextsBlock,
     layoutBlock,
     ...(existingVideoUi ? [existingVideoUi] : []),
+    ...(existingBookMeta ? [existingBookMeta] : []),
     ...existingExerciseTrBlocks,
   ];
 }

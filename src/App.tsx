@@ -41,6 +41,14 @@ import {
   resolveCourseProgram,
 } from './utils/courseSchedule';
 import { fetchCourseSchedule } from './utils/scheduleClient';
+import {
+  fetchBookMetaFromSheets,
+  getBookMetaLocal,
+  isBookVisibleForLang,
+  resolveLocalizedBook,
+  type BookMetaMap,
+} from './utils/bookMeta';
+import { getActiveUiLang, type ExerciseLang } from './utils/exerciseTranslations';
 import { resolvePdfFetchUrl } from './utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from './utils/pdfEngine';
 import {
@@ -206,6 +214,19 @@ export default function App() {
     () => initialStoredSession?.subscriber || null
   );
   const [libraryBooks, setLibraryBooks] = useState<BookSummary[]>([]);
+  const [bookMetaMap, setBookMetaMap] = useState<BookMetaMap>(() => getBookMetaLocal());
+  const [activeUiLang, setActiveUiLang] = useState<ExerciseLang>(() =>
+    getActiveUiLang(initialStoredSession?.subscriber?.preferredLang)
+  );
+  useEffect(() => {
+    let cancelled = false;
+    void fetchBookMetaFromSheets().then((loaded) => {
+      if (!cancelled) setBookMetaMap(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const libraryBooksCountRef = useRef<number>(0);
   useEffect(() => {
     libraryBooksCountRef.current = libraryBooks.length;
@@ -403,11 +424,15 @@ export default function App() {
       if (!res.success || !res.book) {
         throw new Error(res.error || 'تعذر العثور على الكتاب المطلوب');
       }
-      if (!res.book.pdfUrl) {
+      const freshMeta = await fetchBookMetaFromSheets().catch(() => bookMetaMap);
+      setBookMetaMap(freshMeta);
+      const effectiveLang = getActiveUiLang(subscriber?.preferredLang);
+      const localizedBook = resolveLocalizedBook(res.book, freshMeta, effectiveLang);
+      if (!localizedBook.pdfUrl) {
         throw new Error('لم يتم تحديد رابط PDF لهذا الكتاب في الإعدادات');
       }
       setLoadingStatus('جارٍ فتح صفحات الكتاب...');
-      const pdfFetchUrl = resolvePdfFetchUrl(res.book.pdfUrl);
+      const pdfFetchUrl = resolvePdfFetchUrl(localizedBook.pdfUrl);
       const pdfResp = await fetch(pdfFetchUrl);
       if (!pdfResp.ok) {
         throw new Error('تعذر جلب ملف PDF للكتاب');
@@ -426,9 +451,9 @@ export default function App() {
           : 1;
       setCurrentPage(targetPage);
       setConfig({
-        ...res.book,
+        ...localizedBook,
         pdfSourceType: 'url',
-        updatedAt: res.book.updatedAt || new Date().toISOString(),
+        updatedAt: localizedBook.updatedAt || new Date().toISOString(),
       });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'تعذر فتح الكتاب');
@@ -438,7 +463,7 @@ export default function App() {
       }
       setLoadingStatus('');
     }
-  }, []);
+  }, [bookMetaMap, subscriber?.preferredLang]);
 
   const loadPublishedLibrary = useCallback(async () => {
     // Instant return: only show full skeleton when library has never been loaded yet
@@ -820,12 +845,18 @@ export default function App() {
   }, [config?.hotspots]);
 
   const visibleLibraryBooks = useMemo(() => {
-    if (adminToken || !subscriber) return libraryBooks;
-    return libraryBooks.filter(
-      (book) =>
-        evaluateBookAccessForSubscriber(book.programId, subscriber, courseSchedule) !== null
-    );
-  }, [libraryBooks, subscriber, adminToken, courseSchedule]);
+    const base =
+      adminToken || !subscriber
+        ? libraryBooks
+        : libraryBooks.filter(
+            (book) =>
+              evaluateBookAccessForSubscriber(book.programId, subscriber, courseSchedule) !== null
+          );
+    if (adminToken) return base;
+    return base
+      .filter((book) => isBookVisibleForLang(book, bookMetaMap, activeUiLang))
+      .map((book) => resolveLocalizedBook(book, bookMetaMap, activeUiLang));
+  }, [libraryBooks, subscriber, adminToken, courseSchedule, bookMetaMap, activeUiLang]);
 
   const subscriberProgramLabel = useMemo(() => {
     if (!subscriber) return undefined;
@@ -1004,6 +1035,7 @@ export default function App() {
           programLabel={subscriberProgramLabel}
           onLogout={subscriber ? handleSubscriberLogout : undefined}
           onOpenPublicPortal={() => navigate('/?page=portal')}
+          onLangChange={setActiveUiLang}
           onOpenBook={(bookId, page, lesson) => {
             const qp = new URLSearchParams();
             qp.set('book', bookId);

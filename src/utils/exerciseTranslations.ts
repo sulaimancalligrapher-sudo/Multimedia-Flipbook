@@ -11,7 +11,8 @@ export type ExerciseModuleKey =
   | 'dictation'
   | 'pronunciation'
   | 'catch'
-  | 'writing';
+  | 'writing'
+  | 'hotspots';
 
 export type ExerciseLang = 'ar' | 'en' | 'th';
 
@@ -45,6 +46,7 @@ export const EXERCISE_MODULE_LABELS: Record<ExerciseModuleKey, string> = {
   pronunciation: 'تمرين النطق',
   catch: 'لعبة اصطياد الكلمات AR',
   writing: 'تمرين الكتابة AR',
+  hotspots: 'نقاط التفاعل والبطاقات (صور / فيديو / صوت / 3D)',
 };
 
 export const EXERCISE_STATIC_METADATA: Record<ExerciseModuleKey, ExerciseStaticMeta[]> = {
@@ -184,6 +186,28 @@ export const EXERCISE_STATIC_METADATA: Record<ExerciseModuleKey, ExerciseStaticM
     { key: 'completed_badge', labelAr: 'شارة «تم الإرسال ✓»', group: 'التحكم والنتائج' },
     { key: 'guide_hint', labelAr: 'تعليمات تتبّع الحرف', group: 'الترويسة والواجهة' },
   ],
+  hotspots: [
+    { key: 'card_badge', labelAr: 'تسمية «بطاقة تفاعلية»', group: 'الترويسة والنافذة' },
+    { key: 'page_label', labelAr: 'تسمية «صفحة»', group: 'الترويسة والنافذة' },
+    { key: 'close_btn', labelAr: 'تسمية زر «إغلاق»', group: 'الترويسة والنافذة' },
+    { key: 'images_heading', labelAr: 'عنوان «الصور التوضيحية»', group: 'الصور والفيديو والصوت' },
+    { key: 'zoom_fullscreen', labelAr: 'زر «تكبير ملء الشاشة»', group: 'الصور والفيديو والصوت' },
+    { key: 'zoom_out', labelAr: 'تسمية «تصغير الصورة»', group: 'الصور والفيديو والصوت' },
+    { key: 'video_heading', labelAr: 'عنوان «فيديو الشرح»', group: 'الصور والفيديو والصوت' },
+    { key: 'open_new_tab', labelAr: 'رابط «فتح في نافذة جديدة»', group: 'الصور والفيديو والصوت' },
+    { key: 'video_unsupported', labelAr: 'رسالة عدم دعم الفيديو', group: 'الصور والفيديو والصوت' },
+    { key: 'audio_heading', labelAr: 'عنوان «الشرح الصوتي»', group: 'الصور والفيديو والصوت' },
+    { key: 'audio_error', labelAr: 'رسالة تعذر تشغيل الصوت', group: 'الصور والفيديو والصوت' },
+    { key: 'model3d_heading', labelAr: 'عنوان «نموذج ثلاثي الأبعاد (3D)»', group: 'المجسّم 3D والروابط' },
+    { key: 'open_file', labelAr: 'رابط «فتح الملف»', group: 'المجسّم 3D والروابط' },
+    { key: 'open_link', labelAr: 'زر «فتح الرابط»', group: 'المجسّم 3D والروابط' },
+    { key: 'transparent_label', labelAr: 'زر «شفاف» (3D)', group: 'المجسّم 3D والروابط' },
+    { key: 'solid_label', labelAr: 'زر «صلب» (3D)', group: 'المجسّم 3D والروابط' },
+    { key: 'auto_rotate', labelAr: 'زر «دوران تلقائي» (3D)', group: 'المجسّم 3D والروابط' },
+    { key: 'reset_view', labelAr: 'زر «إعادة ضبط الزاوية» (3D)', group: 'المجسّم 3D والروابط' },
+    { key: 'drag_hint', labelAr: 'تلميح «اسحب للتدوير · قرّب بالإصبعين»', group: 'المجسّم 3D والروابط' },
+    { key: 'schedule_locked_title', labelAr: 'رسالة القفل الزمني للدرس', group: 'الترويسة والنافذة' },
+  ],
 };
 
 export const EXERCISE_DEFAULT_STATIC_TEXTS: Record<ExerciseModuleKey, Record<string, TrEntry>> = {
@@ -322,6 +346,28 @@ export const EXERCISE_DEFAULT_STATIC_TEXTS: Record<ExerciseModuleKey, Record<str
     next_step_btn: { ar: 'الخطوة التالية', en: 'Next Step', th: 'ขั้นตอนถัดไป' },
     completed_badge: { ar: 'تم الإرسال ✓', en: 'Submitted ✓', th: 'ส่งเรียบร้อย ✓' },
     guide_hint: { ar: 'تتبّع مسار الحرف داخل اللوحة بدقة', en: 'Trace the letter strokes carefully on the board', th: 'ลากเส้นตามรอยตัวอักษรบนกระดานอย่างตั้งใจ' },
+  },
+  hotspots: {
+    card_badge: { ar: 'بطاقة تفاعلية', en: 'Interactive Card', th: 'การ์ดโต้ตอบ' },
+    page_label: { ar: 'صفحة', en: 'Page', th: 'หน้า' },
+    close_btn: { ar: 'إغلاق', en: 'Close', th: 'ปิด' },
+    images_heading: { ar: 'الصور التوضيحية', en: 'Illustrations', th: 'ภาพประกอบ' },
+    zoom_fullscreen: { ar: 'تكبير ملء الشاشة', en: 'Full screen', th: 'ขยายเต็มหน้าจอ' },
+    zoom_out: { ar: 'تصغير الصورة', en: 'Close zoom', th: 'ย่อรูปภาพ' },
+    video_heading: { ar: 'فيديو الشرح', en: 'Explanation Video', th: 'วิดีโออธิบาย' },
+    open_new_tab: { ar: 'فتح في نافذة جديدة', en: 'Open in new tab', th: 'เปิดในหน้าต่างใหม่' },
+    video_unsupported: { ar: 'المتصفح لا يدعم تشغيل الفيديو.', en: 'Your browser does not support video playback.', th: 'เบราว์เซอร์ของคุณไม่รองรับการเล่นวิดีโอ' },
+    audio_heading: { ar: 'الشرح الصوتي', en: 'Audio Explanation', th: 'เสียงอธิบาย' },
+    audio_error: { ar: 'تعذر تشغيل الملف الصوتي مباشرة.', en: 'Could not play the audio file directly.', th: 'ไม่สามารถเล่นไฟล์เสียงโดยตรงได้' },
+    model3d_heading: { ar: 'نموذج ثلاثي الأبعاد (3D)', en: '3D Model', th: 'โมเดล 3 มิติ (3D)' },
+    open_file: { ar: 'فتح الملف', en: 'Open file', th: 'เปิดไฟล์' },
+    open_link: { ar: 'فتح الرابط', en: 'Open Link', th: 'เปิดลิงก์' },
+    transparent_label: { ar: 'شفاف', en: 'Transparent', th: 'โปร่งใส' },
+    solid_label: { ar: 'صلب', en: 'Solid', th: 'ทึบ' },
+    auto_rotate: { ar: 'دوران تلقائي', en: 'Auto-rotate', th: 'หมุนอัตโนมัติ' },
+    reset_view: { ar: 'إعادة ضبط الزاوية', en: 'Reset view', th: 'รีเซ็ตมุมมอง' },
+    drag_hint: { ar: 'اسحب للتدوير · قرّب بالإصبعين', en: 'Drag to rotate · Pinch to zoom', th: 'ลากเพื่อหมุน · ถ่างนิ้วเพื่อซูม' },
+    schedule_locked_title: { ar: 'هذا الدرس مغلق حالياً حسب الجدول الزمني', en: 'This lesson is currently locked by schedule', th: 'บทเรียนนี้ถูกล็อกตามตารางเรียนในขณะนี้' },
   },
 };
 

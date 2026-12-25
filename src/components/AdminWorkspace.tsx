@@ -16,6 +16,7 @@ import {
   Globe,
   KeyRound,
   Keyboard,
+  Languages,
   Layers,
   Lock,
   Mic,
@@ -55,8 +56,19 @@ import {
   APPS_SCRIPT_MANIFEST_SNIPPET,
   buildGoogleAppsScriptCode,
 } from '../utils/appsScriptTemplate';
+import {
+  DEFAULT_BOOK_CATEGORIES,
+  fetchBookMetaFromSheets,
+  getBookAvailableLangs,
+  getBookMetaLocal,
+  saveBookMetaToSheets,
+  type BookLangFilter,
+  type BookMetaMap,
+} from '../utils/bookMeta';
+import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import { resolvePdfFetchUrl } from '../utils/mediaLinks';
 import { loadPdfFromBytes, renderPdfPageToImage } from '../utils/pdfEngine';
+import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
 import {
   checkMediaLink,
   claimAdminPasscode,
@@ -239,6 +251,18 @@ export default function AdminWorkspace({
   const [bookRegistrantsLoading, setBookRegistrantsLoading] = useState(false);
   const [bookRegistrantsLoaded, setBookRegistrantsLoaded] = useState(false);
   const [bookPublishedInput, setBookPublishedInput] = useState(true);
+  const [bookMetaMap, setBookMetaMap] = useState<BookMetaMap>(() => getBookMetaLocal());
+  const [bookCategoryInput, setBookCategoryInput] = useState('عام');
+  const [bookPrimaryLangInput, setBookPrimaryLangInput] = useState<BookLangFilter>('all');
+  const [bookEnPdfInput, setBookEnPdfInput] = useState('');
+  const [bookEnTitleInput, setBookEnTitleInput] = useState('');
+  const [bookThPdfInput, setBookThPdfInput] = useState('');
+  const [bookThTitleInput, setBookThTitleInput] = useState('');
+  const [booksSearch, setBooksSearch] = useState('');
+  const [booksFilterCat, setBooksFilterCat] = useState('all');
+  const [booksFilterLang, setBooksFilterLang] = useState<'all' | 'ar' | 'en' | 'th'>('all');
+  const [booksFilterStatus, setBooksFilterStatus] = useState<'all' | 'published' | 'draft'>('all');
+  const [editorSubTab, setEditorSubTab] = useState<'canvas' | 'translations'>('canvas');
   const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
   const [courseSchedule, setCourseSchedule] = useState<CourseScheduleData | null>(null);
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
@@ -351,6 +375,8 @@ export default function AdminWorkspace({
         onSiteSettingsChange(res.settings);
         setSettingsDraft(res.settings);
       }
+      const metaLoaded = await fetchBookMetaFromSheets();
+      setBookMetaMap(metaLoaded);
     } catch {
       // keep existing list if temporary error
     } finally {
@@ -483,11 +509,18 @@ export default function AdminWorkspace({
     setBookStudentSearch('');
     setBookManualStudentId('');
     setBookPublishedInput(true);
+    setBookCategoryInput('عام');
+    setBookPrimaryLangInput('all');
+    setBookEnPdfInput('');
+    setBookEnTitleInput('');
+    setBookThPdfInput('');
+    setBookThTitleInput('');
     setPdfCheckResult(null);
   };
 
   const handleStartEditBook = (book: BookSummary) => {
     const parsed = parseBookAccess(book.programId, courseSchedule);
+    const meta = bookMetaMap[book.id];
     setEditingBookId(book.id);
     setBookIdInput(book.id);
     setBookTitleInput(book.title);
@@ -502,6 +535,12 @@ export default function AdminWorkspace({
     setBookStudentSearch('');
     setBookManualStudentId('');
     setBookPublishedInput(book.published);
+    setBookCategoryInput(meta?.category || 'عام');
+    setBookPrimaryLangInput(meta?.primaryLang || 'all');
+    setBookEnPdfInput(meta?.editions?.en?.pdfUrl || '');
+    setBookEnTitleInput(meta?.editions?.en?.title || '');
+    setBookThPdfInput(meta?.editions?.th?.pdfUrl || '');
+    setBookThTitleInput(meta?.editions?.th?.title || '');
     setPdfCheckResult(null);
     setStatusBanner({
       type: 'info',
@@ -614,11 +653,44 @@ export default function AdminWorkspace({
         });
         return;
       }
+      const nextMetaMap: BookMetaMap = {
+        ...bookMetaMap,
+        [generatedId]: {
+          category: bookCategoryInput.trim() || 'عام',
+          primaryLang: bookPrimaryLangInput,
+          editions:
+            bookEnPdfInput.trim() ||
+            bookEnTitleInput.trim() ||
+            bookThPdfInput.trim() ||
+            bookThTitleInput.trim()
+              ? {
+                  en:
+                    bookEnPdfInput.trim() || bookEnTitleInput.trim()
+                      ? {
+                          pdfUrl: bookEnPdfInput.trim(),
+                          title: bookEnTitleInput.trim(),
+                          direction: 'ltr',
+                        }
+                      : undefined,
+                  th:
+                    bookThPdfInput.trim() || bookThTitleInput.trim()
+                      ? {
+                          pdfUrl: bookThPdfInput.trim(),
+                          title: bookThTitleInput.trim(),
+                          direction: 'ltr',
+                        }
+                      : undefined,
+                }
+              : undefined,
+        },
+      };
+      setBookMetaMap(nextMetaMap);
+      await saveBookMetaToSheets(adminToken, nextMetaMap);
       setStatusBanner({
         type: 'success',
         text: editingBookId
-          ? `تم تحديث بيانات الكتاب "${cleanTitle}" في Google Sheets.`
-          : `تم حفظ الكتاب "${cleanTitle}" في Google Sheets.`,
+          ? `تم تحديث بيانات الكتاب "${cleanTitle}" وتصنيفه والنسخ اللغوية.`
+          : `تم حفظ الكتاب "${cleanTitle}" وتصنيفه والنسخ اللغوية.`,
       });
       resetBookForm();
       await refreshBooks();
@@ -1510,6 +1582,92 @@ export default function AdminWorkspace({
                 </div>
               </div>
 
+              {/* Category + Primary Language + Multi-Language PDF Editions */}
+              <div className="p-3.5 rounded-xl bg-sky-50/50 border border-sky-200 space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
+                  <Languages className="w-4 h-4 text-sky-600" />
+                  <span>التصنيف والنسخ اللغوية للكتاب (PDF)</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      تصنيف الكتاب
+                    </label>
+                    <input
+                      type="text"
+                      list="book-categories-list"
+                      value={bookCategoryInput}
+                      onChange={(e) => setBookCategoryInput(e.target.value)}
+                      placeholder="مثال: تأسيس، خط النسخ..."
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-sky-600"
+                    />
+                    <datalist id="book-categories-list">
+                      {DEFAULT_BOOK_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      لغة الكتاب الرئيسية
+                    </label>
+                    <select
+                      value={bookPrimaryLangInput}
+                      onChange={(e) => setBookPrimaryLangInput(e.target.value as BookLangFilter)}
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-sky-600"
+                    >
+                      <option value="all">متعدد / يظهر لجميع اللغات</option>
+                      <option value="ar">عربي فقط (AR)</option>
+                      <option value="en">إنجليزي فقط (EN)</option>
+                      <option value="th">تايلاندي فقط (TH)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1 border-t border-sky-200/70">
+                  <p className="text-[11px] text-slate-600">
+                    اختياري: أضف رابط PDF منفصل لكل لغة ليفتح للمشترك الكتاب المناسب للغته تلقائياً (بنفس النقاط التفاعلية):
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 bg-white rounded-lg border border-slate-200 p-2.5">
+                    <div className="text-[11px] font-bold text-slate-800">النسخة الإنجليزية (EN)</div>
+                    <input
+                      type="text"
+                      value={bookEnTitleInput}
+                      onChange={(e) => setBookEnTitleInput(e.target.value)}
+                      placeholder="عنوان الكتاب بالإنجليزية (اختياري)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={bookEnPdfInput}
+                      onChange={(e) => setBookEnPdfInput(e.target.value)}
+                      placeholder="English PDF URL (Drive or direct link)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 bg-white rounded-lg border border-slate-200 p-2.5">
+                    <div className="text-[11px] font-bold text-slate-800">النسخة التايلاندية (TH)</div>
+                    <input
+                      type="text"
+                      value={bookThTitleInput}
+                      onChange={(e) => setBookThTitleInput(e.target.value)}
+                      placeholder="عنوان الكتاب بالتايلاندية (اختياري)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={bookThPdfInput}
+                      onChange={(e) => setBookThPdfInput(e.target.value)}
+                      placeholder="Thai PDF URL (Drive or direct link)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
 
               {/* 3-Mode Book Access Control (General / Strict 1-to-1 Program / Specific Student IDs) */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
@@ -1879,7 +2037,236 @@ export default function AdminWorkspace({
                 </div>
               </div>
 
-              {sheetsBooks.length === 0 ? (
+              {/* Library Filters Bar */}
+              {sheetsBooks.length > 0 && (() => {
+                const dynamicCategories = Array.from(
+                  new Set([
+                    ...DEFAULT_BOOK_CATEGORIES,
+                    ...sheetsBooks.map((b) => bookMetaMap[b.id]?.category || 'عام'),
+                  ])
+                );
+                const filteredBooks = sheetsBooks.filter((book) => {
+                  const meta = bookMetaMap[book.id];
+                  const cat = meta?.category || 'عام';
+                  const langs = getBookAvailableLangs(book, bookMetaMap);
+                  if (booksFilterCat !== 'all' && cat !== booksFilterCat) return false;
+                  if (booksFilterLang !== 'all' && !langs.includes(booksFilterLang)) return false;
+                  if (booksFilterStatus === 'published' && !book.published) return false;
+                  if (booksFilterStatus === 'draft' && book.published) return false;
+                  if (booksSearch.trim()) {
+                    const q = booksSearch.trim().toLowerCase();
+                    const hay = `${book.title} ${book.id} ${cat} ${book.subtitle || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                });
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="relative flex-1 min-w-[160px]">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={booksSearch}
+                          onChange={(e) => setBooksSearch(e.target.value)}
+                          placeholder="بحث باسم الكتاب أو التصنيف..."
+                          className="w-full pr-8 pl-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                        />
+                      </div>
+                      <select
+                        value={booksFilterCat}
+                        onChange={(e) => setBooksFilterCat(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                      >
+                        <option value="all">كل التصنيفات</option>
+                        {dynamicCategories.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={booksFilterLang}
+                        onChange={(e) => setBooksFilterLang(e.target.value as 'all' | 'ar' | 'en' | 'th')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                      >
+                        <option value="all">كل اللغات</option>
+                        <option value="ar">AR</option>
+                        <option value="en">EN</option>
+                        <option value="th">TH</option>
+                      </select>
+                      <select
+                        value={booksFilterStatus}
+                        onChange={(e) => setBooksFilterStatus(e.target.value as 'all' | 'published' | 'draft')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                      >
+                        <option value="all">الكل (منشور/مسودة)</option>
+                        <option value="published">منشور</option>
+                        <option value="draft">مسودة</option>
+                      </select>
+                    </div>
+
+                    {filteredBooks.length === 0 ? (
+                      <div className="py-10 px-4 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500">
+                        لا توجد كتب مطابقة للفلاتر الحالية.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {filteredBooks.map((book) => {
+                          const meta = bookMetaMap[book.id];
+                          const cat = meta?.category || 'عام';
+                          const langs = getBookAvailableLangs(book, bookMetaMap);
+                          return (
+                            <div
+                              key={book.id}
+                              className="p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 transition-colors"
+                            >
+                              <div className="min-w-0 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-slate-900 truncate">{book.title}</span>
+                                  <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-bold">
+                                    {cat}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                      book.published
+                                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                                        : 'bg-slate-100 border border-slate-200 text-slate-600'
+                                    }`}
+                                  >
+                                    {book.published ? 'منشور' : 'مسودة'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                                  <span className="font-mono">{book.id}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    {langs.map((l) => (
+                                      <span
+                                        key={l}
+                                        className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-bold uppercase"
+                                      >
+                                        {l}
+                                      </span>
+                                    ))}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  {(() => {
+                                    const access = parseBookAccess(book.programId, courseSchedule);
+                                    if (access.mode === 'general') {
+                                      return (
+                                        <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold">
+                                          عام للجميع
+                                        </span>
+                                      );
+                                    }
+                                    if (access.mode === 'students') {
+                                      return (
+                                        <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                                          خاص لـ {(access.studentIds || []).length} مشترك
+                                        </span>
+                                      );
+                                    }
+                                    const prog = courseSchedule
+                                      ? resolveCourseProgram(courseSchedule, access.programId)
+                                      : null;
+                                    const color =
+                                      PROGRAM_COLOR_META[prog?.color || 'emerald'] || PROGRAM_COLOR_META.emerald;
+                                    return (
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${color.badgeCls}`}
+                                      >
+                                        <span className={`w-1.5 h-1.5 rounded-full ${color.dotCls}`} />
+                                        <span>{prog ? prog.name : access.programId}</span>
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenBookInEditor(book)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>تعديل التفاعلات</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditBook(book)}
+                                  aria-label="تعديل بيانات الكتاب"
+                                  title="تعديل بيانات الكتاب والنسخ اللغوية"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>البيانات</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={sheetsBusy || !adminToken}
+                                  onClick={async () => {
+                                    if (!adminToken) return;
+                                    setSheetsBusy(true);
+                                    try {
+                                      const res = await saveBookToSheets(
+                                        adminToken,
+                                        { ...book, published: !book.published, updatedAt: new Date().toISOString() },
+                                        scriptUrlOverride
+                                      );
+                                      if (res.success) {
+                                        setStatusBanner({
+                                          type: 'success',
+                                          text: !book.published ? `تم نشر «${book.title}».` : `تم تحويل «${book.title}» إلى مسودة.`,
+                                        });
+                                        await refreshBooks();
+                                      }
+                                    } finally {
+                                      setSheetsBusy(false);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  {book.published ? 'إخفاء' : 'نشر'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopySubscriberLink(book.id)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  {copiedLinkId === book.id ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{copiedLinkId === book.id ? 'تم النسخ' : 'رابط المشترك'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigateReader(book.id)}
+                                  aria-label="فتح للمشترك"
+                                  className="p-2 rounded-lg border border-slate-200 text-sky-700 hover:bg-sky-50 cursor-pointer"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteBook(book.id)}
+                                  aria-label="حذف الكتاب"
+                                  className="p-2 rounded-lg border border-slate-200 text-red-600 hover:bg-red-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {sheetsBooks.length === 0 && (
                 <div className="py-12 px-4 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50 space-y-2">
                   <p className="text-sm font-medium text-slate-700">
                     لا توجد كتب مسجلة في Google Sheets بعد
@@ -1887,106 +2274,6 @@ export default function AdminWorkspace({
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
                     أضف أول كتاب من النموذج المجاور بعد ضبط رابط السكربت في تبويب «ربط Google Sheets»، أو جرّب التحرير مباشرة على الكتاب التجريبي في تبويب «محرر التفاعلات».
                   </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {sheetsBooks.map((book) => (
-                    <div
-                      key={book.id}
-                      className="p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 transition-colors"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="font-bold text-slate-900 truncate">{book.title}</div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                          <span className="font-mono">{book.id}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{book.direction === 'rtl' ? 'عربي RTL' : 'إنجليزي LTR'}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{book.published ? 'منشور للمشتركين' : 'مسودة'}</span>
-                          <span aria-hidden="true">·</span>
-                          {(() => {
-                            const access = parseBookAccess(book.programId, courseSchedule);
-                            if (access.mode === 'general') {
-                              return (
-                                <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold">
-                                  عام للجميع
-                                </span>
-                              );
-                            }
-                            if (access.mode === 'students') {
-                              return (
-                                <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
-                                  خاص لـ {(access.studentIds || []).length} مشترك
-                                </span>
-                              );
-                            }
-                            const prog = courseSchedule
-                              ? resolveCourseProgram(courseSchedule, access.programId)
-                              : null;
-                            const color =
-                              PROGRAM_COLOR_META[prog?.color || 'emerald'] || PROGRAM_COLOR_META.emerald;
-                            return (
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${color.badgeCls}`}
-                              >
-                                <span className={`w-1.5 h-1.5 rounded-full ${color.dotCls}`} />
-                                <span>{prog ? prog.name : access.programId}</span>
-                              </span>
-                            );
-                          })()}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenBookInEditor(book)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>تعديل التفاعلات</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleStartEditBook(book)}
-                          aria-label="تعديل بيانات الكتاب"
-                          title="تعديل بيانات الكتاب ورابط PDF"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>البيانات</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopySubscriberLink(book.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                        >
-                          {copiedLinkId === book.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          <span>{copiedLinkId === book.id ? 'تم النسخ' : 'رابط المشترك'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onNavigateReader(book.id)}
-                          aria-label="فتح للمشترك"
-                          className="p-2 rounded-lg border border-slate-200 text-sky-700 hover:bg-sky-50 cursor-pointer"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteBook(book.id)}
-                          aria-label="حذف الكتاب"
-                          className="p-2 rounded-lg border border-slate-200 text-red-600 hover:bg-red-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
                 </div>
               )}
             </div>
@@ -2162,7 +2449,88 @@ export default function AdminWorkspace({
               </div>
             )}
 
-            {activePdfDoc && activeConfig ? (
+            {activeConfig && (
+              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setEditorSubTab('canvas')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                    editorSubTab === 'canvas'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>التفاعلات على الصفحات</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorSubTab('translations')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                    editorSubTab === 'translations'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Languages className="w-3.5 h-3.5" />
+                  <span>ترجمة النقاط والبطاقات</span>
+                </button>
+              </div>
+            )}
+
+            {editorSubTab === 'translations' && activeConfig && adminToken ? (
+              <ExerciseTranslationsPanel
+                moduleKey="hotspots"
+                adminToken={adminToken}
+                dynamicItems={activeConfig.hotspots.flatMap<ExerciseDynamicItem>((spot) => {
+                  const group = `صفحة ${spot.pageNumber}`;
+                  const items: ExerciseDynamicItem[] = [];
+                  if (spot.title?.trim()) {
+                    items.push({
+                      key: `hs_${spot.id}_title`,
+                      labelAr: `عنوان النقطة (${spot.kind})`,
+                      group,
+                      ar: spot.title.trim(),
+                    });
+                  }
+                  if (spot.badgeLabel?.trim()) {
+                    items.push({
+                      key: `hs_${spot.id}_badge`,
+                      labelAr: `نص الشارة فوق الصفحة`,
+                      group,
+                      ar: spot.badgeLabel.trim(),
+                    });
+                  }
+                  if (spot.description?.trim()) {
+                    items.push({
+                      key: `hs_${spot.id}_desc`,
+                      labelAr: `الوصف / الشرح`,
+                      group,
+                      ar: spot.description.trim(),
+                    });
+                  }
+                  (spot.images || []).forEach((img, idx) => {
+                    if (img.caption?.trim()) {
+                      items.push({
+                        key: `hs_${spot.id}_img_${idx}`,
+                        labelAr: `تعليق صورة #${idx + 1}`,
+                        group,
+                        ar: img.caption.trim(),
+                      });
+                    }
+                  });
+                  if (spot.exercise?.label?.trim()) {
+                    items.push({
+                      key: `hs_${spot.id}_ex_label`,
+                      labelAr: `اسم رابط التمرين الخارجي`,
+                      group,
+                      ar: spot.exercise.label.trim(),
+                    });
+                  }
+                  return items;
+                })}
+              />
+            ) : activePdfDoc && activeConfig ? (
               <HotspotEditor
                 numPages={activeNumPages}
                 currentPage={editorPage}

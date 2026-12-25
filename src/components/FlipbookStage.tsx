@@ -15,6 +15,13 @@ import {
   Puzzle,
 } from 'lucide-react';
 import type { HotspotItem, HotspotKind, ReadingDirection } from '../types/flipbook';
+import {
+  fetchExerciseTrFromSheets,
+  getActiveUiLang,
+  getExDynamicText,
+  getExerciseTrLocal,
+  type ExerciseTranslationsData,
+} from '../utils/exerciseTranslations';
 import { getBadgePositionClass, getVisibleBadgeText } from '../utils/hotspotBadge';
 
 interface DisplayPageSlot {
@@ -67,10 +74,24 @@ function HotspotButtonsLayer({
   disabled?: boolean;
   onSelectHotspot: (hotspot: HotspotItem) => void;
 }) {
+  const activeLang = getActiveUiLang();
+  const [hsTr, setHsTr] = React.useState<ExerciseTranslationsData>(() =>
+    getExerciseTrLocal('hotspots')
+  );
+  React.useEffect(() => {
+    let cancelled = false;
+    void fetchExerciseTrFromSheets('hotspots').then((loaded) => {
+      if (!cancelled) setHsTr(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   if (!showHotspots || hotspots.length === 0) return null;
 
   return (
-    <div dir="rtl" className="absolute inset-0 pointer-events-none">
+    <div dir={activeLang === 'ar' ? 'rtl' : 'ltr'} className="absolute inset-0 pointer-events-none">
       {hotspots.map((spot) => {
         const isFlashing = flashingHotspotId === spot.id;
         const baseStyle = isFlashing
@@ -84,7 +105,15 @@ function HotspotButtonsLayer({
                 : 'border border-sky-600/45 bg-sky-500/[0.04] hover:bg-sky-500/14 hover:border-sky-600 active:bg-sky-500/24';
 
         const showChip = spot.indicatorStyle !== 'invisible';
-        const visibleBadgeText = getVisibleBadgeText(spot);
+        const localizedTitle = getExDynamicText(hsTr, `hs_${spot.id}_title`, spot.title, activeLang);
+        const localizedBadgeRaw = spot.badgeLabel
+          ? getExDynamicText(hsTr, `hs_${spot.id}_badge`, spot.badgeLabel, activeLang)
+          : '';
+        const visibleBadgeText = getVisibleBadgeText({
+          ...spot,
+          title: localizedTitle,
+          badgeLabel: localizedBadgeRaw,
+        });
 
         return (
           <button
@@ -105,8 +134,8 @@ function HotspotButtonsLayer({
               width: `${spot.width}%`,
               height: `${spot.height}%`,
             }}
-            title={spot.title}
-            aria-label={spot.title}
+            title={localizedTitle}
+            aria-label={localizedTitle}
             className={`pointer-events-auto absolute z-30 rounded-lg cursor-pointer transition-all duration-150 focus-visible:outline-2 focus-visible:outline-sky-600 group touch-manipulation ${baseStyle}`}
           >
             {showChip && (
