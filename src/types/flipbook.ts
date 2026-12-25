@@ -79,6 +79,8 @@ export interface HotspotItem {
   audioUrlEn?: string;
   audioUrlTh?: string;
   autoReadText?: string;
+  autoReadTextEn?: string;
+  autoReadTextTh?: string;
   model3dUrl?: string;
   exercise?: SpokeExerciseLink;
 }
@@ -645,6 +647,8 @@ export interface WritingLessonStep {
   endX: number;   // Normalized [0, 1]
   endY: number;   // Normalized [0, 1]
   audioHint?: string;
+  audioHintEn?: string;
+  audioHintTh?: string;
   audioUrl?: string;
   audioUrlEn?: string;
   audioUrlTh?: string;

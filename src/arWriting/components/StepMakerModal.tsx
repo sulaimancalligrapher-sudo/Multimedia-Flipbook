@@ -229,7 +229,7 @@ export const StepMakerModal: React.FC<StepMakerModalProps> = ({
 
   const handleUpdateStepField = (
     stepId: string,
-    field: 'audioUrl' | 'audioUrlEn' | 'audioUrlTh',
+    field: 'audioUrl' | 'audioUrlEn' | 'audioUrlTh' | 'audioHintEn' | 'audioHintTh',
     value: string
   ) => {
     setSteps(prev => prev.map(s => s.id === stepId ? { ...s, [field]: value } : s));
@@ -550,9 +550,11 @@ export const StepMakerModal: React.FC<StepMakerModalProps> = ({
                           />
                           <QuickAudioAction
                             adminToken={sheetService.getAdminToken()}
-                            textToRead={s.audioHint || `Step ${s.stepNumber}`}
+                            textToRead={getStepAudioPrompt(s)}
                             lang="en"
                             audioUrl={s.audioUrlEn || ''}
+                            translationText={s.audioHintEn || ''}
+                            onTranslationChange={(val) => handleUpdateStepField(s.id, 'audioHintEn', val)}
                             filePrefix={`step_${s.stepNumber}_en`}
                             onAudioSaved={(url) => handleUpdateStepField(s.id, 'audioUrlEn', url)}
                             compact
@@ -570,9 +572,11 @@ export const StepMakerModal: React.FC<StepMakerModalProps> = ({
                           />
                           <QuickAudioAction
                             adminToken={sheetService.getAdminToken()}
-                            textToRead={s.audioHint || `ขั้นตอนที่ ${s.stepNumber}`}
+                            textToRead={getStepAudioPrompt(s)}
                             lang="th"
                             audioUrl={s.audioUrlTh || ''}
+                            translationText={s.audioHintTh || ''}
+                            onTranslationChange={(val) => handleUpdateStepField(s.id, 'audioHintTh', val)}
                             filePrefix={`step_${s.stepNumber}_th`}
                             onAudioSaved={(url) => handleUpdateStepField(s.id, 'audioUrlTh', url)}
                             compact

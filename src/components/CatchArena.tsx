@@ -32,6 +32,7 @@ import {
   fetchExerciseTrFromSheets,
   getActiveUiLang,
   getExDynamicText,
+  getExLocalizedAudioUrl,
   getExerciseTrLocal,
   type ExerciseLang,
   type ExerciseTranslationsData,
@@ -175,15 +176,21 @@ export default function CatchArena({
     return subjects.map((s) => ({
       ...s,
       subjectName: getExDynamicText(exTr, `subj_${s.id || s.subjectName}`, s.subjectName, activeLang),
-      exercises: s.exercises.map((ex) => ({
-        ...ex,
-        questionText: getExDynamicText(
-          exTr,
-          `ex_${ex.id || `${s.subjectName}_${ex.exerciseNumber}`}_q`,
-          ex.questionText,
-          activeLang
-        ),
-      })),
+      exercises: s.exercises.map((ex) => {
+        const exKey = `ex_${ex.id || `${s.subjectName}_${ex.exerciseNumber}`}_q`;
+        const locQuestion = getExDynamicText(exTr, exKey, ex.questionText, activeLang);
+        const locAudio = getExLocalizedAudioUrl(exTr, exKey, '', activeLang);
+        if (!locAudio) {
+          return { ...ex, questionText: locQuestion };
+        }
+        const patchedQuestion = /صوت\s*:\s*[^|\s]+/.test(locQuestion)
+          ? locQuestion.replace(/صوت\s*:\s*[^|]+/, `صوت:${locAudio} `)
+          : `${locQuestion} | صوت:${locAudio}`;
+        return {
+          ...ex,
+          questionText: patchedQuestion,
+        };
+      }),
     }));
   }, [subjects, exTr, activeLang]);
 

@@ -36,6 +36,7 @@ import {
   type QuestionBlock,
 } from '../utils/matchingMedia';
 import QuickAudioAction from './QuickAudioAction';
+import ExtraLangAudioDrawer from './ExtraLangAudioDrawer';
 
 interface EditablePairRow {
   id: string;
@@ -497,6 +498,13 @@ export default function MatchingAdminTab({
                     filePrefix={`match_q_${exerciseNumber}`}
                     onAudioSaved={setQuestionAudioUrl}
                     compact
+                  />
+                  <ExtraLangAudioDrawer
+                    adminToken={adminToken}
+                    moduleKey="matching"
+                    itemKey={`ex_${(subjectName.trim() || 'subj')}-${exerciseNumber}_q`}
+                    arabicText={questionText}
+                    filePrefix={`match_q_${exerciseNumber}`}
                   />
                 </div>
               </div>

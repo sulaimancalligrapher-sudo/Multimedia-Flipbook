@@ -749,7 +749,10 @@ export default function VideoLessonTranslationsPanel({
             />
             <QuickAudioAction
               adminToken={adminToken}
-              textToRead={locData.instruction || locData.title || ''}
+              textToRead={draft.instruction || draft.title || ''}
+              translationText={locData.instruction || ''}
+              onTranslationChange={(val) => updateLocaleField('instruction', val)}
+              defaultSpeakMode="translation_only"
               lang={locale}
               audioUrl={locData.explainSound || ''}
               filePrefix={`vid_${draft.id}_explain`}

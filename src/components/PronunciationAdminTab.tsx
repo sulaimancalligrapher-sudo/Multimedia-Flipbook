@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
 import QuickAudioAction from './QuickAudioAction';
+import ExtraLangAudioDrawer from './ExtraLangAudioDrawer';
 import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   PronunciationCard,
@@ -728,6 +729,13 @@ export default function PronunciationAdminTab({
                 audioUrl={draft.audioUrl || ''}
                 filePrefix={`pron_${draft.cardNumber}`}
                 onAudioSaved={(url) => setDraft((p) => ({ ...p, audioUrl: url }))}
+              />
+              <ExtraLangAudioDrawer
+                adminToken={adminToken}
+                moduleKey="pronunciation"
+                itemKey={`card_${draft.id || draft.cardNumber}`}
+                arabicText={draft.autoReadText || draft.word || ''}
+                filePrefix={`pron_${draft.cardNumber}`}
               />
             </div>
 

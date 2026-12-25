@@ -214,6 +214,110 @@ export async function generateTtsBlob(params: {
   };
 }
 
+function encodeAudioBufferToWavBlob(buffer: AudioBuffer): Blob {
+  const numChannels = Math.min(2, buffer.numberOfChannels || 1);
+  const sampleRate = buffer.sampleRate;
+  const numFrames = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = numFrames * blockAlign;
+  const ab = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(ab);
+
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const channels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch += 1) {
+    channels.push(buffer.getChannelData(ch));
+  }
+
+  let offset = 44;
+  for (let i = 0; i < numFrames; i += 1) {
+    for (let ch = 0; ch < numChannels; ch += 1) {
+      const sample = Math.max(-1, Math.min(1, channels[ch][i] || 0));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+
+export async function mergeAudioBlobsToWav(
+  firstBlob: Blob,
+  secondBlob: Blob,
+  gapSeconds = 0.42
+): Promise<{ blob: Blob; mimeType: string; ext: string }> {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) {
+      return { blob: firstBlob, mimeType: firstBlob.type || 'audio/mpeg', ext: 'mp3' };
+    }
+    const ctx = new AudioCtx();
+    try {
+      const [buf1, buf2] = await Promise.all([
+        firstBlob.arrayBuffer().then((ab) => ctx.decodeAudioData(ab.slice(0))),
+        secondBlob.arrayBuffer().then((ab) => ctx.decodeAudioData(ab.slice(0))),
+      ]);
+      const targetRate = buf1.sampleRate;
+      const numChannels = Math.max(buf1.numberOfChannels, buf2.numberOfChannels, 1);
+
+      // Resample buf2 via OfflineAudioContext if sample rates differ
+      let alignedBuf2 = buf2;
+      if (buf2.sampleRate !== targetRate && typeof OfflineAudioContext !== 'undefined') {
+        const resampledLen = Math.max(1, Math.ceil(buf2.duration * targetRate));
+        const off = new OfflineAudioContext(numChannels, resampledLen, targetRate);
+        const src = off.createBufferSource();
+        src.buffer = buf2;
+        src.connect(off.destination);
+        src.start(0);
+        alignedBuf2 = await off.startRendering();
+      }
+
+      const gapFrames = Math.max(0, Math.round(gapSeconds * targetRate));
+      const totalFrames = buf1.length + gapFrames + alignedBuf2.length;
+      const out = ctx.createBuffer(numChannels, totalFrames, targetRate);
+
+      for (let ch = 0; ch < numChannels; ch += 1) {
+        const dest = out.getChannelData(ch);
+        const d1 = buf1.getChannelData(Math.min(ch, buf1.numberOfChannels - 1));
+        dest.set(d1, 0);
+        const d2 = alignedBuf2.getChannelData(Math.min(ch, alignedBuf2.numberOfChannels - 1));
+        dest.set(d2, buf1.length + gapFrames);
+      }
+
+      return { blob: encodeAudioBufferToWavBlob(out), mimeType: 'audio/wav', ext: 'wav' };
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  } catch {
+    return {
+      blob: firstBlob,
+      mimeType: firstBlob.type || 'audio/mpeg',
+      ext: firstBlob.type?.includes('wav') ? 'wav' : 'mp3',
+    };
+  }
+}
+
 export async function generateAndSaveTtsAudio(params: {
   text: string;
   lang: ExerciseLang;
@@ -263,6 +367,91 @@ export async function generateAndSaveTtsAudio(params: {
     url: uploaded.url,
     storage: uploaded.storage,
     source: gen.source,
+  };
+}
+
+export async function generateAndSaveBilingualTtsAudio(params: {
+  translationText: string;
+  arabicText: string;
+  lang: Exclude<ExerciseLang, 'ar'>;
+  includeArabic: boolean;
+  slow?: boolean;
+  adminToken: string;
+  storage?: AudioStorageTarget;
+  filePrefix?: string;
+}): Promise<{
+  success: boolean;
+  url?: string;
+  storage: AudioStorageTarget;
+  merged?: boolean;
+  error?: string;
+}> {
+  const storage = params.storage || getPreferredAudioStorage();
+  const trText = params.translationText.trim();
+  const arText = params.arabicText.trim();
+
+  if (!trText) {
+    return {
+      success: false,
+      storage,
+      error: 'اضغط «ترجم» أو اكتب الترجمة أولاً قبل توليد الصوت.',
+    };
+  }
+
+  // Generate translation clip in native EN/TH voice
+  const trGen = await generateTtsBlob({
+    text: trText,
+    lang: params.lang,
+    slow: params.slow,
+  });
+  if (!trGen.success || !trGen.blob) {
+    return {
+      success: false,
+      storage,
+      error: trGen.error || 'تعذر توليد صوت الترجمة.',
+    };
+  }
+
+  let finalBlob = trGen.blob;
+  let finalExt = trGen.ext || 'mp3';
+  let merged = false;
+
+  if (params.includeArabic && arText) {
+    const arGen = await generateTtsBlob({
+      text: arText,
+      lang: 'ar',
+      slow: params.slow,
+    });
+    if (arGen.success && arGen.blob) {
+      const stitched = await mergeAudioBlobsToWav(trGen.blob, arGen.blob, 0.42);
+      finalBlob = stitched.blob;
+      finalExt = stitched.ext;
+      merged = true;
+    }
+  }
+
+  const safePrefix = (params.filePrefix || 'tts')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 32);
+  const fileName = `${safePrefix}_${params.lang}${merged ? '_bi' : ''}_${Date.now()}.${finalExt}`;
+  const uploaded = await uploadAudioBlobToStorage({
+    blob: finalBlob,
+    fileName,
+    adminToken: params.adminToken,
+    storage,
+  });
+  if (!uploaded.success || !uploaded.url) {
+    return {
+      success: false,
+      storage,
+      error: uploaded.error || 'تعذر حفظ الصوت المولّد.',
+    };
+  }
+  return {
+    success: true,
+    url: uploaded.url,
+    storage: uploaded.storage,
+    merged,
   };
 }
 

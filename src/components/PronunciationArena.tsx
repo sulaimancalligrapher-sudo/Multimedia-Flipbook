@@ -3,6 +3,7 @@ import {
   fetchExerciseTrFromSheets,
   getActiveUiLang,
   getExDynamicText,
+  getExLocalizedAudioUrl,
   getExStaticText,
   getExerciseTrLocal,
   type ExerciseLang,
@@ -207,8 +208,14 @@ export default function PronunciationArena({
       }
       setModelNotice(null);
       setLoadingModel(true);
+      const localizedModelUrl = getExLocalizedAudioUrl(
+        exTr,
+        `card_${card.id || card.cardNumber}`,
+        card.audioUrl || '',
+        activeLang
+      );
       void playArabicLessonAudio({
-        audioUrl: card.audioUrl,
+        audioUrl: localizedModelUrl,
         text: card.autoReadText || card.word,
         slow,
         callbacks: {
@@ -231,7 +238,7 @@ export default function PronunciationArena({
         },
       });
     },
-    [card.audioUrl, card.autoReadText, card.word, playingModel, loadingModel]
+    [card.audioUrl, card.id, card.cardNumber, card.autoReadText, card.word, exTr, activeLang, playingModel, loadingModel]
   );
 
   const startRecording = async () => {

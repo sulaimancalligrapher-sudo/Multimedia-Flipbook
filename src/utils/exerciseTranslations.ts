@@ -514,3 +514,17 @@ export function getExDynamicText(
   if (lang === 'th') return (entry.th || entry.en || fallbackAr).trim();
   return (entry.en || fallbackAr).trim();
 }
+
+export function getExLocalizedAudioUrl(
+  data: ExerciseTranslationsData | undefined,
+  itemKey: string,
+  fallbackArUrl: string,
+  lang: ExerciseLang
+): string {
+  if (lang === 'ar') return fallbackArUrl;
+  const entry = data?.dynamicTexts?.[`${itemKey}__aud`];
+  if (!entry) return fallbackArUrl;
+  const picked = lang === 'th' ? entry.th : entry.en;
+  return (picked || '').trim() || fallbackArUrl;
+}
+

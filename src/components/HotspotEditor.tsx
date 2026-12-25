@@ -1381,6 +1381,8 @@ export default function HotspotEditor({
                             textToRead={selectedHotspot.autoReadText || selectedHotspot.title || ''}
                             lang="en"
                             audioUrl={selectedHotspot.audioUrlEn || ''}
+                            translationText={selectedHotspot.autoReadTextEn || ''}
+                            onTranslationChange={(val) => updateSelected({ autoReadTextEn: val })}
                             filePrefix={`hs_${selectedHotspot.id}_en`}
                             onAudioSaved={(url) => updateSelected({ audioUrlEn: url })}
                             compact
@@ -1401,6 +1403,8 @@ export default function HotspotEditor({
                             textToRead={selectedHotspot.autoReadText || selectedHotspot.title || ''}
                             lang="th"
                             audioUrl={selectedHotspot.audioUrlTh || ''}
+                            translationText={selectedHotspot.autoReadTextTh || ''}
+                            onTranslationChange={(val) => updateSelected({ autoReadTextTh: val })}
                             filePrefix={`hs_${selectedHotspot.id}_th`}
                             onAudioSaved={(url) => updateSelected({ audioUrlTh: url })}
                             compact

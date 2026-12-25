@@ -14,6 +14,7 @@ import {
   getCatchAdminToken,
 } from '../bridge/catchApi';
 import QuickAudioAction from '../../components/QuickAudioAction';
+import ExtraLangAudioDrawer from '../../components/ExtraLangAudioDrawer';
 import {
   QuestionBlockType,
   parseQuestionBlocks,
@@ -1448,6 +1449,13 @@ export const CatchAdminManager: React.FC<CatchAdminManagerProps> = ({
                         filePrefix={`catch_q_${editingInfo?.exerciseNumber || 1}`}
                         onAudioSaved={setQAudioUrl}
                         compact
+                      />
+                      <ExtraLangAudioDrawer
+                        adminToken={getCatchAdminToken()}
+                        moduleKey="catch"
+                        itemKey={`ex_${editingInfo?.exerciseId || `${(selectedSubjectMode === 'new' ? newSubjectName : existingSubjectName).trim()}_${editingInfo?.exerciseNumber || 1}`}_q`}
+                        arabicText={qText || correctAnswer || ''}
+                        filePrefix={`catch_q_${editingInfo?.exerciseNumber || 1}`}
                       />
                     </div>
                   )}

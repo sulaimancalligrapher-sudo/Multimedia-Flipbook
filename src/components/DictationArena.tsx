@@ -3,6 +3,7 @@ import {
   fetchExerciseTrFromSheets,
   getActiveUiLang,
   getExDynamicText,
+  getExLocalizedAudioUrl,
   getExStaticText,
   getExerciseTrLocal,
   type ExerciseLang,
@@ -317,7 +318,12 @@ export default function DictationArena({
       setAudioNotice(null);
       setLoadingAudio(true);
       void playArabicLessonAudio({
-        audioUrl: displayAudioUrl,
+        audioUrl: getExLocalizedAudioUrl(
+          exTr,
+          `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+          displayAudioUrl,
+          activeLang
+        ),
         text: expectedDisplay,
         slow,
         callbacks: {
@@ -340,7 +346,7 @@ export default function DictationArena({
         },
       });
     },
-    [displayAudioUrl, expectedDisplay, playingAudio, loadingAudio]
+    [displayAudioUrl, expectedDisplay, exTr, activeLang, exercise.id, subject.subjectName, exercise.exerciseNumber, playingAudio, loadingAudio]
   );
 
   const stopVoiceRecording = () => {

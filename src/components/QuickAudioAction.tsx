@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
-import { Loader2, Sparkles, Square, Upload, Volume2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Languages, Loader2, Sparkles, Square, Upload, Volume2 } from 'lucide-react';
 import {
+  generateAndSaveBilingualTtsAudio,
   generateAndSaveTtsAudio,
   getPreferredAudioStorage,
   resolvePlayableAudioUrl,
@@ -8,15 +9,22 @@ import {
   uploadAudioBlobToStorage,
   type AudioStorageTarget,
 } from '../utils/audioStudio';
+import { translateSingleWithAI } from '../portal/bridge/translations';
 import type { ExerciseLang } from '../utils/exerciseTranslations';
 
 interface QuickAudioActionProps {
   adminToken: string;
+  /** Original Arabic text (read verbatim for AR; translated source + spoken second clip for EN/TH bilingual mode). */
   textToRead: string;
   lang?: ExerciseLang;
   audioUrl?: string;
   filePrefix?: string;
   onAudioSaved: (url: string) => void;
+  /** Optional controlled translation text for EN/TH review-before-generate flow. */
+  translationText?: string;
+  onTranslationChange?: (val: string) => void;
+  /** Default speaking mode for EN/TH: 'bilingual' (translation then Arabic) or 'translation_only'. */
+  defaultSpeakMode?: 'bilingual' | 'translation_only';
   compact?: boolean;
   dark?: boolean;
 }
@@ -28,21 +36,98 @@ export default function QuickAudioAction({
   audioUrl = '',
   filePrefix = 'audio',
   onAudioSaved,
+  translationText,
+  onTranslationChange,
+  defaultSpeakMode = 'bilingual',
   compact = false,
   dark = false,
 }: QuickAudioActionProps) {
+  const isForeign = lang === 'en' || lang === 'th';
   const [storage, setStorage] = useState<AudioStorageTarget>(() => getPreferredAudioStorage());
-  const [busy, setBusy] = useState<'gen' | 'up' | null>(null);
+  const [localTrText, setLocalTrText] = useState(translationText || '');
+  const [speakMode, setSpeakMode] = useState<'bilingual' | 'translation_only'>(defaultSpeakMode);
+  const [busy, setBusy] = useState<'tr' | 'gen' | 'up' | null>(null);
   const [playing, setPlaying] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (translationText !== undefined) {
+      setLocalTrText(translationText);
+    }
+  }, [translationText]);
+
+  const effectiveTrText = translationText !== undefined ? translationText : localTrText;
+  const updateTrText = (val: string) => {
+    setLocalTrText(val);
+    onTranslationChange?.(val);
+  };
 
   const changeStorage = (next: AudioStorageTarget) => {
     setStorage(next);
     setPreferredAudioStorage(next);
   };
 
+  const handleTranslate = async () => {
+    const src = textToRead.trim();
+    if (!src) {
+      setStatus({ ok: false, msg: 'اكتب النص العربي أولاً للترجمة' });
+      return;
+    }
+    setBusy('tr');
+    setStatus(null);
+    try {
+      const res = await translateSingleWithAI(src, undefined, 'ar');
+      const translated = (lang === 'th' ? res.th : res.en).trim();
+      if (!translated) {
+        setStatus({ ok: false, msg: 'تعذرت الترجمة التلقائية' });
+        return;
+      }
+      updateTrText(translated);
+      setStatus({ ok: true, msg: 'تمت الترجمة — راجعها أو عدّلها ثم اضغط توليد' });
+    } catch {
+      setStatus({ ok: false, msg: 'تعذر الاتصال بخدمة الترجمة' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleGenerate = async () => {
+    if (isForeign) {
+      if (!effectiveTrText.trim()) {
+        setStatus({ ok: false, msg: 'اضغط «ترجم» أو اكتب الترجمة أولاً ثم اضغط توليد' });
+        return;
+      }
+      setBusy('gen');
+      setStatus(null);
+      try {
+        const res = await generateAndSaveBilingualTtsAudio({
+          translationText: effectiveTrText.trim(),
+          arabicText: textToRead.trim(),
+          lang,
+          includeArabic: speakMode === 'bilingual' && Boolean(textToRead.trim()),
+          adminToken,
+          storage,
+          filePrefix,
+        });
+        if (!res.success || !res.url) {
+          setStatus({ ok: false, msg: res.error || 'تعذر التوليد' });
+          return;
+        }
+        onAudioSaved(res.url);
+        const targetLabel = res.storage === 'cloudinary' ? 'Cloudinary' : 'Drive';
+        setStatus({
+          ok: true,
+          msg: res.merged
+            ? `تم دمج (الترجمة + العربي) وحفظه في ${targetLabel}`
+            : `تم التوليد والحفظ في ${targetLabel}`,
+        });
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
+
     if (!textToRead.trim()) {
       setStatus({ ok: false, msg: 'اكتب النص أولاً' });
       return;
@@ -52,7 +137,7 @@ export default function QuickAudioAction({
     try {
       const res = await generateAndSaveTtsAudio({
         text: textToRead,
-        lang,
+        lang: 'ar',
         adminToken,
         storage,
         filePrefix,
@@ -125,8 +210,48 @@ export default function QuickAudioAction({
     ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50';
 
+  const inputCls = dark
+    ? 'border-slate-700 bg-slate-900 text-slate-100 placeholder-slate-500'
+    : 'border-slate-200 bg-white text-slate-800 placeholder-slate-400';
+
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
+      {isForeign && (
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              dir="ltr"
+              value={effectiveTrText}
+              onChange={(e) => updateTrText(e.target.value)}
+              placeholder={
+                lang === 'th'
+                  ? 'คำแปลภาษาไทย (اضغط «ترجم» أو اكتبها هنا)'
+                  : 'English translation (click «ترجم» or type here)'
+              }
+              className={`flex-1 min-w-0 rounded-lg border px-2 py-1 text-[11px] focus:outline-none focus:border-sky-500 ${inputCls}`}
+            />
+            <button
+              type="button"
+              onClick={() => void handleTranslate()}
+              disabled={busy !== null}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold shrink-0 cursor-pointer disabled:opacity-50 ${
+                dark
+                  ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+              }`}
+            >
+              {busy === 'tr' ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Languages className="w-3 h-3" />
+              )}
+              <span>ترجم</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-1.5">
         <select
           value={storage}
@@ -137,6 +262,18 @@ export default function QuickAudioAction({
           <option value="drive">Drive</option>
           <option value="cloudinary">Cloudinary</option>
         </select>
+
+        {isForeign && (
+          <select
+            value={speakMode}
+            onChange={(e) => setSpeakMode(e.target.value as 'bilingual' | 'translation_only')}
+            title="طريقة النطق"
+            className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer ${btnCls}`}
+          >
+            <option value="bilingual">الترجمة ثم العربي</option>
+            <option value="translation_only">الترجمة فقط</option>
+          </select>
+        )}
 
         <button
           type="button"

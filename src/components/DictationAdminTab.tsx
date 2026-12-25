@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
 import QuickAudioAction from './QuickAudioAction';
+import ExtraLangAudioDrawer from './ExtraLangAudioDrawer';
 import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
 import type {
   DictationExercise,
@@ -571,6 +572,13 @@ export default function DictationAdminTab({
                   audioUrl={draft.audioUrl || ''}
                   filePrefix={`dict_${draft.exerciseNumber}`}
                   onAudioSaved={(url) => setDraft((p) => ({ ...p, audioUrl: url }))}
+                />
+                <ExtraLangAudioDrawer
+                  adminToken={adminToken}
+                  moduleKey="dictation"
+                  itemKey={`ex_${draft.id || `${subjectName}_${draft.exerciseNumber}`}_q`}
+                  arabicText={draft.targetText.replace(/\|/g, ' ').trim() || draft.questionText || ''}
+                  filePrefix={`dict_${draft.exerciseNumber}`}
                 />
               </div>
             </div>

@@ -65,28 +65,25 @@ function normalizeTtsLang(raw: unknown): TtsLang {
 
 const TTS_LANG_CONFIG: Record<
   TtsLang,
-  { bcp47: string; tl: string; style: string; normalPrompt: string; slowPrompt: string }
+  { bcp47: string; tl: string; style: string; slowStyle: string }
 > = {
   ar: {
     bcp47: 'ar-SA',
     tl: 'ar',
-    style: 'Clear, articulate classical Arabic teacher',
-    normalPrompt: 'انطق باللغة العربية الفصحى الواضحة مع إبراز مخارج الحروف والتشكيل.',
-    slowPrompt: 'انطق ببطء شديد وبوضوح فائق لكل حركة وسكون ومد لتعليم المبتدئين.',
+    style: 'Clear, articulate classical Arabic teacher. Read ONLY the provided text verbatim with accurate pronunciation and diacritics. Do not add any introduction or extra words.',
+    slowStyle: 'Very slow, crystal-clear classical Arabic teacher for beginners. Read ONLY the provided text verbatim with accurate diacritics. Do not add any introduction or extra words.',
   },
   en: {
     bcp47: 'en-US',
     tl: 'en',
-    style: 'Clear, friendly, articulate English teacher',
-    normalPrompt: 'Read this text clearly and naturally in English for language learners.',
-    slowPrompt: 'Read this text very slowly and clearly in English for beginners.',
+    style: 'Clear, friendly, articulate English teacher. Read ONLY the provided text verbatim. Do not add any introduction or extra words.',
+    slowStyle: 'Very slow, clear English teacher for beginners. Read ONLY the provided text verbatim. Do not add any introduction or extra words.',
   },
   th: {
     bcp47: 'th-TH',
     tl: 'th',
-    style: 'Clear, friendly, articulate Thai teacher',
-    normalPrompt: 'อ่านข้อความนี้เป็นภาษาไทยอย่างชัดเจนและเป็นธรรมชาติสำหรับผู้เรียน',
-    slowPrompt: 'อ่านข้อความนี้ช้าๆ และชัดเจนมากเป็นภาษาไทยสำหรับผู้เริ่มต้น',
+    style: 'Clear, friendly, articulate Thai teacher. Read ONLY the provided text verbatim. Do not add any introduction or extra words.',
+    slowStyle: 'Very slow, clear Thai teacher for beginners. Read ONLY the provided text verbatim. Do not add any introduction or extra words.',
   },
 };
 
@@ -136,18 +133,16 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
   }
 
   try {
-    const speedInstruction = slow ? langCfg.slowPrompt : langCfg.normalPrompt;
-
     const interaction = await audioAi.interactions.create({
       model: TTS_MODEL,
       input: [
         {
           type: 'text',
-          text: `${speedInstruction} النص: "${text}"`,
+          text,
           annotations: [
             {
               type: 'speech_metadata',
-              style: langCfg.style,
+              style: slow ? langCfg.slowStyle : langCfg.style,
             },
           ],
         },
