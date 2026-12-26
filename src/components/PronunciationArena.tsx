@@ -506,12 +506,6 @@ export default function PronunciationArena({
             <p className="text-sm font-semibold text-slate-600">{localizedMeaning}</p>
           )}
 
-          {(card.autoReadText || card.exampleSentence) && (
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800">
-              {card.autoReadText || card.exampleSentence}
-            </div>
-          )}
-
           {(card.makhrajTip || card.notes) && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
               {card.makhrajTip || card.notes}

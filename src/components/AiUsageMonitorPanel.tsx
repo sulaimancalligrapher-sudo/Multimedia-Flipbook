@@ -41,6 +41,16 @@ const MODEL_META: Record<string, { title: string; role: string; provider: 'gemin
     role: 'المستوى الرابع — احتياطي صامت مستقل',
     provider: 'groq',
   },
+  'gemini-3.8-flash-lite-tts': {
+    title: 'Gemini 3.8 Flash Lite TTS',
+    role: 'توليد الصوت الأساسي (AR/EN/TH) — الحد المجاني 10 طلب/يوم',
+    provider: 'gemini',
+  },
+  'groq/orpheus-arabic-saudi': {
+    title: 'Groq Arabic TTS (orpheus-arabic-saudi)',
+    role: 'احتياطي الصوت العربي التلقائي — الحد المجاني 100 طلب/يوم',
+    provider: 'groq',
+  },
 };
 
 interface AiUsageMonitorPanelProps {

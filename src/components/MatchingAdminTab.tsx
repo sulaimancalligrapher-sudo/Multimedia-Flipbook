@@ -198,10 +198,11 @@ export default function MatchingAdminTab({
           audioUrl: row.leftAudioUrl,
         }),
       }))
-      .filter((p) => p.rightText && p.leftText);
+      .filter((p) => p.rightText || p.leftText);
 
-    if (serializedPairs.length < 2) {
-      setNotice({ ok: false, text: 'أضف زوجين مكتملين على الأقل.' });
+    const completePairsCount = serializedPairs.filter((p) => p.rightText && p.leftText).length;
+    if (completePairsCount < 2) {
+      setNotice({ ok: false, text: 'أضف زوجين مكتملين على الأقل (البطاقات المفردة تُحسب كبطاقات زائدة للمشترك).' });
       return;
     }
 
@@ -596,13 +597,26 @@ export default function MatchingAdminTab({
                 </button>
               </div>
 
-              {pairs.map((row, idx) => (
+              {pairs.map((row, idx) => {
+                const hasRight = Boolean(row.rightText.trim() || row.rightImageUrl.trim() || row.rightAudioUrl.trim());
+                const hasLeft = Boolean(row.leftText.trim() || row.leftImageUrl.trim() || row.leftAudioUrl.trim());
+                const isDistractor = (hasRight && !hasLeft) || (!hasRight && hasLeft);
+                return (
                 <div
                   key={row.id}
-                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                  className={`p-3 rounded-xl border space-y-2 ${
+                    isDistractor ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'
+                  }`}
                 >
                   <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                    <span>زوج #{idx + 1}</span>
+                    <div className="flex items-center gap-2">
+                      <span>زوج #{idx + 1}</span>
+                      {isDistractor && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                          بطاقة زائدة ({hasRight ? 'يمين فقط' : 'يسار فقط'})
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => setPairs((prev) => prev.filter((_, i) => i !== idx))}
@@ -779,7 +793,8 @@ export default function MatchingAdminTab({
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <button

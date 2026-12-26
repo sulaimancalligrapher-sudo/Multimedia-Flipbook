@@ -95,10 +95,10 @@ export function parseMatchingCardValue(raw?: string): ParsedMatchingCard {
   const firstPart = (sepIdx !== -1 ? trimmed.slice(0, sepIdx) : trimmed).trim();
   const spokenPart = (sepIdx !== -1 ? trimmed.slice(sepIdx + 2) : '').trim();
 
-  // Check multi-media pipe syntax inside firstPart: "صورة:... | صوت:..."
-  if (firstPart.includes('|')) {
+  // Check multi-media syntax inside firstPart: "صورة:... ;; صوت:..." (also accepts legacy "|")
+  if (firstPart.includes(';;') || firstPart.includes('|')) {
     const segs = firstPart
-      .split('|')
+      .split(/\s*(?:;;|\|)\s*/)
       .map((s) => s.trim())
       .filter(Boolean);
     let imageUrl = '';
@@ -187,7 +187,7 @@ export function formatMatchingCardValue(card: {
   const aud = (card.audioUrl || (card.type === 'audio' ? card.mediaUrl : '') || '').trim();
 
   if (img && aud) {
-    const head = `صورة:${img} | صوت:${aud}`;
+    const head = `صورة:${img} ;; صوت:${aud}`;
     return cleanText ? `${head} :: ${cleanText}` : head;
   }
   if (img) {

@@ -20,6 +20,7 @@ import {
   getDirectImageUrl,
 } from '../utils/matchingMedia';
 import { getAlternativeAudioUrls } from '../utils/mediaUrl';
+import { resolveAudioUrl } from '../../utils/mediaLinks';
 import { parseCatchSettingsString } from '../utils/catchArRewards';
 import {
   DictationTile,
@@ -1014,8 +1015,10 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
     }
 
     stopMediaAudio();
-    const candidates = getAlternativeAudioUrls(clean);
-    if (candidates.length === 0) candidates.push(clean);
+    const resolvedPrimary = resolveAudioUrl(clean);
+    const candidates = Array.from(
+      new Set([resolvedPrimary, ...getAlternativeAudioUrls(clean), clean].filter(Boolean))
+    );
 
     setPlayingMediaKey(key);
     let idx = 0;
@@ -2051,7 +2054,7 @@ export const CatchArena: React.FC<CatchArenaProps> = ({
                                 ) : (
                                   <Volume2 className="w-3.5 h-3.5" />
                                 )}
-                                <span className="hidden sm:inline">
+                                <span className="inline">
                                   {tr('catch_listen_question', 'استماع')}
                                 </span>
                               </button>

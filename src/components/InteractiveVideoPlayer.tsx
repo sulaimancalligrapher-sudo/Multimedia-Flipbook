@@ -323,6 +323,14 @@ export default function InteractiveVideoPlayer({
         };
       });
     };
+    if (tr.keepArabicText) {
+      return {
+        ...rawLesson,
+        videoUrl: tr.videoUrl?.trim() || rawLesson.videoUrl,
+        explainSound: tr.explainSound?.trim() || rawLesson.explainSound,
+        subtitleUrl: tr.subtitleUrl?.trim() || rawLesson.subtitleUrl,
+      };
+    }
     return {
       ...rawLesson,
       topic: tr.topic?.trim() || rawLesson.topic,
@@ -399,6 +407,7 @@ export default function InteractiveVideoPlayer({
     isCorrect: boolean | null;
   } | null>(null);
   const [playingQuestionAudio, setPlayingQuestionAudio] = useState(false);
+  const [isExplainPlaying, setIsExplainPlaying] = useState(false);
   const questionAudioRef = useRef<HTMLAudioElement | null>(null);
   const triggeredKeysRef = useRef<Set<string>>(new Set());
 
@@ -2055,9 +2064,55 @@ export default function InteractiveVideoPlayer({
           {/* TAB 1: STUDY & QUESTIONS */}
           {activeTab === 'study' && (
             <div className="space-y-5">
-              {lesson.instruction && (
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-800 leading-relaxed font-medium">
-                  {lesson.instruction}
+              {(lesson.instruction || resolvedExplainAudio) && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-3">
+                  <div className="text-sm text-slate-800 leading-relaxed font-medium flex-1 min-w-0">
+                    {lesson.instruction || vt('explain_audio_label', 'استمع إلى شرح المعلم')}
+                  </div>
+                  {resolvedExplainAudio && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const el = explainAudioRef.current;
+                          if (!el) return;
+                          if (!el.paused) {
+                            el.pause();
+                          } else {
+                            void el.play().catch(() => {});
+                          }
+                        }}
+                        className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer transition-colors ${
+                          isExplainPlaying
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                        }`}
+                        aria-label={isExplainPlaying ? 'إيقاف الشرح الصوتي' : 'تشغيل الشرح الصوتي'}
+                      >
+                        {isExplainPlaying ? (
+                          <>
+                            <Square className="w-3.5 h-3.5 fill-current" />
+                            <span>{vt('stop', 'إيقاف')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-3.5 h-3.5" />
+                            <span>{vt('listen', 'استماع')}</span>
+                          </>
+                        )}
+                      </button>
+                      <audio
+                        ref={explainAudioRef}
+                        src={resolvedExplainAudio}
+                        preload="metadata"
+                        onPlay={() => setIsExplainPlaying(true)}
+                        onPause={() => setIsExplainPlaying(false)}
+                        onEnded={() => setIsExplainPlaying(false)}
+                        onTimeUpdate={(e) => checkTriggersRef.current(e.currentTarget.currentTime, 'audio')}
+                        className="hidden"
+                      />
+                    </>
+                  )}
                 </div>
               )}
 
@@ -2082,22 +2137,6 @@ export default function InteractiveVideoPlayer({
                       <ZoomIn className="w-4 h-4" />
                     </button>
                   </div>
-                </div>
-              )}
-
-              {resolvedExplainAudio && (
-                <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
-                  <div className="text-xs font-extrabold text-indigo-900 flex items-center gap-1.5">
-                    <Volume2 className="w-4 h-4 text-indigo-600" />
-                    <span>{vt('explain_audio_label', 'تسجيل شرح المعلم المرفق بالدرس')}</span>
-                  </div>
-                  <audio
-                    ref={explainAudioRef}
-                    controls
-                    src={resolvedExplainAudio}
-                    onTimeUpdate={(e) => checkTriggersRef.current(e.currentTarget.currentTime, 'audio')}
-                    className="w-full h-10"
-                  />
                 </div>
               )}
 

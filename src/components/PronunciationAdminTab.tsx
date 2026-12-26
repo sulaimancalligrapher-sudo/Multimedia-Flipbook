@@ -14,7 +14,6 @@ import {
   Settings2,
   Trash2,
   Upload,
-  Volume2,
   X,
 } from 'lucide-react';
 import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
@@ -37,7 +36,7 @@ import {
   savePronunciationCardAdmin,
   savePronunciationCategoriesAdmin,
 } from '../utils/pronunciationClient';
-import { playArabicLessonAudio, stopAllAudio } from '../utils/arabicAudio';
+import { stopAllAudio } from '../utils/arabicAudio';
 import {
   DEFAULT_MAX_RETRIES,
   getRetryPolicyLabel,
@@ -118,7 +117,6 @@ export default function PronunciationAdminTab({
   const [extraSubjects, setExtraSubjects] = useState<string[]>([]);
   const [draft, setDraft] = useState<PronunciationCard>(() => EMPTY_CARD(1));
   const [previewing, setPreviewing] = useState(false);
-  const [testingAutoRead, setTestingAutoRead] = useState(false);
 
   // Subject Manager Modal
   const [subjectModalOpen, setSubjectModalOpen] = useState(false);
@@ -237,28 +235,6 @@ export default function PronunciationAdminTab({
     } finally {
       setUploadingField(null);
     }
-  };
-
-  const handleTestAutoRead = () => {
-    const text = (draft.autoReadText || draft.exampleSentence || draft.word || '').trim();
-    if (!text) return;
-    if (testingAutoRead) {
-      stopAllAudio();
-      setTestingAutoRead(false);
-      return;
-    }
-    setTestingAutoRead(true);
-    void playArabicLessonAudio({
-      text,
-      callbacks: {
-        onStart: () => setTestingAutoRead(true),
-        onEnd: () => setTestingAutoRead(false),
-        onError: (msg) => {
-          setTestingAutoRead(false);
-          setNotice({ ok: false, text: msg });
-        },
-      },
-    });
   };
 
   // Subject manager actions
@@ -618,40 +594,24 @@ export default function PronunciationAdminTab({
               />
             </div>
 
-            {/* Auto-Read Text with Test-Listen Button */}
+            {/* Reference Text for Voice & Translation (hidden from learner) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                نص للقراءة الآلية (اختياري — يُنطق آلياً إذا لا يوجد ملف صوت)
+                النص المرجعي للصوت والترجمة (مخفي عن المشترك)
               </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={draft.autoReadText ?? draft.exampleSentence ?? ''}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      autoReadText: e.target.value,
-                      exampleSentence: e.target.value,
-                    }))
-                  }
-                  placeholder="اتركه فارغاً لقراءة نص الدرس نفسه"
-                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={handleTestAutoRead}
-                  disabled={!(draft.autoReadText || draft.exampleSentence || draft.word).trim()}
-                  className={`inline-flex items-center gap-1 px-3 py-2 rounded-lg border text-xs font-bold shrink-0 cursor-pointer disabled:opacity-40 ${
-                    testingAutoRead
-                      ? 'bg-teal-600 text-white border-teal-600'
-                      : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
-                  }`}
-                  title="استماع للقراءة الآلية"
-                >
-                  <Volume2 className={`w-3.5 h-3.5 ${testingAutoRead ? 'animate-pulse' : ''}`} />
-                  <span>{testingAutoRead ? 'إيقاف' : 'استماع'}</span>
-                </button>
-              </div>
+              <input
+                type="text"
+                value={draft.autoReadText ?? draft.exampleSentence ?? ''}
+                onChange={(e) =>
+                  setDraft((p) => ({
+                    ...p,
+                    autoReadText: e.target.value,
+                    exampleSentence: e.target.value,
+                  }))
+                }
+                placeholder="اتركه فارغاً لاستخدام الكلمة / النص الرئيسي نفسه"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
+              />
             </div>
 
             {/* Image URL */}

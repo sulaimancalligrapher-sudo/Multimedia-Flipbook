@@ -87,8 +87,82 @@ const TTS_LANG_CONFIG: Record<
   },
 };
 
+const GROQ_TTS_MODEL = 'canopylabs/orpheus-arabic-saudi';
+const GROQ_TTS_CATALOG_KEY = 'groq/orpheus-arabic-saudi';
+
+async function synthesizeArabicWithGroq(
+  text: string
+): Promise<{ ok: boolean; audioBase64?: string; mimeType?: string; statusCode: number; error?: string }> {
+  const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+  if (!groqKey) {
+    return { ok: false, statusCode: 503, error: 'مفتاح GROQ_API_KEY غير مضبوط.' };
+  }
+  const clean = text.trim().slice(0, 200);
+  if (!clean) {
+    return { ok: false, statusCode: 400, error: 'النص فارغ.' };
+  }
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${groqKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: GROQ_TTS_MODEL,
+        input: clean,
+        voice: 'abdullah',
+        response_format: 'wav',
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      recordAiCall({
+        model: GROQ_TTS_CATALOG_KEY,
+        feature: 'tts',
+        ok: false,
+        statusCode: resp.status,
+        errorMessage: errText.slice(0, 240) || `HTTP ${resp.status}`,
+      });
+      await flushAiUsageBestEffort();
+      return {
+        ok: false,
+        statusCode: resp.status,
+        error: errText.slice(0, 240) || `Groq HTTP ${resp.status}`,
+      };
+    }
+    const arrayBuf = await resp.arrayBuffer();
+    const audioBase64 = Buffer.from(arrayBuf).toString('base64');
+    recordAiCall({
+      model: GROQ_TTS_CATALOG_KEY,
+      feature: 'tts',
+      ok: true,
+      statusCode: 200,
+    });
+    await flushAiUsageBestEffort();
+    return {
+      ok: true,
+      statusCode: 200,
+      audioBase64,
+      mimeType: 'audio/wav',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Groq TTS error';
+    recordAiCall({
+      model: GROQ_TTS_CATALOG_KEY,
+      feature: 'tts',
+      ok: false,
+      statusCode: 500,
+      errorMessage: msg,
+    });
+    await flushAiUsageBestEffort();
+    return { ok: false, statusCode: 500, error: msg };
+  }
+}
+
 /**
  * High-fidelity multi-language TTS (AR/EN/TH) via Gemini Studio Voice (gemini-3.8-flash-lite-tts, voice: Kore)
+ * with automatic Groq Arabic TTS fallback (canopylabs/orpheus-arabic-saudi, voice: abdullah) on 429/cooldown.
  */
 export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void> {
   if ((req.method || 'POST').toUpperCase() === 'OPTIONS') {
@@ -107,16 +181,38 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
   const langCfg = TTS_LANG_CONFIG[lang];
 
   if (!text) {
-    res.status(400).json({ success: false, error: 'Text is required' });
+    res.status(400).json({ success: false, error: 'يرجى إدخال نص للقراءة.' });
     return;
   }
 
-  if (text.length > 1000) {
-    res.status(400).json({ success: false, error: 'النص أطول من الحد المسموح به للنطق.' });
-    return;
-  }
+  const tryGroqFallback = async (reason: string) => {
+    if (lang === 'ar' && process.env.GROQ_API_KEY?.trim() && !isModelIn429Cooldown(GROQ_TTS_CATALOG_KEY)) {
+      const g = await synthesizeArabicWithGroq(text);
+      if (g.ok && g.audioBase64) {
+        res.status(200).json({
+          success: true,
+          lang: 'ar',
+          provider: 'groq',
+          audioBase64: g.audioBase64,
+          mimeType: g.mimeType || 'audio/wav',
+        });
+        return true;
+      }
+    }
+    res.status(429).json({
+      success: false,
+      quotaExhausted: true,
+      error: reason,
+    });
+    return false;
+  };
 
-  if (!process.env.GEMINI_API_KEY?.trim()) {
+  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+  if (!hasGeminiKey) {
+    if (lang === 'ar' && process.env.GROQ_API_KEY?.trim()) {
+      await tryGroqFallback('مفتاح Gemini API غير متوفر، وتعذر التوليد عبر Groq.');
+      return;
+    }
     res.status(503).json({
       success: false,
       error: 'مفتاح Gemini API غير متوفر في الخادم.',
@@ -125,10 +221,7 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
   }
 
   if (isModelIn429Cooldown(TTS_MODEL)) {
-    res.status(429).json({
-      success: false,
-      error: 'تم استنفاد حصة النطق الذكي مؤقتاً، يتم استخدام البث البديل.',
-    });
+    await tryGroqFallback('انتهت حصة Gemini الصوتية اليومية (10/يوم). يمكنك استخدام البث البديل أو رفع/تسجيل صوت.');
     return;
   }
 
@@ -171,7 +264,7 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
         errorMessage: 'لم يتم توليد الصوت',
       });
       await flushAiUsageBestEffort();
-      res.status(500).json({ success: false, error: 'لم يتم توليد الصوت' });
+      await tryGroqFallback('تعذر توليد الصوت عبر Gemini.');
       return;
     }
 
@@ -187,6 +280,7 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
     res.status(200).json({
       success: true,
       lang,
+      provider: 'gemini',
       audioBase64: audio.data,
       mimeType: audio.mime_type || 'audio/wav',
     });
@@ -201,7 +295,11 @@ export async function handleTts(req: ApiRequest, res: ApiResponse): Promise<void
       errorMessage: message,
     });
     await flushAiUsageBestEffort();
-    res.status(statusCode === 429 ? 429 : 500).json({
+    if (statusCode === 429) {
+      await tryGroqFallback('انتهت حصة Gemini الصوتية اليومية (10/يوم). يمكنك استخدام البث البديل أو رفع/تسجيل صوت.');
+      return;
+    }
+    res.status(500).json({
       success: false,
       error: `تعذر توليد الصوت بالذكاء الاصطناعي: ${message}`,
     });

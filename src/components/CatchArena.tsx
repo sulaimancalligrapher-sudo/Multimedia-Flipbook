@@ -195,20 +195,23 @@ export default function CatchArena({
           '',
           activeLang
         );
-        if (!locAudio) {
-          return { ...ex, questionText: locQuestion };
-        }
-        // Preserve image blocks from original question if translation dropped them
+        // Always preserve image/audio blocks from original question if translation dropped them
         const locBlocks = parseQuestionBlocks(locQuestion);
         const hasAudio = locBlocks.some((b) => b.type === 'audio');
         const hasImage = locBlocks.some((b) => b.type === 'image');
         const origImages = origBlocks.filter((b) => b.type === 'image');
-        const nextBlocks = [
-          ...(hasAudio
-            ? locBlocks.map((b) => (b.type === 'audio' ? { ...b, value: locAudio } : b))
-            : [...locBlocks, { type: 'audio' as const, value: locAudio }]),
-          ...(!hasImage ? origImages : []),
-        ];
+        const origAudios = origBlocks.filter((b) => b.type === 'audio');
+        let nextBlocks = [...locBlocks];
+        if (locAudio) {
+          nextBlocks = hasAudio
+            ? nextBlocks.map((b) => (b.type === 'audio' ? { ...b, value: locAudio } : b))
+            : [...nextBlocks, { type: 'audio' as const, value: locAudio }];
+        } else if (!hasAudio && origAudios.length > 0) {
+          nextBlocks = [...nextBlocks, ...origAudios];
+        }
+        if (!hasImage && origImages.length > 0) {
+          nextBlocks = [...nextBlocks, ...origImages];
+        }
         return {
           ...ex,
           questionText: formatQuestionBlocks(nextBlocks),

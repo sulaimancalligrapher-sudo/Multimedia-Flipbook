@@ -780,6 +780,38 @@ export default function VideoLessonTranslationsPanel({
               onAudioSaved={(url) => updateLocaleField('explainSound', url)}
             />
           </div>
+          <div className="md:col-span-2 pt-2 border-t border-sky-200/70">
+            <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+              وضع عرض النص للغة {LOCALE_LABELS[locale].name}
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => updateLocaleField('keepArabicText', false)}
+                className={`px-3 py-2 rounded-xl border text-[11px] font-bold text-right cursor-pointer transition-colors ${
+                  !locData.keepArabicText
+                    ? 'bg-sky-700 text-white border-sky-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                عرض النص مترجماً + صوت اللغة
+              </button>
+              <button
+                type="button"
+                onClick={() => updateLocaleField('keepArabicText', true)}
+                className={`px-3 py-2 rounded-xl border text-[11px] font-bold text-right cursor-pointer transition-colors ${
+                  Boolean(locData.keepArabicText)
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                تثبيت النص العربي + صوت اللغة فقط
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-500 mt-1">
+              عند اختيار «تثبيت النص العربي»، يبقى عنوان الدرس والتعليمات والأسئلة باللغة العربية بينما يعمل صوت الشرح والفيديو المدبلج حسب لغة المشترك.
+            </p>
+          </div>
         </div>
       </div>
 

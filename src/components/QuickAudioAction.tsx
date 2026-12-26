@@ -8,6 +8,7 @@ import {
   setPreferredAudioStorage,
   uploadAudioBlobToStorage,
   type AudioStorageTarget,
+  type TtsEngineSource,
 } from '../utils/audioStudio';
 import { setPortalAuthContext } from '../portal/bridge/portalApi';
 import { translateTextStrict } from '../portal/bridge/translations';
@@ -49,8 +50,14 @@ export default function QuickAudioAction({
   const [speakMode, setSpeakMode] = useState<'bilingual' | 'translation_only'>(defaultSpeakMode);
   const [busy, setBusy] = useState<'tr' | 'gen' | 'up' | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; msg: string; offerFallback?: boolean } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const sourceLabel = (src?: TtsEngineSource) => {
+    if (src === 'groq') return 'Groq';
+    if (src === 'stream') return 'البث البديل';
+    return 'Gemini';
+  };
 
   useEffect(() => {
     if (translationText !== undefined) {
@@ -102,7 +109,7 @@ export default function QuickAudioAction({
     }
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (allowStreamFallback = false) => {
     if (isForeign) {
       if (!effectiveTrText.trim()) {
         setStatus({ ok: false, msg: 'اضغط «ترجم» أو اكتب الترجمة أولاً ثم اضغط توليد' });
@@ -116,21 +123,30 @@ export default function QuickAudioAction({
           arabicText: textToRead.trim(),
           lang,
           includeArabic: speakMode === 'bilingual' && Boolean(textToRead.trim()),
+          allowStreamFallback,
           adminToken,
           storage,
           filePrefix,
         });
         if (!res.success || !res.url) {
-          setStatus({ ok: false, msg: res.error || 'تعذر التوليد' });
+          setStatus({
+            ok: false,
+            msg: res.error || 'تعذر التوليد',
+            offerFallback: Boolean(res.quotaExhausted || !allowStreamFallback),
+          });
           return;
         }
         onAudioSaved(res.url);
         const targetLabel = res.storage === 'cloudinary' ? 'Cloudinary' : 'Drive';
+        const engineText =
+          res.merged && res.arabicSource && res.arabicSource !== res.source
+            ? `${sourceLabel(res.source)} + ${sourceLabel(res.arabicSource)}`
+            : sourceLabel(res.source);
         setStatus({
           ok: true,
           msg: res.merged
-            ? `تم دمج (الترجمة + العربي) وحفظه في ${targetLabel}`
-            : `تم التوليد والحفظ في ${targetLabel}`,
+            ? `تم دمج (الترجمة + العربي) عبر ${engineText} وحفظه في ${targetLabel}`
+            : `تم التوليد عبر ${engineText} والحفظ في ${targetLabel}`,
         });
       } finally {
         setBusy(null);
@@ -148,21 +164,24 @@ export default function QuickAudioAction({
       const res = await generateAndSaveTtsAudio({
         text: textToRead,
         lang: 'ar',
+        allowStreamFallback,
         adminToken,
         storage,
         filePrefix,
       });
       if (!res.success || !res.url) {
-        setStatus({ ok: false, msg: res.error || 'تعذر التوليد' });
+        setStatus({
+          ok: false,
+          msg: res.error || 'تعذر التوليد',
+          offerFallback: Boolean(res.quotaExhausted || !allowStreamFallback),
+        });
         return;
       }
       onAudioSaved(res.url);
+      const targetLabel = res.storage === 'cloudinary' ? 'Cloudinary' : 'Drive';
       setStatus({
         ok: true,
-        msg:
-          res.storage === 'cloudinary'
-            ? 'تم التوليد والحفظ في Cloudinary'
-            : 'تم التوليد والحفظ في Drive',
+        msg: `تم التوليد عبر ${sourceLabel(res.source)} والحفظ في ${targetLabel}`,
       });
     } finally {
       setBusy(null);
@@ -287,7 +306,7 @@ export default function QuickAudioAction({
 
         <button
           type="button"
-          onClick={() => void handleGenerate()}
+          onClick={() => void handleGenerate(false)}
           disabled={busy !== null}
           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold cursor-pointer disabled:opacity-50 ${
             dark
@@ -339,13 +358,29 @@ export default function QuickAudioAction({
       </div>
 
       {status && (
-        <p
-          className={`text-[10px] font-medium ${
-            status.ok ? (dark ? 'text-emerald-400' : 'text-emerald-700') : 'text-rose-500'
-          }`}
-        >
-          {status.msg}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p
+            className={`text-[10px] font-medium ${
+              status.ok ? (dark ? 'text-emerald-400' : 'text-emerald-700') : 'text-rose-500'
+            }`}
+          >
+            {status.msg}
+          </p>
+          {!status.ok && status.offerFallback && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void handleGenerate(true)}
+              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold cursor-pointer disabled:opacity-50 ${
+                dark
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              استخدم البث البديل
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

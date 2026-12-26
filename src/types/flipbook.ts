@@ -200,6 +200,7 @@ export interface VideoLessonTranslationLocale {
   explainSound?: string;
   subtitleUrl?: string;
   uploadTitle?: string;
+  keepArabicText?: boolean;
   questions?: Record<string, VideoQuestionTranslation>;
   audioQuestions?: Record<string, VideoQuestionTranslation>;
 }

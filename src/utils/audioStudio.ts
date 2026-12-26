@@ -144,34 +144,51 @@ export async function uploadAudioBlobToStorage(params: {
   }
 }
 
+export type TtsEngineSource = 'gemini' | 'groq' | 'stream';
+
 export async function generateTtsBlob(params: {
   text: string;
   lang: ExerciseLang;
   slow?: boolean;
-}): Promise<{ success: boolean; blob?: Blob; mimeType?: string; ext?: string; source?: 'gemini' | 'stream'; error?: string }> {
+  allowStreamFallback?: boolean;
+}): Promise<{
+  success: boolean;
+  blob?: Blob;
+  mimeType?: string;
+  ext?: string;
+  source?: TtsEngineSource;
+  quotaExhausted?: boolean;
+  error?: string;
+}> {
   const cleanText = params.text.trim();
   if (!cleanText) {
     return { success: false, error: 'اكتب النص أولاً قبل توليد الصوت.' };
   }
 
-  // 1) Try Gemini Studio Voice first (high quality)
-  try {
-    const res = await fetch('/api/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: cleanText,
-        lang: params.lang,
-        slow: Boolean(params.slow),
-      }),
-    });
-    if (res.ok) {
+  let quotaExhausted = false;
+  let lastError = '';
+
+  // 1) Try Gemini Studio Voice first (with automatic Groq Arabic TTS fallback on the server)
+  if (!params.allowStreamFallback) {
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: cleanText,
+          lang: params.lang,
+          slow: Boolean(params.slow),
+        }),
+      });
       const data = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         audioBase64?: string;
         mimeType?: string;
+        provider?: 'gemini' | 'groq';
+        quotaExhausted?: boolean;
+        error?: string;
       };
-      if (data.success && data.audioBase64) {
+      if (res.ok && data.success && data.audioBase64) {
         const mimeType = data.mimeType || 'audio/wav';
         const ext = mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : 'wav';
         return {
@@ -179,15 +196,27 @@ export async function generateTtsBlob(params: {
           blob: base64ToBlob(data.audioBase64, mimeType),
           mimeType,
           ext,
-          source: 'gemini',
+          source: data.provider === 'groq' ? 'groq' : 'gemini',
         };
       }
+      quotaExhausted = Boolean(data.quotaExhausted || res.status === 429);
+      lastError = data.error || '';
+    } catch {
+      lastError = 'تعذر الاتصال بخادم توليد الصوت.';
     }
-  } catch {
-    // fall through to stream fallback
+
+    return {
+      success: false,
+      quotaExhausted,
+      error:
+        lastError ||
+        (quotaExhausted
+          ? 'انتهت الحصة الصوتية المجانية لهذا اليوم. يمكنك استخدام البث البديل أو رفع/تسجيل صوت.'
+          : 'تعذر توليد الصوت حالياً. يمكنك إعادة المحاولة أو استخدام البث البديل أو رفع ملف صوت.'),
+    };
   }
 
-  // 2) Fallback: Universal multi-language audio stream (zero Gemini quota)
+  // 2) Explicit fallback: Universal multi-language audio stream (zero AI quota)
   try {
     const streamRes = await fetch(
       `/api/tts-stream?lang=${encodeURIComponent(params.lang)}&text=${encodeURIComponent(cleanText)}`
@@ -210,7 +239,7 @@ export async function generateTtsBlob(params: {
 
   return {
     success: false,
-    error: 'تعذر توليد الصوت حالياً. حاول مرة أخرى أو ارفع ملف صوت جاهز.',
+    error: 'تعذر توليد الصوت عبر البث البديل. حاول مرة أخرى أو ارفع ملف صوت جاهز.',
   };
 }
 
@@ -322,6 +351,7 @@ export async function generateAndSaveTtsAudio(params: {
   text: string;
   lang: ExerciseLang;
   slow?: boolean;
+  allowStreamFallback?: boolean;
   adminToken: string;
   storage?: AudioStorageTarget;
   filePrefix?: string;
@@ -329,7 +359,8 @@ export async function generateAndSaveTtsAudio(params: {
   success: boolean;
   url?: string;
   storage: AudioStorageTarget;
-  source?: 'gemini' | 'stream';
+  source?: TtsEngineSource;
+  quotaExhausted?: boolean;
   error?: string;
 }> {
   const storage = params.storage || getPreferredAudioStorage();
@@ -337,11 +368,13 @@ export async function generateAndSaveTtsAudio(params: {
     text: params.text,
     lang: params.lang,
     slow: params.slow,
+    allowStreamFallback: params.allowStreamFallback,
   });
   if (!gen.success || !gen.blob) {
     return {
       success: false,
       storage,
+      quotaExhausted: gen.quotaExhausted,
       error: gen.error || 'تعذر توليد الصوت.',
     };
   }
@@ -376,6 +409,7 @@ export async function generateAndSaveBilingualTtsAudio(params: {
   lang: Exclude<ExerciseLang, 'ar'>;
   includeArabic: boolean;
   slow?: boolean;
+  allowStreamFallback?: boolean;
   adminToken: string;
   storage?: AudioStorageTarget;
   filePrefix?: string;
@@ -384,6 +418,9 @@ export async function generateAndSaveBilingualTtsAudio(params: {
   url?: string;
   storage: AudioStorageTarget;
   merged?: boolean;
+  source?: TtsEngineSource;
+  arabicSource?: TtsEngineSource;
+  quotaExhausted?: boolean;
   error?: string;
 }> {
   const storage = params.storage || getPreferredAudioStorage();
@@ -403,11 +440,13 @@ export async function generateAndSaveBilingualTtsAudio(params: {
     text: trText,
     lang: params.lang,
     slow: params.slow,
+    allowStreamFallback: params.allowStreamFallback,
   });
   if (!trGen.success || !trGen.blob) {
     return {
       success: false,
       storage,
+      quotaExhausted: trGen.quotaExhausted,
       error: trGen.error || 'تعذر توليد صوت الترجمة.',
     };
   }
@@ -415,18 +454,32 @@ export async function generateAndSaveBilingualTtsAudio(params: {
   let finalBlob = trGen.blob;
   let finalExt = trGen.ext || 'mp3';
   let merged = false;
+  let arabicSource: TtsEngineSource | undefined;
 
   if (params.includeArabic && arText) {
     const arGen = await generateTtsBlob({
       text: arText,
       lang: 'ar',
       slow: params.slow,
+      allowStreamFallback: params.allowStreamFallback,
     });
-    if (arGen.success && arGen.blob) {
+    if (!arGen.success || !arGen.blob) {
+      if (arGen.quotaExhausted && !params.allowStreamFallback) {
+        return {
+          success: false,
+          storage,
+          quotaExhausted: true,
+          error:
+            arGen.error ||
+            'انتهت حصة الصوت العربي اليومية قبل الدمج. يمكنك استخدام البث البديل أو رفع/تسجيل صوت.',
+        };
+      }
+    } else {
       const stitched = await mergeAudioBlobsToWav(trGen.blob, arGen.blob, 0.42);
       finalBlob = stitched.blob;
       finalExt = stitched.ext;
       merged = true;
+      arabicSource = arGen.source;
     }
   }
 
@@ -452,6 +505,8 @@ export async function generateAndSaveBilingualTtsAudio(params: {
     url: uploaded.url,
     storage: uploaded.storage,
     merged,
+    source: trGen.source,
+    arabicSource,
   };
 }
 

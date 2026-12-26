@@ -95,6 +95,7 @@ export default function DictationAdminTab({
   const [extraSubjects, setExtraSubjects] = useState<string[]>([]);
   const [draft, setDraft] = useState<DictationExercise>(() => EMPTY_EXERCISE(1));
   const [previewing, setPreviewing] = useState(false);
+  const [ttsSource, setTtsSource] = useState<'question' | 'target'>('question');
 
   // Subject Manager Modal
   const [subjectModalOpen, setSubjectModalOpen] = useState(false);
@@ -151,6 +152,7 @@ export default function DictationAdminTab({
         lockOnMistake: Boolean(draft.lockOnMistake),
         allowRetry: maxRetriesVal !== 0,
         maxRetries: maxRetriesVal,
+        settingsString: '',
       });
       if (res.reauthRequired) {
         onSessionExpired(res.error);
@@ -568,21 +570,56 @@ export default function DictationAdminTab({
                     </>
                   )}
                 </div>
-                <QuickAudioAction
-                  adminToken={adminToken}
-                  textToRead={draft.targetText.replace(/\|/g, ' ').trim() || draft.questionText || ''}
-                  lang="ar"
-                  audioUrl={draft.audioUrl || ''}
-                  filePrefix={`dict_${draft.exerciseNumber}`}
-                  onAudioSaved={(url) => setDraft((p) => ({ ...p, audioUrl: url }))}
-                />
-                <ExtraLangAudioDrawer
-                  adminToken={adminToken}
-                  moduleKey="dictation"
-                  itemKey={makeExerciseAudioKey(subjectName, draft.exerciseNumber, 'q')}
-                  arabicText={draft.targetText.replace(/\|/g, ' ').trim() || draft.questionText || ''}
-                  filePrefix={`dict_${draft.exerciseNumber}`}
-                />
+                <div className="pt-1.5 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">مصدر التوليد والترجمة الصوتية:</span>
+                    <button
+                      type="button"
+                      onClick={() => setTtsSource('question')}
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                        ttsSource === 'question'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      قراءة نص السؤال
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTtsSource('target')}
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                        ttsSource === 'target'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      قراءة الإجابة
+                    </button>
+                  </div>
+                  <QuickAudioAction
+                    adminToken={adminToken}
+                    textToRead={
+                      ttsSource === 'question'
+                        ? draft.questionText.trim() || draft.targetText.replace(/\|/g, ' ').trim()
+                        : draft.targetText.replace(/\|/g, ' ').trim() || draft.questionText.trim()
+                    }
+                    lang="ar"
+                    audioUrl={draft.audioUrl || ''}
+                    filePrefix={`dict_${draft.exerciseNumber}_${ttsSource}`}
+                    onAudioSaved={(url) => setDraft((p) => ({ ...p, audioUrl: url }))}
+                  />
+                  <ExtraLangAudioDrawer
+                    adminToken={adminToken}
+                    moduleKey="dictation"
+                    itemKey={makeExerciseAudioKey(subjectName, draft.exerciseNumber, 'q')}
+                    arabicText={
+                      ttsSource === 'question'
+                        ? draft.questionText.trim() || draft.targetText.replace(/\|/g, ' ').trim()
+                        : draft.targetText.replace(/\|/g, ' ').trim() || draft.questionText.trim()
+                    }
+                    filePrefix={`dict_${draft.exerciseNumber}_${ttsSource}`}
+                  />
+                </div>
               </div>
             </div>
 

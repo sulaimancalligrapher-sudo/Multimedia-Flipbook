@@ -61,6 +61,7 @@ interface ShuffledCard {
   imageUrl: string;
   audioUrl: string;
   rawText: string;
+  isDistractor?: boolean;
 }
 
 function shuffleArray<T>(list: T[]): T[] {
@@ -177,30 +178,40 @@ export default function WordMatchingArena({
       const pid = pair.id || `pair-${idx}`;
       const r = parseMatchingCardValue(pair.rightText);
       const l = parseMatchingCardValue(pair.leftText);
-      rList.push({
-        id: `r-${pid}`,
-        pairId: pid,
-        pairIndex: idx + 1,
-        side: 'r',
-        cardType: r.type,
-        text: r.text,
-        mediaUrl: r.mediaUrl,
-        imageUrl: r.imageUrl,
-        audioUrl: r.audioUrl,
-        rawText: r.rawValue,
-      });
-      lList.push({
-        id: `l-${pid}`,
-        pairId: pid,
-        pairIndex: idx + 1,
-        side: 'l',
-        cardType: l.type,
-        text: l.text,
-        mediaUrl: l.mediaUrl,
-        imageUrl: l.imageUrl,
-        audioUrl: l.audioUrl,
-        rawText: l.rawValue,
-      });
+      const hasR = Boolean(r.rawValue.trim() && (r.text || r.imageUrl || r.audioUrl));
+      const hasL = Boolean(l.rawValue.trim() && (l.text || l.imageUrl || l.audioUrl));
+      if (!hasR && !hasL) return;
+      const isDistractor = !(hasR && hasL);
+      if (hasR) {
+        rList.push({
+          id: `r-${pid}`,
+          pairId: pid,
+          pairIndex: idx + 1,
+          side: 'r',
+          cardType: r.type,
+          text: r.text,
+          mediaUrl: r.mediaUrl,
+          imageUrl: r.imageUrl,
+          audioUrl: r.audioUrl,
+          rawText: r.rawValue,
+          isDistractor,
+        });
+      }
+      if (hasL) {
+        lList.push({
+          id: `l-${pid}`,
+          pairId: pid,
+          pairIndex: idx + 1,
+          side: 'l',
+          cardType: l.type,
+          text: l.text,
+          mediaUrl: l.mediaUrl,
+          imageUrl: l.imageUrl,
+          audioUrl: l.audioUrl,
+          rawText: l.rawValue,
+          isDistractor,
+        });
+      }
     });
     setRightItems(shuffleArray(rList));
     setLeftItems(shuffleArray(lList));
@@ -297,10 +308,20 @@ export default function WordMatchingArena({
     void audio.play().catch(() => setPlayingAudioKey(null));
   };
 
+  const completePairsCount = useMemo(() => {
+    return exercise.pairs.filter((pair) => {
+      const r = parseMatchingCardValue(pair.rightText);
+      const l = parseMatchingCardValue(pair.leftText);
+      const hasR = Boolean(r.rawValue.trim() && (r.text || r.imageUrl || r.audioUrl));
+      const hasL = Boolean(l.rawValue.trim() && (l.text || l.imageUrl || l.audioUrl));
+      return hasR && hasL;
+    }).length;
+  }, [exercise.pairs]);
+
   const finishAndSubmit = useCallback(
     async (finalCorrect: number, finalWrong: number) => {
       setExerciseFinished(true);
-      const totalPairs = Math.max(1, exercise.pairs.length);
+      const totalPairs = Math.max(1, completePairsCount);
       const denominator = effectiveLockOnMistake
         ? totalPairs
         : Math.max(totalPairs, finalCorrect + finalWrong);
@@ -404,7 +425,7 @@ export default function WordMatchingArena({
         return;
       }
 
-      if (rightCard.pairId === leftCard.pairId) {
+      if (!rightCard.isDistractor && !leftCard.isDistractor && rightCard.pairId === leftCard.pairId) {
         playMatchingChime('success');
         const nextMatched = new Set(matchedPairIds);
         nextMatched.add(rightCard.pairId);
@@ -413,7 +434,7 @@ export default function WordMatchingArena({
         setCorrectCount(nextCorrect);
         setSelectedRightId(null);
 
-        if (nextMatched.size + lockedWrongPairIds.size >= exercise.pairs.length) {
+        if (nextMatched.size + lockedWrongPairIds.size >= Math.max(1, completePairsCount)) {
           void finishAndSubmit(nextCorrect, wrongCount);
         }
       } else {
@@ -424,12 +445,12 @@ export default function WordMatchingArena({
           setWrongFlashIds([rightCard.id, leftCard.id]);
           window.setTimeout(() => setWrongFlashIds([]), 550);
         }
-        if (effectiveLockOnMistake) {
+        if (effectiveLockOnMistake && !rightCard.isDistractor) {
           const nextLocked = new Set(lockedWrongPairIds);
           nextLocked.add(rightCard.pairId);
           setLockedWrongPairIds(nextLocked);
           setSelectedRightId(null);
-          if (matchedPairIds.size + nextLocked.size >= exercise.pairs.length) {
+          if (matchedPairIds.size + nextLocked.size >= Math.max(1, completePairsCount)) {
             void finishAndSubmit(correctCount, nextWrong);
           }
         } else {
@@ -446,7 +467,7 @@ export default function WordMatchingArena({
       wrongCount,
       showMistakeFeedback,
       effectiveLockOnMistake,
-      exercise.pairs.length,
+      completePairsCount,
       finishAndSubmit,
     ]
   );
@@ -684,7 +705,7 @@ export default function WordMatchingArena({
     );
   }
 
-  const totalPairs = exercise.pairs.length;
+  const totalPairs = Math.max(1, completePairsCount);
   const doneCount = matchedPairIds.size + lockedWrongPairIds.size;
   const canRetry = adminToken || maxRetries < 0 ? true : attemptsUsed < maxRetries + 1;
 
