@@ -20,7 +20,10 @@ import {
   type AiUsageReport,
 } from '../utils/matchingClient';
 
-const MODEL_META: Record<string, { title: string; role: string; provider: 'gemini' | 'groq' }> = {
+const MODEL_META: Record<
+  string,
+  { title: string; role: string; provider: 'gemini' | 'groq' | 'azure' | 'edge' | 'google' }
+> = {
   'gemini-3.5-transcribe': {
     title: 'Gemini 3.5 Transcribe',
     role: 'المستوى الأول — تفريغ صوتي متخصص (v1beta)',
@@ -43,13 +46,28 @@ const MODEL_META: Record<string, { title: string; role: string; provider: 'gemin
   },
   'gemini-3.8-flash-lite-tts': {
     title: 'Gemini 3.8 Flash Lite TTS',
-    role: 'توليد الصوت الأساسي (AR/EN/TH) — الحد المجاني 10 طلب/يوم',
+    role: 'توليد الصوت (AR/EN/TH) — الحد المجاني 10 طلب/يوم',
     provider: 'gemini',
   },
   'groq/orpheus-arabic-saudi': {
     title: 'Groq Arabic TTS (orpheus-arabic-saudi)',
-    role: 'احتياطي الصوت العربي التلقائي — الحد المجاني 100 طلب/يوم',
+    role: 'توليد الصوت العربي (لهجة سعودية) — الحد المجاني 100 طلب/يوم',
     provider: 'groq',
+  },
+  'azure/speech-tts': {
+    title: 'Azure Speech Neural TTS (F0)',
+    role: 'توليد صوت عصبي (AR/EN/TH) — مجاني 500,000 حرف/شهر',
+    provider: 'azure',
+  },
+  'edge/neural-tts': {
+    title: 'Edge Neural TTS (تجريبي مجاني)',
+    role: 'أصوات عصبية بدون مفتاح (AR/EN/TH) — غير رسمي للتجربة',
+    provider: 'edge',
+  },
+  'google/tts-stream': {
+    title: 'البث البديل (Google Translate TTS)',
+    role: 'صوت آلي احتياطي عند الطلب فقط (AR/EN/TH)',
+    provider: 'google',
   },
 };
 
@@ -425,10 +443,24 @@ export default function AiUsageMonitorPanel({
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
                             meta.provider === 'gemini'
                               ? 'bg-sky-100 text-sky-800'
-                              : 'bg-emerald-100 text-emerald-800'
+                              : meta.provider === 'azure'
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : meta.provider === 'edge'
+                                  ? 'bg-purple-100 text-purple-800'
+                                  : meta.provider === 'google'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-100 text-emerald-800'
                           }`}
                         >
-                          {meta.provider === 'gemini' ? 'Gemini' : 'Groq'}
+                          {meta.provider === 'gemini'
+                            ? 'Gemini'
+                            : meta.provider === 'azure'
+                              ? 'Azure'
+                              : meta.provider === 'edge'
+                                ? 'Edge'
+                                : meta.provider === 'google'
+                                  ? 'Google TTS'
+                                  : 'Groq'}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">{meta.role}</div>

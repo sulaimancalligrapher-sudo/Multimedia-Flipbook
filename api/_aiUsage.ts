@@ -85,6 +85,9 @@ export const AI_MODEL_CATALOG = [
   'gemini-3.5-flash-lite',
   'groq/whisper-large-v3-turbo',
   'groq/orpheus-arabic-saudi',
+  'azure/speech-tts',
+  'edge/neural-tts',
+  'google/tts-stream',
 ] as const;
 
 export const DEFAULT_FREE_MODEL_LIMITS: Record<string, number> = {
@@ -94,6 +97,9 @@ export const DEFAULT_FREE_MODEL_LIMITS: Record<string, number> = {
   'gemini-3.5-flash-lite': 1000,
   'groq/whisper-large-v3-turbo': 2000,
   'groq/orpheus-arabic-saudi': 100,
+  'azure/speech-tts': 1500,
+  'edge/neural-tts': 5000,
+  'google/tts-stream': 5000,
 };
 
 export const DEFAULT_PAID_MODEL_LIMITS: Record<string, number> = {
@@ -103,6 +109,9 @@ export const DEFAULT_PAID_MODEL_LIMITS: Record<string, number> = {
   'gemini-3.5-flash-lite': 15000,
   'groq/whisper-large-v3-turbo': 20000,
   'groq/orpheus-arabic-saudi': 5000,
+  'azure/speech-tts': 20000,
+  'edge/neural-tts': 10000,
+  'google/tts-stream': 10000,
 };
 
 // Module-scope Gemini SDK clients (never instantiate per request)

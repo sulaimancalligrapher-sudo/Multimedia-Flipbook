@@ -3,6 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   Activity,
   AlertTriangle,
+  Award,
   BookOpen,
   BookPlus,
   Check,
@@ -124,6 +125,7 @@ import WritingAdminTab from './WritingAdminTab';
 const MarkingAdminTab = lazy(() => import('./MarkingAdminTab'));
 const PortalAdminTab = lazy(() => import('./PortalAdminTab'));
 const HomeContentAdminTab = lazy(() => import('./HomeContentAdminTab'));
+const ReportsCertificatesAdminTab = lazy(() => import('./ReportsCertificatesAdminTab'));
 
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
 
@@ -188,7 +190,7 @@ interface AdminWorkspaceProps {
   onNavigateStandaloneMarking?: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'portal' | 'homeContent' | 'telegram' | 'ai' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'portal' | 'homeContent' | 'telegram' | 'ai' | 'reports' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -1345,6 +1347,18 @@ export default function AdminWorkspace({
             >
               <Activity className="w-3.5 h-3.5" />
               <span>مراقب الذكاء</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('reports'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'reports'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>التقارير والشهادات</span>
             </button>
             <button
               type="button"
@@ -2857,6 +2871,23 @@ export default function AdminWorkspace({
             adminToken={adminToken}
             onSessionExpired={handleSessionExpired}
           />
+        )}
+
+        {/* TAB: UNIFIED REPORTS, CERTIFICATES & PDF EXPORT */}
+        {tab === 'reports' && adminToken && (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                جاري تحميل التقارير والشهادات...
+              </div>
+            }
+          >
+            <ReportsCertificatesAdminTab
+              adminToken={adminToken}
+              siteTitle={siteSettings.siteTitle}
+              onSessionExpired={handleSessionExpired}
+            />
+          </Suspense>
         )}
 
         {/* TAB 3: DISPLAY, LOGO & SOCIAL SETTINGS */}

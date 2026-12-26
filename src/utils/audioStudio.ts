@@ -4,8 +4,11 @@ import { uploadMediaToDrive } from './sheetsClient';
 import type { ExerciseLang } from './exerciseTranslations';
 
 export type AudioStorageTarget = 'drive' | 'cloudinary';
+export type TtsEngineChoice = 'auto' | 'gemini' | 'azure' | 'edge' | 'groq' | 'stream';
+export type TtsEngineSource = 'gemini' | 'azure' | 'edge' | 'groq' | 'stream';
 
 const STORAGE_PREF_KEY = 'flipbook_audio_storage_target_v1';
+const ENGINE_PREF_KEY = 'flipbook_tts_engine_choice_v1';
 
 export function getPreferredAudioStorage(): AudioStorageTarget {
   try {
@@ -21,6 +24,69 @@ export function setPreferredAudioStorage(target: AudioStorageTarget): void {
     localStorage.setItem(STORAGE_PREF_KEY, target);
   } catch {
     // ignore
+  }
+}
+
+export function getPreferredTtsEngine(): TtsEngineChoice {
+  try {
+    const raw = localStorage.getItem(ENGINE_PREF_KEY);
+    if (raw === 'gemini' || raw === 'azure' || raw === 'edge' || raw === 'groq' || raw === 'stream') {
+      return raw;
+    }
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function setPreferredTtsEngine(engine: TtsEngineChoice): void {
+  try {
+    localStorage.setItem(ENGINE_PREF_KEY, engine);
+  } catch {
+    // ignore
+  }
+}
+
+export interface TtsEngineAvailability {
+  gemini: boolean;
+  azure: boolean;
+  groq: boolean;
+  edge: boolean;
+  stream: boolean;
+}
+
+let cachedEngineStatusPromise: Promise<TtsEngineAvailability> | null = null;
+
+export function fetchTtsEngineAvailability(): Promise<TtsEngineAvailability> {
+  if (!cachedEngineStatusPromise) {
+    cachedEngineStatusPromise = fetch('/api/tts', { method: 'GET' })
+      .then((r) => r.json())
+      .then((d: { engines?: Partial<TtsEngineAvailability> }) => ({
+        gemini: Boolean(d?.engines?.gemini),
+        azure: Boolean(d?.engines?.azure),
+        groq: Boolean(d?.engines?.groq),
+        edge: d?.engines?.edge !== false,
+        stream: true,
+      }))
+      .catch(() => ({ gemini: true, azure: false, groq: false, edge: true, stream: true }));
+  }
+  return cachedEngineStatusPromise;
+}
+
+export function getTtsEngineLabel(src?: TtsEngineSource | TtsEngineChoice): string {
+  switch (src) {
+    case 'gemini':
+      return 'Gemini';
+    case 'azure':
+      return 'Azure Speech';
+    case 'edge':
+      return 'Edge TTS (تجريبي)';
+    case 'groq':
+      return 'Groq';
+    case 'stream':
+      return 'البث البديل (Google)';
+    default:
+      return 'تلقائي';
   }
 }
 
@@ -144,12 +210,11 @@ export async function uploadAudioBlobToStorage(params: {
   }
 }
 
-export type TtsEngineSource = 'gemini' | 'groq' | 'stream';
-
 export async function generateTtsBlob(params: {
   text: string;
   lang: ExerciseLang;
   slow?: boolean;
+  engine?: TtsEngineChoice;
   allowStreamFallback?: boolean;
 }): Promise<{
   success: boolean;
@@ -165,82 +230,56 @@ export async function generateTtsBlob(params: {
     return { success: false, error: 'اكتب النص أولاً قبل توليد الصوت.' };
   }
 
-  let quotaExhausted = false;
-  let lastError = '';
+  const chosenEngine: TtsEngineChoice = params.allowStreamFallback
+    ? 'stream'
+    : params.engine || getPreferredTtsEngine();
 
-  // 1) Try Gemini Studio Voice first (with automatic Groq Arabic TTS fallback on the server)
-  if (!params.allowStreamFallback) {
-    try {
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: cleanText,
-          lang: params.lang,
-          slow: Boolean(params.slow),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        success?: boolean;
-        audioBase64?: string;
-        mimeType?: string;
-        provider?: 'gemini' | 'groq';
-        quotaExhausted?: boolean;
-        error?: string;
+  try {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: cleanText,
+        lang: params.lang,
+        slow: Boolean(params.slow),
+        engine: chosenEngine,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      success?: boolean;
+      audioBase64?: string;
+      mimeType?: string;
+      provider?: TtsEngineSource;
+      quotaExhausted?: boolean;
+      error?: string;
+    };
+    if (res.ok && data.success && data.audioBase64) {
+      const mimeType = data.mimeType || 'audio/mpeg';
+      const ext = mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : 'wav';
+      return {
+        success: true,
+        blob: base64ToBlob(data.audioBase64, mimeType),
+        mimeType,
+        ext,
+        source: data.provider || (chosenEngine === 'auto' ? 'gemini' : chosenEngine),
       };
-      if (res.ok && data.success && data.audioBase64) {
-        const mimeType = data.mimeType || 'audio/wav';
-        const ext = mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : 'wav';
-        return {
-          success: true,
-          blob: base64ToBlob(data.audioBase64, mimeType),
-          mimeType,
-          ext,
-          source: data.provider === 'groq' ? 'groq' : 'gemini',
-        };
-      }
-      quotaExhausted = Boolean(data.quotaExhausted || res.status === 429);
-      lastError = data.error || '';
-    } catch {
-      lastError = 'تعذر الاتصال بخادم توليد الصوت.';
     }
-
+    const quotaExhausted = Boolean(data.quotaExhausted || res.status === 429);
     return {
       success: false,
       quotaExhausted,
       error:
-        lastError ||
+        data.error ||
         (quotaExhausted
-          ? 'انتهت الحصة الصوتية المجانية لهذا اليوم. يمكنك استخدام البث البديل أو رفع/تسجيل صوت.'
-          : 'تعذر توليد الصوت حالياً. يمكنك إعادة المحاولة أو استخدام البث البديل أو رفع ملف صوت.'),
+          ? 'انتهت حصة المحرك المختار. يمكنك اختيار محرك آخر (Azure / Edge / Groq) أو البث البديل.'
+          : 'تعذر توليد الصوت حالياً. جرّب محركاً آخر أو ارفع ملف صوت.'),
+    };
+  } catch {
+    return {
+      success: false,
+      error: 'تعذر الاتصال بخادم توليد الصوت.',
     };
   }
-
-  // 2) Explicit fallback: Universal multi-language audio stream (zero AI quota)
-  try {
-    const streamRes = await fetch(
-      `/api/tts-stream?lang=${encodeURIComponent(params.lang)}&text=${encodeURIComponent(cleanText)}`
-    );
-    if (streamRes.ok) {
-      const blob = await streamRes.blob();
-      if (blob.size > 100) {
-        return {
-          success: true,
-          blob,
-          mimeType: 'audio/mpeg',
-          ext: 'mp3',
-          source: 'stream',
-        };
-      }
-    }
-  } catch {
-    // fall through
-  }
-
-  return {
-    success: false,
-    error: 'تعذر توليد الصوت عبر البث البديل. حاول مرة أخرى أو ارفع ملف صوت جاهز.',
-  };
 }
 
 function encodeAudioBufferToWavBlob(buffer: AudioBuffer): Blob {
@@ -351,6 +390,7 @@ export async function generateAndSaveTtsAudio(params: {
   text: string;
   lang: ExerciseLang;
   slow?: boolean;
+  engine?: TtsEngineChoice;
   allowStreamFallback?: boolean;
   adminToken: string;
   storage?: AudioStorageTarget;
@@ -368,6 +408,7 @@ export async function generateAndSaveTtsAudio(params: {
     text: params.text,
     lang: params.lang,
     slow: params.slow,
+    engine: params.engine,
     allowStreamFallback: params.allowStreamFallback,
   });
   if (!gen.success || !gen.blob) {
@@ -409,6 +450,7 @@ export async function generateAndSaveBilingualTtsAudio(params: {
   lang: Exclude<ExerciseLang, 'ar'>;
   includeArabic: boolean;
   slow?: boolean;
+  engine?: TtsEngineChoice;
   allowStreamFallback?: boolean;
   adminToken: string;
   storage?: AudioStorageTarget;
@@ -440,6 +482,7 @@ export async function generateAndSaveBilingualTtsAudio(params: {
     text: trText,
     lang: params.lang,
     slow: params.slow,
+    engine: params.engine,
     allowStreamFallback: params.allowStreamFallback,
   });
   if (!trGen.success || !trGen.blob) {
@@ -461,6 +504,7 @@ export async function generateAndSaveBilingualTtsAudio(params: {
       text: arText,
       lang: 'ar',
       slow: params.slow,
+      engine: params.engine,
       allowStreamFallback: params.allowStreamFallback,
     });
     if (!arGen.success || !arGen.blob) {

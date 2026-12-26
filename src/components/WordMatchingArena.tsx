@@ -159,6 +159,15 @@ export default function WordMatchingArena({
   const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  // SVG curved connecting lines between paired cards
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const [connections, setConnections] = useState<
+    Array<{ key: string; rightId: string; leftId: string; isCorrect: boolean; isTemp?: boolean }>
+  >([]);
+  const [svgLines, setSvgLines] = useState<
+    Array<{ key: string; d: string; x1: number; y1: number; x2: number; y2: number; isCorrect: boolean; isTemp?: boolean }>
+  >([]);
+
   // Voice mode recording (server-side Gemini -> Groq Whisper)
   const [isRecording, setIsRecording] = useState(false);
   const [isEvaluatingVoice, setIsEvaluatingVoice] = useState(false);
@@ -219,12 +228,74 @@ export default function WordMatchingArena({
     setMatchedPairIds(new Set());
     setLockedWrongPairIds(new Set());
     setWrongFlashIds([]);
+    setConnections([]);
+    setSvgLines([]);
     setCorrectCount(0);
     setWrongCount(0);
     setExerciseFinished(false);
     setSubmitNotice(null);
     setVoiceFeedback(null);
   }, [exercise]);
+
+  const recomputeSvgLines = useCallback(() => {
+    const container = gridContainerRef.current;
+    if (!container) return;
+    const cRect = container.getBoundingClientRect();
+    const next: Array<{
+      key: string;
+      d: string;
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      isCorrect: boolean;
+      isTemp?: boolean;
+    }> = [];
+    for (const conn of connections) {
+      const rEl = container.querySelector(`[data-card-id="${conn.rightId}"]`);
+      const lEl = container.querySelector(`[data-card-id="${conn.leftId}"]`);
+      if (!rEl || !lEl) continue;
+      const rRect = rEl.getBoundingClientRect();
+      const lRect = lEl.getBoundingClientRect();
+      const rCx = rRect.left + rRect.width / 2;
+      const lCx = lRect.left + lRect.width / 2;
+      const x1 = rCx > lCx ? rRect.left - cRect.left : rRect.right - cRect.left;
+      const y1 = rRect.top + rRect.height / 2 - cRect.top;
+      const x2 = rCx > lCx ? lRect.right - cRect.left : lRect.left - cRect.left;
+      const y2 = lRect.top + lRect.height / 2 - cRect.top;
+      const dx = Math.abs(x2 - x1);
+      const cpOffset = Math.max(24, dx * 0.45);
+      const c1x = rCx > lCx ? x1 - cpOffset : x1 + cpOffset;
+      const c2x = rCx > lCx ? x2 + cpOffset : x2 - cpOffset;
+      next.push({
+        key: conn.key,
+        d: `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`,
+        x1,
+        y1,
+        x2,
+        y2,
+        isCorrect: conn.isCorrect,
+        isTemp: conn.isTemp,
+      });
+    }
+    setSvgLines(next);
+  }, [connections]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(recomputeSvgLines);
+    const el = gridContainerRef.current;
+    let ro: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => recomputeSvgLines());
+      ro.observe(el);
+    }
+    window.addEventListener('resize', recomputeSvgLines);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', recomputeSvgLines);
+    };
+  }, [recomputeSvgLines, rightItems, leftItems]);
 
   useEffect(() => {
     buildShuffledCards();
@@ -433,6 +504,10 @@ export default function WordMatchingArena({
         setMatchedPairIds(nextMatched);
         setCorrectCount(nextCorrect);
         setSelectedRightId(null);
+        setConnections((prev) => [
+          ...prev.filter((c) => !c.isTemp && c.rightId !== rightCard.id && c.leftId !== leftCard.id),
+          { key: `ok-${rightCard.id}-${leftCard.id}`, rightId: rightCard.id, leftId: leftCard.id, isCorrect: true },
+        ]);
 
         if (nextMatched.size + lockedWrongPairIds.size >= Math.max(1, completePairsCount)) {
           void finishAndSubmit(nextCorrect, wrongCount);
@@ -441,6 +516,21 @@ export default function WordMatchingArena({
         playMatchingChime('error');
         const nextWrong = wrongCount + 1;
         setWrongCount(nextWrong);
+        const errKey = `err-${rightCard.id}-${leftCard.id}-${Date.now()}`;
+        if (effectiveLockOnMistake && !rightCard.isDistractor) {
+          setConnections((prev) => [
+            ...prev.filter((c) => c.rightId !== rightCard.id),
+            { key: errKey, rightId: rightCard.id, leftId: leftCard.id, isCorrect: false, isTemp: false },
+          ]);
+        } else if (showMistakeFeedback) {
+          setConnections((prev) => [
+            ...prev,
+            { key: errKey, rightId: rightCard.id, leftId: leftCard.id, isCorrect: false, isTemp: true },
+          ]);
+          window.setTimeout(() => {
+            setConnections((prev) => prev.filter((c) => c.key !== errKey));
+          }, 600);
+        }
         if (showMistakeFeedback) {
           setWrongFlashIds([rightCard.id, leftCard.id]);
           window.setTimeout(() => setWrongFlashIds([]), 550);
@@ -921,10 +1011,36 @@ export default function WordMatchingArena({
         </div>
       )}
 
-      {/* Two-Column Matching Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-5">
+      {/* Two-Column Matching Grid with SVG Curved Connecting Lines */}
+      <div ref={gridContainerRef} className="relative grid grid-cols-2 gap-6 sm:gap-10">
+        {svgLines.length > 0 && (
+          <svg
+            className="pointer-events-none absolute inset-0 w-full h-full z-10 overflow-visible"
+            aria-hidden="true"
+          >
+            {svgLines.map((line) => {
+              const strokeColor = line.isCorrect ? '#10b981' : '#f43f5e';
+              return (
+                <g key={line.key}>
+                  <path
+                    d={line.d}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={line.isCorrect ? 3.5 : 3}
+                    strokeLinecap="round"
+                    strokeDasharray={line.isCorrect ? undefined : '7 5'}
+                    opacity={line.isTemp ? 0.85 : 0.95}
+                  />
+                  <circle cx={line.x1} cy={line.y1} r={4.5} fill={strokeColor} />
+                  <circle cx={line.x2} cy={line.y2} r={4.5} fill={strokeColor} />
+                </g>
+              );
+            })}
+          </svg>
+        )}
+
         {/* Right Column */}
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 relative z-20">
           <div className="text-center text-xs font-bold text-slate-500 pb-1">{mt('col_first')}</div>
           {rightItems.map((card) => {
             const isMatched = matchedPairIds.has(card.pairId);
@@ -934,14 +1050,15 @@ export default function WordMatchingArena({
             return (
               <button
                 key={card.id}
+                data-card-id={card.id}
                 type="button"
                 disabled={isMatched || isLockedWrong || exerciseFinished}
                 onClick={() => handleSelectRight(card)}
                 className={`w-full min-h-[60px] p-3 rounded-2xl border-2 transition-all cursor-pointer disabled:cursor-default ${
                   isMatched
-                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900 opacity-85'
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900 opacity-90'
                     : isLockedWrong
-                      ? 'bg-rose-50 border-rose-300 text-rose-800 opacity-70 line-through'
+                      ? 'bg-rose-50 border-rose-300 text-rose-800 opacity-75 line-through'
                       : isFlashing
                         ? 'bg-rose-100 border-rose-500 text-rose-900'
                         : isSelected
@@ -956,7 +1073,7 @@ export default function WordMatchingArena({
         </div>
 
         {/* Left Column */}
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 relative z-20">
           <div className="text-center text-xs font-bold text-slate-500 pb-1">{mt('col_second')}</div>
           {leftItems.map((card) => {
             const isMatched = matchedPairIds.has(card.pairId);
@@ -965,19 +1082,20 @@ export default function WordMatchingArena({
             return (
               <button
                 key={card.id}
+                data-card-id={card.id}
                 type="button"
                 disabled={isMatched || isLockedWrong || exerciseFinished}
                 onClick={() => handleSelectLeft(card)}
                 className={`w-full min-h-[60px] p-3 rounded-2xl border-2 transition-all cursor-pointer disabled:cursor-default ${
                   isMatched
-                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900 opacity-85'
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900 opacity-90'
                     : isLockedWrong
-                      ? 'bg-rose-50 border-rose-300 text-rose-800 opacity-70 line-through'
+                      ? 'bg-rose-50 border-rose-300 text-rose-800 opacity-75 line-through'
                       : isFlashing
                         ? 'bg-rose-100 border-rose-500 text-rose-900'
                         : selectedRightId
                           ? 'bg-white border-slate-300 text-slate-900 hover:border-sky-500 hover:bg-sky-50'
-                          : 'bg-white border-slate-200 text-slate-800 opacity-90'
+                          : 'bg-white border-slate-200 text-slate-800 opacity-95'
                 }`}
               >
                 {renderCardContent(card, 'l')}

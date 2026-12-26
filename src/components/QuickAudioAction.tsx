@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Languages, Loader2, Sparkles, Square, Upload, Volume2 } from 'lucide-react';
 import {
+  fetchTtsEngineAvailability,
   generateAndSaveBilingualTtsAudio,
   generateAndSaveTtsAudio,
   getPreferredAudioStorage,
+  getPreferredTtsEngine,
+  getTtsEngineLabel,
   resolvePlayableAudioUrl,
   setPreferredAudioStorage,
+  setPreferredTtsEngine,
   uploadAudioBlobToStorage,
   type AudioStorageTarget,
+  type TtsEngineAvailability,
+  type TtsEngineChoice,
   type TtsEngineSource,
 } from '../utils/audioStudio';
 import { setPortalAuthContext } from '../portal/bridge/portalApi';
@@ -46,6 +52,8 @@ export default function QuickAudioAction({
 }: QuickAudioActionProps) {
   const isForeign = lang === 'en' || lang === 'th';
   const [storage, setStorage] = useState<AudioStorageTarget>(() => getPreferredAudioStorage());
+  const [engine, setEngine] = useState<TtsEngineChoice>(() => getPreferredTtsEngine());
+  const [availability, setAvailability] = useState<TtsEngineAvailability | null>(null);
   const [localTrText, setLocalTrText] = useState(translationText || '');
   const [speakMode, setSpeakMode] = useState<'bilingual' | 'translation_only'>(defaultSpeakMode);
   const [busy, setBusy] = useState<'tr' | 'gen' | 'up' | null>(null);
@@ -53,11 +61,22 @@ export default function QuickAudioAction({
   const [status, setStatus] = useState<{ ok: boolean; msg: string; offerFallback?: boolean } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const sourceLabel = (src?: TtsEngineSource) => {
-    if (src === 'groq') return 'Groq';
-    if (src === 'stream') return 'البث البديل';
-    return 'Gemini';
+  useEffect(() => {
+    let active = true;
+    void fetchTtsEngineAvailability().then((res) => {
+      if (active) setAvailability(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const changeEngine = (next: TtsEngineChoice) => {
+    setEngine(next);
+    setPreferredTtsEngine(next);
   };
+
+  const sourceLabel = (src?: TtsEngineSource) => getTtsEngineLabel(src);
 
   useEffect(() => {
     if (translationText !== undefined) {
@@ -123,6 +142,7 @@ export default function QuickAudioAction({
           arabicText: textToRead.trim(),
           lang,
           includeArabic: speakMode === 'bilingual' && Boolean(textToRead.trim()),
+          engine,
           allowStreamFallback,
           adminToken,
           storage,
@@ -164,6 +184,7 @@ export default function QuickAudioAction({
       const res = await generateAndSaveTtsAudio({
         text: textToRead,
         lang: 'ar',
+        engine,
         allowStreamFallback,
         adminToken,
         storage,
@@ -282,6 +303,26 @@ export default function QuickAudioAction({
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
+        <select
+          value={engine}
+          onChange={(e) => changeEngine(e.target.value as TtsEngineChoice)}
+          title="اختر محرك توليد الصوت"
+          className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer ${btnCls}`}
+        >
+          <option value="auto">تلقائي (Gemini ← Azure ← Groq)</option>
+          <option value="gemini">
+            Gemini (10/يوم){availability && !availability.gemini ? ' — غير مضبوط' : ''}
+          </option>
+          <option value="azure">
+            Azure Speech (500K/شهر){availability && !availability.azure ? ' — يحتاج مفتاح' : ''}
+          </option>
+          <option value="edge">Edge TTS (مجاني بدون مفتاح — تجريبي)</option>
+          <option value="groq">
+            Groq عربي (100/يوم){availability && !availability.groq ? ' — يحتاج مفتاح' : ''}
+          </option>
+          <option value="stream">البث البديل (Google آلي)</option>
+        </select>
+
         <select
           value={storage}
           onChange={(e) => changeStorage(e.target.value as AudioStorageTarget)}
