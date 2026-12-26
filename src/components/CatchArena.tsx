@@ -32,11 +32,16 @@ import {
   fetchExerciseTrFromSheets,
   getActiveUiLang,
   getExDynamicText,
-  getExLocalizedAudioUrl,
+  getExLocalizedAudioUrlMulti,
   getExerciseTrLocal,
+  makeExerciseAudioKey,
   type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
+import {
+  formatQuestionBlocks,
+  parseQuestionBlocks,
+} from '../catchAR/utils/matchingMedia';
 
 interface CatchArenaProps {
   subject: CatchLessonSubject;
@@ -91,7 +96,7 @@ export default function CatchArena({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeLang, exercise.exerciseNumber]);
 
   useEffect(() => {
     setCatchAuthContext({
@@ -177,18 +182,36 @@ export default function CatchArena({
       ...s,
       subjectName: getExDynamicText(exTr, `subj_${s.id || s.subjectName}`, s.subjectName, activeLang),
       exercises: s.exercises.map((ex) => {
-        const exKey = `ex_${ex.id || `${s.subjectName}_${ex.exerciseNumber}`}_q`;
-        const locQuestion = getExDynamicText(exTr, exKey, ex.questionText, activeLang);
-        const locAudio = getExLocalizedAudioUrl(exTr, exKey, '', activeLang);
+        const legacyKey = `ex_${ex.id || `${s.subjectName}_${ex.exerciseNumber}`}_q`;
+        const locQuestion = getExDynamicText(exTr, legacyKey, ex.questionText, activeLang);
+        const origBlocks = parseQuestionBlocks(ex.questionText);
+        const locAudio = getExLocalizedAudioUrlMulti(
+          exTr,
+          [
+            makeExerciseAudioKey(s.subjectName, ex.exerciseNumber, 'q'),
+            legacyKey,
+            `ex_${s.subjectName}_${ex.exerciseNumber}_q`,
+          ],
+          '',
+          activeLang
+        );
         if (!locAudio) {
           return { ...ex, questionText: locQuestion };
         }
-        const patchedQuestion = /صوت\s*:\s*[^|\s]+/.test(locQuestion)
-          ? locQuestion.replace(/صوت\s*:\s*[^|]+/, `صوت:${locAudio} `)
-          : `${locQuestion} | صوت:${locAudio}`;
+        // Preserve image blocks from original question if translation dropped them
+        const locBlocks = parseQuestionBlocks(locQuestion);
+        const hasAudio = locBlocks.some((b) => b.type === 'audio');
+        const hasImage = locBlocks.some((b) => b.type === 'image');
+        const origImages = origBlocks.filter((b) => b.type === 'image');
+        const nextBlocks = [
+          ...(hasAudio
+            ? locBlocks.map((b) => (b.type === 'audio' ? { ...b, value: locAudio } : b))
+            : [...locBlocks, { type: 'audio' as const, value: locAudio }]),
+          ...(!hasImage ? origImages : []),
+        ];
         return {
           ...ex,
-          questionText: patchedQuestion,
+          questionText: formatQuestionBlocks(nextBlocks),
         };
       }),
     }));

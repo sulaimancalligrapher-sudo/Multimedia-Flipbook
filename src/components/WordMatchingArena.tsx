@@ -3,8 +3,10 @@ import {
   fetchExerciseTrFromSheets,
   getActiveUiLang,
   getExDynamicText,
+  getExLocalizedAudioUrlMulti,
   getExStaticText,
   getExerciseTrLocal,
+  makeExerciseAudioKey,
   type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
@@ -51,6 +53,8 @@ import ResilientImage from './ResilientImage';
 interface ShuffledCard {
   id: string;
   pairId: string;
+  pairIndex: number;
+  side: 'r' | 'l';
   cardType: MatchingCardType;
   text: string;
   mediaUrl: string;
@@ -114,7 +118,7 @@ export default function WordMatchingArena({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeLang, exercise.exerciseNumber]);
   const mt = useCallback(
     (key: string) => getExStaticText(exTr, 'matching', key, activeLang),
     [exTr, activeLang]
@@ -176,6 +180,8 @@ export default function WordMatchingArena({
       rList.push({
         id: `r-${pid}`,
         pairId: pid,
+        pairIndex: idx + 1,
+        side: 'r',
         cardType: r.type,
         text: r.text,
         mediaUrl: r.mediaUrl,
@@ -186,6 +192,8 @@ export default function WordMatchingArena({
       lList.push({
         id: `l-${pid}`,
         pairId: pid,
+        pairIndex: idx + 1,
+        side: 'l',
         cardType: l.type,
         text: l.text,
         mediaUrl: l.mediaUrl,
@@ -565,7 +573,19 @@ export default function WordMatchingArena({
 
   const renderCardContent = (card: ShuffledCard, sideKey: string) => {
     const hasImg = Boolean(card.imageUrl);
-    const hasAud = Boolean(card.audioUrl);
+    const localizedCardAudio = getExLocalizedAudioUrlMulti(
+      exTr,
+      [
+        makeExerciseAudioKey(
+          subject.subjectName,
+          exercise.exerciseNumber,
+          `p${card.pairIndex}_${card.side}`
+        ),
+      ],
+      card.audioUrl,
+      activeLang
+    );
+    const hasAud = Boolean(localizedCardAudio);
     if (hasImg || hasAud) {
       const aKey = `${sideKey}-${card.id}`;
       const isPlaying = playingAudioKey === aKey;
@@ -598,7 +618,7 @@ export default function WordMatchingArena({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  togglePlayAudio(aKey, card.audioUrl);
+                  togglePlayAudio(aKey, localizedCardAudio);
                 }}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer ${
                   isPlaying
@@ -727,7 +747,19 @@ export default function WordMatchingArena({
       </div>
 
       {/* Question Blocks (mixed text / image / audio) */}
-      {questionBlocks.length > 0 && (
+      {(questionBlocks.length > 0 ||
+        Boolean(
+          getExLocalizedAudioUrlMulti(
+            exTr,
+            [
+              makeExerciseAudioKey(subject.subjectName, exercise.exerciseNumber, 'q'),
+              `ex_${(subject.subjectName.trim() || 'subj')}-${exercise.exerciseNumber}_q`,
+              `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+            ],
+            '',
+            activeLang
+          )
+        )) && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 text-center">
           {questionBlocks.map((block, idx) => {
             if (block.type === 'image') {
@@ -746,11 +778,21 @@ export default function WordMatchingArena({
             if (block.type === 'audio') {
               const qKey = `q-aud-${idx}`;
               const isPlaying = playingAudioKey === qKey;
+              const locQAudio = getExLocalizedAudioUrlMulti(
+                exTr,
+                [
+                  makeExerciseAudioKey(subject.subjectName, exercise.exerciseNumber, 'q'),
+                  `ex_${(subject.subjectName.trim() || 'subj')}-${exercise.exerciseNumber}_q`,
+                  `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+                ],
+                block.value,
+                activeLang
+              );
               return (
                 <div key={idx}>
                   <button
                     type="button"
-                    onClick={() => togglePlayAudio(qKey, block.value)}
+                    onClick={() => togglePlayAudio(qKey, locQAudio)}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold hover:bg-sky-100 cursor-pointer"
                   >
                     <Volume2 className="w-4 h-4 text-sky-600" />
@@ -761,10 +803,43 @@ export default function WordMatchingArena({
             }
             return (
               <h3 key={idx} className="text-base sm:text-lg font-extrabold text-slate-900 leading-relaxed">
-                {block.value}
+                {getExDynamicText(
+                  exTr,
+                  `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+                  block.value,
+                  activeLang
+                )}
               </h3>
             );
           })}
+          {!questionBlocks.some((b) => b.type === 'audio') &&
+            (() => {
+              const extraLocQAudio = getExLocalizedAudioUrlMulti(
+                exTr,
+                [
+                  makeExerciseAudioKey(subject.subjectName, exercise.exerciseNumber, 'q'),
+                  `ex_${(subject.subjectName.trim() || 'subj')}-${exercise.exerciseNumber}_q`,
+                  `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+                ],
+                '',
+                activeLang
+              );
+              if (!extraLocQAudio) return null;
+              const qKey = 'q-aud-loc';
+              const isPlaying = playingAudioKey === qKey;
+              return (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => togglePlayAudio(qKey, extraLocQAudio)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold hover:bg-sky-100 cursor-pointer"
+                  >
+                    <Volume2 className="w-4 h-4 text-sky-600" />
+                    <span>{isPlaying ? mt('stop_q_audio') : mt('listen_q_audio')}</span>
+                  </button>
+                </div>
+              );
+            })()}
         </div>
       )}
 

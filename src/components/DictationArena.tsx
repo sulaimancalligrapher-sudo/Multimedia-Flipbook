@@ -3,9 +3,10 @@ import {
   fetchExerciseTrFromSheets,
   getActiveUiLang,
   getExDynamicText,
-  getExLocalizedAudioUrl,
+  getExLocalizedAudioUrlMulti,
   getExStaticText,
   getExerciseTrLocal,
+  makeExerciseAudioKey,
   type ExerciseLang,
   type ExerciseTranslationsData,
 } from '../utils/exerciseTranslations';
@@ -110,7 +111,7 @@ export default function DictationArena({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeLang, exercise.exerciseNumber]);
   const dt = useCallback(
     (key: string) => getExStaticText(exTr, 'dictation', key, activeLang),
     [exTr, activeLang]
@@ -318,9 +319,14 @@ export default function DictationArena({
       setAudioNotice(null);
       setLoadingAudio(true);
       void playArabicLessonAudio({
-        audioUrl: getExLocalizedAudioUrl(
+        audioUrl: getExLocalizedAudioUrlMulti(
           exTr,
-          `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+          [
+            makeExerciseAudioKey(subject.subjectName, exercise.exerciseNumber, 'q'),
+            `ex_${exercise.id || `${subject.subjectName}_${exercise.exerciseNumber}`}_q`,
+            `ex_${subject.subjectName}_${exercise.exerciseNumber}_q`,
+            `ex_dict-${exercise.exerciseNumber}_q`,
+          ],
           displayAudioUrl,
           activeLang
         ),

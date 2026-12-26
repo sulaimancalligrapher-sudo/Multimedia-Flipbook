@@ -13,7 +13,10 @@ import {
   Users,
 } from 'lucide-react';
 import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
-import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
+import {
+  makeExerciseAudioKey,
+  type ExerciseDynamicItem,
+} from '../utils/exerciseTranslations';
 import type {
   MatchingExercise,
   MatchingHistoryItem,
@@ -502,7 +505,7 @@ export default function MatchingAdminTab({
                   <ExtraLangAudioDrawer
                     adminToken={adminToken}
                     moduleKey="matching"
-                    itemKey={`ex_${(subjectName.trim() || 'subj')}-${exerciseNumber}_q`}
+                    itemKey={makeExerciseAudioKey(subjectName.trim() || 'subj', exerciseNumber, 'q')}
                     arabicText={questionText}
                     filePrefix={`match_q_${exerciseNumber}`}
                   />
@@ -684,6 +687,13 @@ export default function MatchingAdminTab({
                         }
                         compact
                       />
+                      <ExtraLangAudioDrawer
+                        adminToken={adminToken}
+                        moduleKey="matching"
+                        itemKey={makeExerciseAudioKey(subjectName.trim() || 'subj', exerciseNumber, `p${idx + 1}_r`)}
+                        arabicText={row.rightText}
+                        filePrefix={`match_${exerciseNumber}_p${idx + 1}_r`}
+                      />
                     </div>
 
                     {/* Left side */}
@@ -758,6 +768,13 @@ export default function MatchingAdminTab({
                           )
                         }
                         compact
+                      />
+                      <ExtraLangAudioDrawer
+                        adminToken={adminToken}
+                        moduleKey="matching"
+                        itemKey={makeExerciseAudioKey(subjectName.trim() || 'subj', exerciseNumber, `p${idx + 1}_l`)}
+                        arabicText={row.leftText}
+                        filePrefix={`match_${exerciseNumber}_p${idx + 1}_l`}
                       />
                     </div>
                   </div>

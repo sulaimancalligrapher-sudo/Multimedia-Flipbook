@@ -18,7 +18,10 @@ import {
 import ExerciseTranslationsPanel from './ExerciseTranslationsPanel';
 import QuickAudioAction from './QuickAudioAction';
 import ExtraLangAudioDrawer from './ExtraLangAudioDrawer';
-import type { ExerciseDynamicItem } from '../utils/exerciseTranslations';
+import {
+  makeExerciseAudioKey,
+  type ExerciseDynamicItem,
+} from '../utils/exerciseTranslations';
 import type {
   DictationExercise,
   DictationExerciseMode,
@@ -576,7 +579,7 @@ export default function DictationAdminTab({
                 <ExtraLangAudioDrawer
                   adminToken={adminToken}
                   moduleKey="dictation"
-                  itemKey={`ex_${draft.id || `${subjectName}_${draft.exerciseNumber}`}_q`}
+                  itemKey={makeExerciseAudioKey(subjectName, draft.exerciseNumber, 'q')}
                   arabicText={draft.targetText.replace(/\|/g, ' ').trim() || draft.questionText || ''}
                   filePrefix={`dict_${draft.exerciseNumber}`}
                 />

@@ -3,6 +3,7 @@ import { BoardStyle, PenType, Stroke, Point, DrawingTemplate, GuideColor, Lesson
 import { audioService } from '../services/audioService';
 import { formatDirectImageUrl } from '../utils/urlHelper';
 import { getArabicOrdinal, getArabicDrawingOrdinal, getStepAudioPrompt, RegistrantUser, sheetService } from '../services/sheetService';
+import { resolvePlayableAudioUrl } from '../../utils/audioStudio';
 import {
   SupportedLang,
   TranslationItem,
@@ -192,6 +193,26 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
       getTranslatedString(id, currentLang, translations, fallback) || fallback,
     [currentLang, translations]
   );
+  const currentLangRef = useRef<SupportedLang>(currentLang);
+  useEffect(() => {
+    currentLangRef.current = currentLang;
+  }, [currentLang]);
+
+  const playStepAudio = useCallback((step: LessonStep) => {
+    const langNow = currentLangRef.current;
+    const rawSavedUrl =
+      (langNow === 'en' && step.audioUrlEn?.trim()) ||
+      (langNow === 'th' && step.audioUrlTh?.trim()) ||
+      step.audioUrl?.trim() ||
+      '';
+    const playable = rawSavedUrl ? resolvePlayableAudioUrl(rawSavedUrl) : '';
+    const prompt = getStepAudioPrompt(step);
+    if (playable) {
+      void new Audio(playable).play().catch(() => audioService.speakArabic(prompt));
+    } else {
+      audioService.speakArabic(prompt);
+    }
+  }, []);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const templateCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -590,25 +611,14 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
       setIsLessonStarted(true);
       if (template?.steps && template.steps[0] && !template.hideDots && !template.hideImage) {
         const st0 = template.steps[0];
-        const langNow = typeof window !== 'undefined' ? (localStorage.getItem('flipbook_portal_lang') || 'ar') : 'ar';
-        const savedUrl =
-          (langNow === 'en' && st0.audioUrlEn?.trim()) ||
-          (langNow === 'th' && st0.audioUrlTh?.trim()) ||
-          st0.audioUrl?.trim() ||
-          '';
-        const prompt = getStepAudioPrompt(st0);
         setTimeout(() => {
-          if (savedUrl) {
-            void new Audio(savedUrl).play().catch(() => audioService.speakArabic(prompt));
-          } else {
-            audioService.speakArabic(prompt);
-          }
+          playStepAudio(st0);
         }, 250);
       }
     } else {
       setIsLessonStarted(false);
     }
-  }, [template, currentRepetition, resetStrokeStats]);
+  }, [template, currentRepetition, resetStrokeStats, playStepAudio]);
 
   // Auto-dismiss transient step alerts
   useEffect(() => {
@@ -2291,19 +2301,7 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
     setStepAlert(null);
     stepScoresRef.current = [];
     if (template?.steps && template.steps[currentStepIndex] && !template.hideDots && !template.hideImage) {
-      const st = template.steps[currentStepIndex];
-      const langNow = typeof window !== 'undefined' ? (localStorage.getItem('flipbook_portal_lang') || 'ar') : 'ar';
-      const savedUrl =
-        (langNow === 'en' && st.audioUrlEn?.trim()) ||
-        (langNow === 'th' && st.audioUrlTh?.trim()) ||
-        st.audioUrl?.trim() ||
-        '';
-      const prompt = getStepAudioPrompt(st);
-      if (savedUrl) {
-        void new Audio(savedUrl).play().catch(() => audioService.speakArabic(prompt));
-      } else {
-        audioService.speakArabic(prompt);
-      }
+      playStepAudio(template.steps[currentStepIndex]);
     }
   };
 
@@ -2596,9 +2594,8 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
                   timestamp: Date.now()
                 });
                 if (isLessonStarted) {
-                  const nextPrompt = getStepAudioPrompt(nextStep);
                   setTimeout(() => {
-                    audioService.speakArabic(nextPrompt);
+                    playStepAudio(nextStep);
                   }, 400);
                 }
               } else {
@@ -3000,9 +2997,8 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
                     timestamp: Date.now()
                   });
                   if (started) {
-                    const nextPrompt = getStepAudioPrompt(nextStep);
                     setTimeout(() => {
-                      audioService.speakArabic(nextPrompt);
+                      playStepAudio(nextStep);
                     }, 400);
                   }
                 } else {
@@ -3595,8 +3591,7 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasRef, WhiteboardCanvas
                       onClick={async () => {
                         await audioService.unlockAudio();
                         if (template.steps && template.steps[currentStepIndex]) {
-                          const prompt = getStepAudioPrompt(template.steps[currentStepIndex]);
-                          audioService.speakArabic(prompt);
+                          playStepAudio(template.steps[currentStepIndex]);
                         }
                       }}
                       className="hidden sm:flex p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 hover:text-amber-300 transition-colors cursor-pointer shrink-0"

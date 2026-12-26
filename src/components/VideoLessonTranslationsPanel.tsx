@@ -62,7 +62,7 @@ export default function VideoLessonTranslationsPanel({
   const [locale, setLocale] = useState<TargetLocale>('en');
   const [draft, setDraft] = useState<VideoLesson | null>(() => lessons[0] || null);
   const [saving, setSaving] = useState(false);
-  const [translating, setTranslating] = useState(false);
+  const [translatingPart, setTranslatingPart] = useState<'basic' | 'questions' | null>(null);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
 
   // Static Player UI Texts state
@@ -446,9 +446,9 @@ export default function VideoLessonTranslationsPanel({
     }
   };
 
-  const handleAutoTranslateAll = async () => {
+  const handleAutoTranslateBasic = async () => {
     setPortalAuthContext({ adminToken });
-    setTranslating(true);
+    setTranslatingPart('basic');
     try {
       const nextLoc: VideoLessonTranslationLocale = { ...ensureLocale(draft, locale) };
       const pick = (tr: { en: string; th: string }) => (locale === 'en' ? tr.en : tr.th);
@@ -465,6 +465,36 @@ export default function VideoLessonTranslationsPanel({
       if (draft.uploadTitle?.trim()) {
         nextLoc.uploadTitle = pick(await translateSingleWithAI(draft.uploadTitle, '/api/portal', 'ar'));
       }
+
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              translations: {
+                ...(prev.translations || {}),
+                [locale]: nextLoc,
+              },
+            }
+          : prev
+      );
+      onNotice('success', `تمت ترجمة البيانات الأساسية إلى ${LOCALE_LABELS[locale].name}. اضغط حفظ لتثبيت التعديلات.`);
+    } catch {
+      onNotice('error', 'تعذر ترجمة البيانات الأساسية حالياً.');
+    } finally {
+      setTranslatingPart(null);
+    }
+  };
+
+  const handleAutoTranslateQuestions = async () => {
+    if (draft.questions.length === 0 && draft.audioQuestions.length === 0) {
+      onNotice('error', 'لا توجد أسئلة فيديو أو أسئلة صوت في هذا الدرس لترجمتها.');
+      return;
+    }
+    setPortalAuthContext({ adminToken });
+    setTranslatingPart('questions');
+    try {
+      const nextLoc: VideoLessonTranslationLocale = { ...ensureLocale(draft, locale) };
+      const pick = (tr: { en: string; th: string }) => (locale === 'en' ? tr.en : tr.th);
 
       const translateList = async (list: VideoTimestampQuestion[]) => {
         const out: Record<string, VideoQuestionTranslation> = {};
@@ -506,11 +536,11 @@ export default function VideoLessonTranslationsPanel({
             }
           : prev
       );
-      onNotice('success', `تمت الترجمة التلقائية إلى ${LOCALE_LABELS[locale].name}. اضغط حفظ لتثبيت التعديلات.`);
+      onNotice('success', `تمت ترجمة الأسئلة والخيارات إلى ${LOCALE_LABELS[locale].name}. اضغط حفظ لتثبيت التعديلات.`);
     } catch {
-      onNotice('error', 'تعذر إتمام الترجمة التلقائية. تأكد من صلاحية المشرف وتحديث كود Apps Script.');
+      onNotice('error', 'تعذر ترجمة الأسئلة والخيارات حالياً.');
     } finally {
-      setTranslating(false);
+      setTranslatingPart(null);
     }
   };
 
@@ -609,15 +639,6 @@ export default function VideoLessonTranslationsPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={translating}
-            onClick={() => void handleAutoTranslateAll()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold cursor-pointer disabled:opacity-50"
-          >
-            {translating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>{translating ? 'جاري الترجمة...' : `ترجمة النصوص تلقائياً (${LOCALE_LABELS[locale].badge})`}</span>
-          </button>
           <button
             type="submit"
             disabled={saving}
@@ -762,65 +783,102 @@ export default function VideoLessonTranslationsPanel({
         </div>
       </div>
 
-      {/* Text Fields */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <label className="block text-[11px] font-semibold text-slate-700">
-            عنوان الدرس <span className="text-slate-400">({draft.title})</span>
-          </label>
-          <input
-            type="text"
-            dir="ltr"
-            value={locData.title || ''}
-            onChange={(e) => updateLocaleField('title', e.target.value)}
-            placeholder={`Lesson title (${LOCALE_LABELS[locale].badge})`}
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-          />
+      {/* Section 1: Basic Info Translations */}
+      <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+          <div>
+            <h4 className="text-xs font-extrabold text-slate-900">القسم الأول: ترجمة البيانات الأساسية</h4>
+            <p className="text-[10px] text-slate-500">العنوان، الموضوع، التعليمات، وعنوان رفع الواجب</p>
+          </div>
+          <button
+            type="button"
+            disabled={translatingPart !== null}
+            onClick={() => void handleAutoTranslateBasic()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+          >
+            {translatingPart === 'basic' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            <span>{translatingPart === 'basic' ? 'جاري ترجمة الأساسية...' : `ترجمة البيانات الأساسية (${LOCALE_LABELS[locale].badge})`}</span>
+          </button>
         </div>
-        <div className="space-y-1">
-          <label className="block text-[11px] font-semibold text-slate-700">
-            الموضوع / الوحدة <span className="text-slate-400">({draft.topic || '—'})</span>
-          </label>
-          <input
-            type="text"
-            dir="ltr"
-            value={locData.topic || ''}
-            onChange={(e) => updateLocaleField('topic', e.target.value)}
-            placeholder={`Topic (${LOCALE_LABELS[locale].badge})`}
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-          />
-        </div>
-        <div className="sm:col-span-2 space-y-1">
-          <label className="block text-[11px] font-semibold text-slate-700">
-            التعليمات <span className="text-slate-400">({draft.instruction || '—'})</span>
-          </label>
-          <textarea
-            dir="ltr"
-            rows={2}
-            value={locData.instruction || ''}
-            onChange={(e) => updateLocaleField('instruction', e.target.value)}
-            placeholder={`Lesson instructions (${LOCALE_LABELS[locale].badge})`}
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-          />
-        </div>
-        <div className="space-y-1">
-          <label className="block text-[11px] font-semibold text-slate-700">
-            عنوان رفع الواجب <span className="text-slate-400">({draft.uploadTitle || '—'})</span>
-          </label>
-          <input
-            type="text"
-            dir="ltr"
-            value={locData.uploadTitle || ''}
-            onChange={(e) => updateLocaleField('uploadTitle', e.target.value)}
-            placeholder={`Upload homework title (${LOCALE_LABELS[locale].badge})`}
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-          />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700">
+              عنوان الدرس <span className="text-slate-400">({draft.title})</span>
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              value={locData.title || ''}
+              onChange={(e) => updateLocaleField('title', e.target.value)}
+              placeholder={`Lesson title (${LOCALE_LABELS[locale].badge})`}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700">
+              الموضوع / الوحدة <span className="text-slate-400">({draft.topic || '—'})</span>
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              value={locData.topic || ''}
+              onChange={(e) => updateLocaleField('topic', e.target.value)}
+              placeholder={`Topic (${LOCALE_LABELS[locale].badge})`}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+            />
+          </div>
+          <div className="sm:col-span-2 space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700">
+              التعليمات <span className="text-slate-400">({draft.instruction || '—'})</span>
+            </label>
+            <textarea
+              dir="ltr"
+              rows={2}
+              value={locData.instruction || ''}
+              onChange={(e) => updateLocaleField('instruction', e.target.value)}
+              placeholder={`Lesson instructions (${LOCALE_LABELS[locale].badge})`}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700">
+              عنوان رفع الواجب <span className="text-slate-400">({draft.uploadTitle || '—'})</span>
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              value={locData.uploadTitle || ''}
+              onChange={(e) => updateLocaleField('uploadTitle', e.target.value)}
+              placeholder={`Upload homework title (${LOCALE_LABELS[locale].badge})`}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Question Translations */}
-      {renderQuestionsSection('questions', 'ترجمة أسئلة التوقف في الفيديو')}
-      {renderQuestionsSection('audioQuestions', 'ترجمة أسئلة الشرح الصوتي')}
+      {/* Section 2: Questions & Options Translations */}
+      {(draft.questions.length > 0 || draft.audioQuestions.length > 0) && (
+        <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+            <div>
+              <h4 className="text-xs font-extrabold text-slate-900">القسم الثاني: ترجمة الأسئلة والخيارات</h4>
+              <p className="text-[10px] text-slate-500">أسئلة التوقف في الفيديو وأسئلة الشرح الصوتي مع جميع خياراتها</p>
+            </div>
+            <button
+              type="button"
+              disabled={translatingPart !== null}
+              onClick={() => void handleAutoTranslateQuestions()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+            >
+              {translatingPart === 'questions' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              <span>{translatingPart === 'questions' ? 'جاري ترجمة الأسئلة...' : `ترجمة الأسئلة والخيارات (${LOCALE_LABELS[locale].badge})`}</span>
+            </button>
+          </div>
+          {renderQuestionsSection('questions', 'ترجمة أسئلة التوقف في الفيديو')}
+          {renderQuestionsSection('audioQuestions', 'ترجمة أسئلة الشرح الصوتي')}
+        </div>
+      )}
       </form>
     </div>
   );

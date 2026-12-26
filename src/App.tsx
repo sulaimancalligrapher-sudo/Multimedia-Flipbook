@@ -290,6 +290,35 @@ export default function App() {
   }, []);
 
   const openHotspotModal = useCallback((spot: HotspotItem) => {
+    // Direct external link navigation with mobile Back button returning to the exact book & page
+    if (spot.kind === 'external_link') {
+      const rawUrl = String(spot.externalUrl || spot.exercise?.url || '').trim();
+      if (!rawUrl) return;
+      const safeUrl = /^https?:\/\//i.test(rawUrl)
+        ? rawUrl
+        : rawUrl.startsWith('/')
+          ? rawUrl
+          : /^[\w-]+(\.[\w-]+)+/.test(rawUrl)
+            ? `https://${rawUrl}`
+            : '';
+      if (!safeUrl) return;
+      if (config?.id) {
+        try {
+          const backParams = new URLSearchParams(window.location.search);
+          backParams.set('book', config.id);
+          backParams.set('page', String(Math.max(1, spot.pageNumber || currentPage || 1)));
+          window.history.replaceState(
+            window.history.state,
+            '',
+            `/read?${backParams.toString()}`
+          );
+        } catch {
+          // ignore history errors
+        }
+      }
+      window.location.assign(safeUrl);
+      return;
+    }
     // Instant inline audio playback without opening any modal window
     if (spot.kind === 'quick_audio') {
       if (playingHotspotId === spot.id) {
@@ -326,7 +355,7 @@ export default function App() {
       window.history.pushState({ ...(window.history.state || {}), flipbookModal: 'hotspot', hotspotId: spot.id }, '');
       modalHistoryPushedRef.current = true;
     }
-  }, [playingHotspotId, stopQuickAudio, subscriber?.preferredLang]);
+  }, [config?.id, currentPage, playingHotspotId, stopQuickAudio, subscriber?.preferredLang]);
 
   const closeHotspotModal = useCallback(() => {
     if (modalHistoryPushedRef.current) {

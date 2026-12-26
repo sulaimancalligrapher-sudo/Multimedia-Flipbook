@@ -58,6 +58,7 @@ function getKindIcon(kind: HotspotKind) {
     case 'model3d':
       return <Box className="w-3.5 h-3.5 shrink-0" />;
     case 'exercise':
+    case 'external_link':
       return <ExternalLink className="w-3.5 h-3.5 shrink-0" />;
     default:
       return <Layers className="w-3.5 h-3.5 shrink-0" />;

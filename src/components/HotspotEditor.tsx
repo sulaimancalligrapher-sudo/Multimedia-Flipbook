@@ -76,6 +76,7 @@ function renderPreviewKindIcon(kind: HotspotKind) {
     case 'model3d':
       return <Box className="w-3 h-3 shrink-0" />;
     case 'exercise':
+    case 'external_link':
       return <ExternalLink className="w-3 h-3 shrink-0" />;
     default:
       return <Layers className="w-3 h-3 shrink-0" />;
@@ -681,7 +682,8 @@ export default function HotspotEditor({
                   <option value="audio">تشغيل صوت (نافذة مشغّل)</option>
                   <option value="quick_audio">صوت مباشر / قراءة آلية (بدون نافذة)</option>
                   <option value="model3d">مجسم ثلاثي الأبعاد (3D)</option>
-                  <option value="exercise">رابط خارجي لتمرين</option>
+                  <option value="exercise">رابط خارجي لتمرين (داخل نافذة)</option>
+                  <option value="external_link">رابط خارجي (فتح صفحة مباشرة + زر الرجوع)</option>
                 </select>
               </div>
               <div>
@@ -1415,6 +1417,25 @@ export default function HotspotEditor({
                   </div>
                 )}
               </div>
+
+              {selectedHotspot.kind === 'external_link' && (
+                <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
+                  <label className="block text-xs font-bold text-teal-950">
+                    رابط الصفحة / الموقع الخارجي (فتح مباشر)
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={selectedHotspot.externalUrl || ''}
+                    onChange={(e) => updateSelected({ externalUrl: e.target.value })}
+                    placeholder="https://example.com"
+                    className="w-full px-3 py-2 rounded-lg border border-teal-200 bg-white text-xs font-mono focus:outline-none focus:border-teal-600"
+                  />
+                  <p className="text-[11px] text-teal-800 leading-relaxed">
+                    عند نقر المشترك على هذه النقطة في الكتاب، يُفتح الرابط مباشرة في نفس الصفحة، وعند الضغط على زر الرجوع في الجوال يعود تلقائياً إلى نفس الصفحة في الكتاب.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">

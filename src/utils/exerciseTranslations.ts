@@ -528,3 +528,34 @@ export function getExLocalizedAudioUrl(
   return (picked || '').trim() || fallbackArUrl;
 }
 
+export function makeExerciseAudioKey(
+  subjectName: string,
+  exerciseNumber: number | string,
+  suffix = 'q'
+): string {
+  const normSubj = String(subjectName || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '_');
+  const num = Math.max(1, Number(exerciseNumber) || 1);
+  return `exk_${normSubj}_${num}_${suffix}`;
+}
+
+export function getExLocalizedAudioUrlMulti(
+  data: ExerciseTranslationsData | undefined,
+  candidateKeys: string[],
+  fallbackArUrl: string,
+  lang: ExerciseLang
+): string {
+  if (lang === 'ar') return fallbackArUrl;
+  for (const key of candidateKeys) {
+    if (!key) continue;
+    const entry = data?.dynamicTexts?.[`${key}__aud`];
+    if (!entry) continue;
+    const picked = (lang === 'th' ? entry.th : entry.en || '').trim();
+    if (picked) return picked;
+  }
+  return fallbackArUrl;
+}
+
+

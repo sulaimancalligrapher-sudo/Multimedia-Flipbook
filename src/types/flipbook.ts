@@ -16,7 +16,8 @@ export type HotspotKind =
   | 'pronunciation'
   | 'catch'
   | 'writing'
-  | 'spoke_video';
+  | 'spoke_video'
+  | 'external_link';
 
 export type HotspotIndicatorStyle = 'badge' | 'badge_only' | 'subtle' | 'invisible';
 
@@ -82,6 +83,7 @@ export interface HotspotItem {
   autoReadTextEn?: string;
   autoReadTextTh?: string;
   model3dUrl?: string;
+  externalUrl?: string;
   exercise?: SpokeExerciseLink;
 }
 

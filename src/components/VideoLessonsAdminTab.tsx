@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import VideoLessonTranslationsPanel from './VideoLessonTranslationsPanel';
+import QuickAudioAction from './QuickAudioAction';
 import type {
   VideoCorrectionEntry,
   VideoLesson,
@@ -615,6 +616,17 @@ export default function VideoLessonsAdminTab({
                   placeholder="https://..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
                 />
+                <div className="pt-1.5">
+                  <QuickAudioAction
+                    adminToken={adminToken}
+                    textToRead={draft.instruction || draft.title || ''}
+                    lang="ar"
+                    audioUrl={draft.explainSound || ''}
+                    filePrefix={`vid_${draft.id}_explain_ar`}
+                    onAudioSaved={(url) => setDraft((p) => ({ ...p, explainSound: url }))}
+                    compact
+                  />
+                </div>
               </div>
             </div>
 

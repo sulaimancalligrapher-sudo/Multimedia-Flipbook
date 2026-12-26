@@ -1346,6 +1346,37 @@ export default function HotspotModal({
                 </div>
               </section>
             )}
+
+            {hotspot.kind === 'external_link' && hotspot.externalUrl?.trim() && (
+              <section className="p-4 sm:p-5 rounded-2xl bg-teal-50 border border-teal-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-sm font-bold text-teal-950">
+                      {hsTitle || 'رابط خارجي مباشر'}
+                    </div>
+                    <div className="text-[11px] font-mono text-teal-800 truncate" dir="ltr">
+                      {hotspot.externalUrl.trim()}
+                    </div>
+                    <p className="text-[11px] text-teal-700">
+                      في الكتاب الفعلي يفتح هذا الرابط مباشرة مع حفظ الصفحة لزر الرجوع في الجوال.
+                    </p>
+                  </div>
+                  <a
+                    href={
+                      /^https?:\/\//i.test(hotspot.externalUrl.trim())
+                        ? hotspot.externalUrl.trim()
+                        : `https://${hotspot.externalUrl.trim()}`
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>{ht('open_link') || 'فتح الرابط'}</span>
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                </div>
+              </section>
+            )}
           </div>
         </div>
 
