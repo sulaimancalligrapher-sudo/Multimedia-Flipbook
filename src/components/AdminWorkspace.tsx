@@ -31,6 +31,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -106,26 +107,27 @@ import {
 } from '../utils/courseSchedule';
 import { fetchCourseSchedule } from '../utils/scheduleClient';
 import { fetchVideoLessons } from '../utils/videoClient';
-import AiUsageMonitorPanel from './AiUsageMonitorPanel';
-import CatchAdminTab from './CatchAdminTab';
-import DictationAdminTab from './DictationAdminTab';
 import FlipbookStage from './FlipbookStage';
 import HotspotEditor from './HotspotEditor';
 import HotspotModal from './HotspotModal';
-import MatchingAdminTab from './MatchingAdminTab';
-import ProgramsScheduleAdminTab from './ProgramsScheduleAdminTab';
-import PronunciationAdminTab from './PronunciationAdminTab';
 import ResilientImage from './ResilientImage';
 import SocialFooter from './SocialFooter';
-import SubscribersAdminTab from './SubscribersAdminTab';
-import TelegramAdminTab from './TelegramAdminTab';
-import VideoLessonsAdminTab from './VideoLessonsAdminTab';
-import WritingAdminTab from './WritingAdminTab';
 
+const AiUsageMonitorPanel = lazy(() => import('./AiUsageMonitorPanel'));
+const CatchAdminTab = lazy(() => import('./CatchAdminTab'));
+const DictationAdminTab = lazy(() => import('./DictationAdminTab'));
+const MatchingAdminTab = lazy(() => import('./MatchingAdminTab'));
+const ProgramsScheduleAdminTab = lazy(() => import('./ProgramsScheduleAdminTab'));
+const PronunciationAdminTab = lazy(() => import('./PronunciationAdminTab'));
+const SubscribersAdminTab = lazy(() => import('./SubscribersAdminTab'));
+const TelegramAdminTab = lazy(() => import('./TelegramAdminTab'));
+const VideoLessonsAdminTab = lazy(() => import('./VideoLessonsAdminTab'));
+const WritingAdminTab = lazy(() => import('./WritingAdminTab'));
 const MarkingAdminTab = lazy(() => import('./MarkingAdminTab'));
 const PortalAdminTab = lazy(() => import('./PortalAdminTab'));
 const HomeContentAdminTab = lazy(() => import('./HomeContentAdminTab'));
 const ReportsCertificatesAdminTab = lazy(() => import('./ReportsCertificatesAdminTab'));
+const StoreAdminTab = lazy(() => import('./StoreAdminTab'));
 
 const DRAFT_STORAGE_PREFIX = 'flipbook_draft_hotspots:';
 
@@ -188,9 +190,10 @@ interface AdminWorkspaceProps {
   onNavigateReader: (bookId?: string) => void;
   onNavigateLibrary: () => void;
   onNavigateStandaloneMarking?: () => void;
+  onNavigateStore?: () => void;
 }
 
-type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'portal' | 'homeContent' | 'telegram' | 'ai' | 'reports' | 'display' | 'settings';
+type AdminTab = 'books' | 'editor' | 'programs' | 'subscribers' | 'video' | 'matching' | 'dictation' | 'pronunciation' | 'catch' | 'writing' | 'marking' | 'portal' | 'homeContent' | 'telegram' | 'ai' | 'reports' | 'store' | 'display' | 'settings';
 
 export default function AdminWorkspace({
   adminToken,
@@ -206,6 +209,7 @@ export default function AdminWorkspace({
   onNavigateReader,
   onNavigateLibrary,
   onNavigateStandaloneMarking,
+  onNavigateStore,
 }: AdminWorkspaceProps) {
   const [authStatus, setAuthStatus] = useState<AdminAuthStatus | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -1359,6 +1363,18 @@ export default function AdminWorkspace({
             >
               <Award className="w-3.5 h-3.5" />
               <span>التقارير والشهادات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runWithUnsavedGuard(() => setTab('store'))}
+              className={`inline-flex items-center gap-1.5 py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'store'
+                  ? 'border-sky-600 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>المتجر</span>
             </button>
             <button
               type="button"
@@ -2617,183 +2633,199 @@ export default function AdminWorkspace({
 
         {/* TAB: PROGRAMS, CLASSROOMS, GROUPS & DAILY SCHEDULE */}
         {tab === 'programs' && adminToken && (
-          <ProgramsScheduleAdminTab
-            adminToken={adminToken}
-            schedule={courseSchedule}
-            onScheduleChange={setCourseSchedule}
-            videoLessons={videoLessons}
-            matchingSubjects={matchingSubjects}
-            books={sheetsBooks}
-            onSessionExpired={handleSessionExpired}
-            onNotice={(type, text) => setStatusBanner({ type, text })}
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل البرامج والجدول...</div>}>
+            <ProgramsScheduleAdminTab
+              adminToken={adminToken}
+              schedule={courseSchedule}
+              onScheduleChange={setCourseSchedule}
+              videoLessons={videoLessons}
+              matchingSubjects={matchingSubjects}
+              books={sheetsBooks}
+              onSessionExpired={handleSessionExpired}
+              onNotice={(type, text) => setStatusBanner({ type, text })}
+            />
+          </Suspense>
         )}
 
         {/* TAB: SUBSCRIBERS */}
         {tab === 'subscribers' && adminToken && (
-          <SubscribersAdminTab
-            adminToken={adminToken}
-            availablePrograms={availablePrograms}
-            courseSchedule={courseSchedule}
-            onSessionExpired={handleSessionExpired}
-            onNotice={(type, text) => setStatusBanner({ type, text })}
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل المشتركين...</div>}>
+            <SubscribersAdminTab
+              adminToken={adminToken}
+              availablePrograms={availablePrograms}
+              courseSchedule={courseSchedule}
+              onSessionExpired={handleSessionExpired}
+              onNotice={(type, text) => setStatusBanner({ type, text })}
+            />
+          </Suspense>
         )}
 
         {/* TAB: INTERACTIVE VIDEO LESSONS & CORRECTIONS */}
         {tab === 'video' && adminToken && (
-          <VideoLessonsAdminTab
-            adminToken={adminToken}
-            onSessionExpired={handleSessionExpired}
-            onNotice={(type, text) => setStatusBanner({ type, text })}
-            onLessonsUpdated={setVideoLessons}
-            onUploadMedia={handleUploadMediaFromEditor}
-            onPreviewLesson={(lesson) =>
-              setPreviewHotspot({
-                id: `admin-test-video-${lesson.id}`,
-                pageNumber: 1,
-                x: 0.1,
-                y: 0.1,
-                width: 0.1,
-                height: 0.1,
-                kind: 'interactive_video',
-                indicatorStyle: 'badge',
-                title: lesson.title || 'اختبار درس فيديو تفاعلي',
-                description: lesson.instruction || '',
-                videoLessonId: lesson.id,
-              })
-            }
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل دروس الفيديو التفاعلي...</div>}>
+            <VideoLessonsAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              onNotice={(type, text) => setStatusBanner({ type, text })}
+              onLessonsUpdated={setVideoLessons}
+              onUploadMedia={handleUploadMediaFromEditor}
+              onPreviewLesson={(lesson) =>
+                setPreviewHotspot({
+                  id: `admin-test-video-${lesson.id}`,
+                  pageNumber: 1,
+                  x: 0.1,
+                  y: 0.1,
+                  width: 0.1,
+                  height: 0.1,
+                  kind: 'interactive_video',
+                  indicatorStyle: 'badge',
+                  title: lesson.title || 'اختبار درس فيديو تفاعلي',
+                  description: lesson.instruction || '',
+                  videoLessonId: lesson.id,
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {/* TAB: WORD MATCHING (وصل / answers 2) */}
         {tab === 'matching' && adminToken && (
-          <MatchingAdminTab
-            adminToken={adminToken}
-            onSessionExpired={handleSessionExpired}
-            onSubjectsUpdated={setMatchingSubjects}
-            onUploadMedia={handleUploadMediaFromEditor}
-            onPreviewExercise={(subject, exercise) =>
-              setPreviewHotspot({
-                id: `admin-test-matching-${subject.id}-${exercise.exerciseNumber}`,
-                pageNumber: 1,
-                x: 0.1,
-                y: 0.1,
-                width: 0.1,
-                height: 0.1,
-                kind: 'matching',
-                indicatorStyle: 'badge',
-                title: `${subject.subjectName} — تمرين #${exercise.exerciseNumber}`,
-                description: '',
-                matchingSubjectId: subject.id,
-                matchingExerciseNumber: exercise.exerciseNumber,
-              })
-            }
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل مطابقة الكلمات...</div>}>
+            <MatchingAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              onSubjectsUpdated={setMatchingSubjects}
+              onUploadMedia={handleUploadMediaFromEditor}
+              onPreviewExercise={(subject, exercise) =>
+                setPreviewHotspot({
+                  id: `admin-test-matching-${subject.id}-${exercise.exerciseNumber}`,
+                  pageNumber: 1,
+                  x: 0.1,
+                  y: 0.1,
+                  width: 0.1,
+                  height: 0.1,
+                  kind: 'matching',
+                  indicatorStyle: 'badge',
+                  title: `${subject.subjectName} — تمرين #${exercise.exerciseNumber}`,
+                  description: '',
+                  matchingSubjectId: subject.id,
+                  matchingExerciseNumber: exercise.exerciseNumber,
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {/* TAB: DICTATION & REORDERING (كلمات / answers 3) */}
         {tab === 'dictation' && adminToken && (
-          <DictationAdminTab
-            adminToken={adminToken}
-            onSessionExpired={handleSessionExpired}
-            onSubjectsUpdated={setDictationSubjects}
-            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
-            onPreviewExercise={(subject, exercise) =>
-              setPreviewHotspot({
-                id: `admin-test-dictation-${subject.id}-${exercise.exerciseNumber}`,
-                pageNumber: 1,
-                x: 0.1,
-                y: 0.1,
-                width: 0.1,
-                height: 0.1,
-                kind: 'dictation',
-                indicatorStyle: 'badge',
-                title: `${subject.subjectName} — تمرين #${exercise.exerciseNumber}`,
-                description: '',
-                dictationSubjectId: subject.id,
-                dictationExerciseNumber: exercise.exerciseNumber,
-              })
-            }
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل الإملاء والترتيب...</div>}>
+            <DictationAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              onSubjectsUpdated={setDictationSubjects}
+              onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+              onPreviewExercise={(subject, exercise) =>
+                setPreviewHotspot({
+                  id: `admin-test-dictation-${subject.id}-${exercise.exerciseNumber}`,
+                  pageNumber: 1,
+                  x: 0.1,
+                  y: 0.1,
+                  width: 0.1,
+                  height: 0.1,
+                  kind: 'dictation',
+                  indicatorStyle: 'badge',
+                  title: `${subject.subjectName} — تمرين #${exercise.exerciseNumber}`,
+                  description: '',
+                  dictationSubjectId: subject.id,
+                  dictationExerciseNumber: exercise.exerciseNumber,
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {/* TAB: PRONUNCIATION & VOCABULARY (الدروس / answers 1) */}
         {tab === 'pronunciation' && adminToken && (
-          <PronunciationAdminTab
-            adminToken={adminToken}
-            onSessionExpired={handleSessionExpired}
-            onSubjectsUpdated={setPronunciationSubjects}
-            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
-            onPreviewCard={(subject, card) =>
-              setPreviewHotspot({
-                id: `admin-test-pron-${subject.id}-${card.cardNumber}`,
-                pageNumber: 1,
-                x: 0.1,
-                y: 0.1,
-                width: 0.1,
-                height: 0.1,
-                kind: 'pronunciation',
-                indicatorStyle: 'badge',
-                title: `${subject.subjectName} — ${card.word}`,
-                description: '',
-                pronunciationSubjectId: subject.id,
-                pronunciationCardNumber: card.cardNumber,
-              })
-            }
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل النطق والمفردات...</div>}>
+            <PronunciationAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              onSubjectsUpdated={setPronunciationSubjects}
+              onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+              onPreviewCard={(subject, card) =>
+                setPreviewHotspot({
+                  id: `admin-test-pron-${subject.id}-${card.cardNumber}`,
+                  pageNumber: 1,
+                  x: 0.1,
+                  y: 0.1,
+                  width: 0.1,
+                  height: 0.1,
+                  kind: 'pronunciation',
+                  indicatorStyle: 'badge',
+                  title: `${subject.subjectName} — ${card.word}`,
+                  description: '',
+                  pronunciationSubjectId: subject.id,
+                  pronunciationCardNumber: card.cardNumber,
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {/* TAB: CATCH CHALLENGE AR (صيد / اجابات صيد) */}
         {tab === 'catch' && adminToken && (
-          <CatchAdminTab
-            adminToken={adminToken}
-            subjects={catchSubjects}
-            onSubjectsUpdated={setCatchSubjects}
-            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
-            onPreviewExercise={(subject, exercise) =>
-              setPreviewHotspot({
-                id: `admin-test-catch-${subject.id}-${exercise.exerciseNumber}`,
-                pageNumber: 1,
-                x: 0.1,
-                y: 0.1,
-                width: 0.1,
-                height: 0.1,
-                kind: 'catch',
-                indicatorStyle: 'badge',
-                title: `${subject.subjectName} — تمرين ${exercise.exerciseNumber}`,
-                description: '',
-                catchSubjectId: subject.subjectName,
-                catchExerciseNumber: exercise.exerciseNumber,
-              })
-            }
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل تحدي الصيد...</div>}>
+            <CatchAdminTab
+              adminToken={adminToken}
+              subjects={catchSubjects}
+              onSubjectsUpdated={setCatchSubjects}
+              onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+              onPreviewExercise={(subject, exercise) =>
+                setPreviewHotspot({
+                  id: `admin-test-catch-${subject.id}-${exercise.exerciseNumber}`,
+                  pageNumber: 1,
+                  x: 0.1,
+                  y: 0.1,
+                  width: 0.1,
+                  height: 0.1,
+                  kind: 'catch',
+                  indicatorStyle: 'badge',
+                  title: `${subject.subjectName} — تمرين ${exercise.exerciseNumber}`,
+                  description: '',
+                  catchSubjectId: subject.subjectName,
+                  catchExerciseNumber: exercise.exerciseNumber,
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {/* TAB: WRITING AR (ArabicLessons / answers 4) */}
         {tab === 'writing' && adminToken && (
-          <WritingAdminTab
-            adminToken={adminToken}
-            subjects={writingSubjects}
-            onSubjectsUpdated={setWritingSubjects}
-            onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
-            onPreviewLesson={(subject, lesson) =>
-              setPreviewHotspot({
-                id: `admin-test-writing-${subject.id}-${lesson.lessonNumber}`,
-                pageNumber: 1,
-                x: 0.1,
-                y: 0.1,
-                width: 0.1,
-                height: 0.1,
-                kind: 'writing',
-                indicatorStyle: 'badge',
-                title: `${subject.subjectName} — ${lesson.title}`,
-                description: '',
-                writingSubjectId: subject.subjectName,
-                writingLessonNumber: lesson.lessonNumber,
-              })
-            }
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل الكتابة AR...</div>}>
+            <WritingAdminTab
+              adminToken={adminToken}
+              subjects={writingSubjects}
+              onSubjectsUpdated={setWritingSubjects}
+              onUploadMedia={async (file) => (await handleUploadMediaFromEditor(file)).url}
+              onPreviewLesson={(subject, lesson) =>
+                setPreviewHotspot({
+                  id: `admin-test-writing-${subject.id}-${lesson.lessonNumber}`,
+                  pageNumber: 1,
+                  x: 0.1,
+                  y: 0.1,
+                  width: 0.1,
+                  height: 0.1,
+                  kind: 'writing',
+                  indicatorStyle: 'badge',
+                  title: `${subject.subjectName} — ${lesson.title}`,
+                  description: '',
+                  writingSubjectId: subject.subjectName,
+                  writingLessonNumber: lesson.lessonNumber,
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {/* TAB: MARKING & CORRECTION (تصحيح_الواجبات / فيديو_التصحيح) */}
@@ -2856,21 +2888,25 @@ export default function AdminWorkspace({
 
         {/* TAB: TELEGRAM BOT & NOTIFICATIONS */}
         {tab === 'telegram' && adminToken && (
-          <TelegramAdminTab
-            adminToken={adminToken}
-            courseSchedule={courseSchedule}
-            defaultWebhookUrl={scriptUrlOverride}
-            onSessionExpired={handleSessionExpired}
-            onNotice={(type, text) => setStatusBanner({ type, text })}
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل إعدادات تيليغرام...</div>}>
+            <TelegramAdminTab
+              adminToken={adminToken}
+              courseSchedule={courseSchedule}
+              defaultWebhookUrl={scriptUrlOverride}
+              onSessionExpired={handleSessionExpired}
+              onNotice={(type, text) => setStatusBanner({ type, text })}
+            />
+          </Suspense>
         )}
 
         {/* TAB: AI USAGE MONITOR & FALLBACK */}
         {tab === 'ai' && adminToken && (
-          <AiUsageMonitorPanel
-            adminToken={adminToken}
-            onSessionExpired={handleSessionExpired}
-          />
+          <Suspense fallback={<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">جاري تحميل مراقب الذكاء...</div>}>
+            <AiUsageMonitorPanel
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+            />
+          </Suspense>
         )}
 
         {/* TAB: UNIFIED REPORTS, CERTIFICATES & PDF EXPORT */}
@@ -2887,6 +2923,30 @@ export default function AdminWorkspace({
               siteTitle={siteSettings.siteTitle}
               courseSchedule={courseSchedule ?? undefined}
               onSessionExpired={handleSessionExpired}
+            />
+          </Suspense>
+        )}
+
+        {/* TAB: ONLINE STORE (WRITING TOOLS & PORTAL PROGRAMS) */}
+        {tab === 'store' && adminToken && (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                جاري تحميل إدارة المتجر...
+              </div>
+            }
+          >
+            <StoreAdminTab
+              adminToken={adminToken}
+              onSessionExpired={handleSessionExpired}
+              onOpenStorefront={() => {
+                if (onNavigateStore) {
+                  onNavigateStore();
+                } else {
+                  window.history.pushState({}, '', '/?page=store');
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }
+              }}
             />
           </Suspense>
         )}

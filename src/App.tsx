@@ -12,7 +12,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import AdminWorkspace from './components/AdminWorkspace';
 import FlipbookStage from './components/FlipbookStage';
 import HotspotModal from './components/HotspotModal';
 import LibraryView from './components/LibraryView';
@@ -21,8 +20,10 @@ import SocialFooter from './components/SocialFooter';
 import SubscriberLoginView from './components/SubscriberLoginView';
 import { resolvePlayableAudioUrl } from './utils/audioStudio';
 
+const AdminWorkspace = lazy(() => import('./components/AdminWorkspace'));
 const StandaloneMarkingPage = lazy(() => import('./components/StandaloneMarkingPage'));
 const PortalPublicPage = lazy(() => import('./components/PortalPublicPage'));
+const StorefrontPage = lazy(() => import('./components/StorefrontPage'));
 import type {
   BookSummary,
   CourseScheduleData,
@@ -119,7 +120,7 @@ function normalizePortalLangParam(raw: string | null): 'ar' | 'en' | 'th' | null
 }
 
 function parseRouteFromLocation(): {
-  view: 'library' | 'reader' | 'admin' | 'marking' | 'portal' | 'login';
+  view: 'library' | 'reader' | 'admin' | 'marking' | 'portal' | 'store' | 'login';
   bookId: string | null;
   page: number | null;
   lessonType: string | null;
@@ -144,6 +145,20 @@ function parseRouteFromLocation(): {
         ? 'access'
         : null;
 
+  if (rawPageParam === 'store' || path.startsWith('/store')) {
+    return {
+      view: 'store',
+      bookId: null,
+      page: null,
+      lessonType: null,
+      lessonId: null,
+      subject: null,
+      topic: null,
+      sub: null,
+      shareMode: null,
+      lang: langParam,
+    };
+  }
   if (rawPageParam === 'portal' || path.startsWith('/portal') || shareMode !== null) {
     return {
       view: 'portal',
@@ -993,6 +1008,25 @@ export default function App() {
     setCurrentPage(1);
   };
 
+  // Public Storefront route (?page=store or /store)
+  if (route.view === 'store') {
+    return (
+      <Suspense
+        fallback={
+          <div dir="rtl" className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600">
+            جاري تحميل المتجر...
+          </div>
+        }
+      >
+        <StorefrontPage
+          onNavigatePortal={() => navigate('/?page=portal')}
+          onNavigateLibrary={() => navigate('/')}
+          initialLang={route.lang || undefined}
+        />
+      </Suspense>
+    );
+  }
+
   // Public Portal & Self-Registration route (?page=portal — previewable anytime)
   if (route.view === 'portal') {
     return (
@@ -1009,6 +1043,7 @@ export default function App() {
             await handleSubscriberLogin(stu.name, stu.id);
           }}
           onBackToHome={isAuthenticated ? () => navigate('/') : undefined}
+          onOpenStore={() => navigate('/?page=store')}
           highlightedProgramSlug={route.sub || undefined}
           initialShareMode={route.shareMode}
           initialLang={route.lang}
@@ -1046,31 +1081,34 @@ export default function App() {
   // Admin panel route
   if (route.view === 'admin') {
     return (
-      <AdminWorkspace
-        adminToken={adminToken}
-        onSetAdminToken={setAdminToken}
-        activeConfig={config}
-        activePdfDoc={pdfDoc}
-        activeNumPages={numPages}
-        activeRenderedPages={renderedPages}
-        siteSettings={siteSettings}
-        onSiteSettingsChange={setSiteSettings}
-        onActivateBook={handleActivateFromAdmin}
-        onUpdateHotspots={(hotspots) =>
-          setConfig((prev) =>
-            prev ? { ...prev, hotspots, updatedAt: new Date().toISOString() } : prev
-          )
-        }
-        onNavigateReader={(bookId) => {
-          if (bookId && bookId !== 'sample-arabic-calligraphy-book') {
-            navigate(`/read?book=${encodeURIComponent(bookId)}`);
-          } else {
-            navigate('/read?book=sample-arabic-calligraphy-book');
+      <Suspense fallback={<div dir="rtl" className="min-h-screen flex items-center justify-center bg-slate-50 text-sm font-bold text-slate-600">جاري تحميل لوحة الإدارة...</div>}>
+        <AdminWorkspace
+          adminToken={adminToken}
+          onSetAdminToken={setAdminToken}
+          activeConfig={config}
+          activePdfDoc={pdfDoc}
+          activeNumPages={numPages}
+          activeRenderedPages={renderedPages}
+          siteSettings={siteSettings}
+          onSiteSettingsChange={setSiteSettings}
+          onActivateBook={handleActivateFromAdmin}
+          onUpdateHotspots={(hotspots) =>
+            setConfig((prev) =>
+              prev ? { ...prev, hotspots, updatedAt: new Date().toISOString() } : prev
+            )
           }
-        }}
-        onNavigateLibrary={() => navigate('/')}
-        onNavigateStandaloneMarking={() => navigate('/?page=marking')}
-      />
+          onNavigateReader={(bookId) => {
+            if (bookId && bookId !== 'sample-arabic-calligraphy-book') {
+              navigate(`/read?book=${encodeURIComponent(bookId)}`);
+            } else {
+              navigate('/read?book=sample-arabic-calligraphy-book');
+            }
+          }}
+          onNavigateLibrary={() => navigate('/')}
+          onNavigateStandaloneMarking={() => navigate('/?page=marking')}
+          onNavigateStore={() => navigate('/?page=store')}
+        />
+      </Suspense>
     );
   }
 
@@ -1132,6 +1170,7 @@ export default function App() {
           onInstantEnterStudent={async (stu) => {
             await handleSubscriberLogin(stu.name, stu.id);
           }}
+          onOpenStore={() => navigate('/?page=store')}
           highlightedProgramSlug={route.sub || undefined}
         />
       </Suspense>

@@ -2084,7 +2084,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                 {renderSectionNavIcon(lnk.key)}
               </a>
             ))}
-            {isStoreEnabled && (
+            {(isStoreEnabled || onOpenStore) && (
               <button
                 type="button"
                 onClick={openFullStore}
@@ -2093,7 +2093,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                 className="relative w-10 h-10 rounded-xl text-emerald-800 hover:text-emerald-950 hover:bg-emerald-50 border border-emerald-200/80 transition-colors cursor-pointer inline-flex items-center justify-center shrink-0"
               >
                 <ShoppingCart className="w-4 h-4" />
-                {cartCount > 0 && (
+                {isStoreEnabled && cartCount > 0 && (
                   <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold tabular-nums flex items-center justify-center">
                     {cartCount}
                   </span>
@@ -2117,7 +2117,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
               </button>
             )}
 
-            {isStoreEnabled && (
+            {(isStoreEnabled || onOpenStore) && (
               <button
                 type="button"
                 onClick={openFullStore}
@@ -2126,7 +2126,7 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
                 className="lg:hidden relative w-10 h-10 rounded-xl border border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 cursor-pointer flex items-center justify-center shrink-0"
               >
                 <ShoppingCart className="w-4 h-4" />
-                {cartCount > 0 && (
+                {isStoreEnabled && cartCount > 0 && (
                   <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold tabular-nums flex items-center justify-center">
                     {cartCount}
                   </span>

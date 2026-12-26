@@ -20,6 +20,7 @@ import {
 } from './api/_ogShared.ts';
 import { handlePortalRequest } from './api/_portal.ts';
 import { handlePdfCertificatesRequest } from './api/_pdfCertificates.ts';
+import { handleStoreRequest } from './api/_store.ts';
 import { handlePronunciationRequest } from './api/_pronunciation.ts';
 import { handleScheduleRequest } from './api/_schedule.ts';
 import { handleTelegramRequest } from './api/_telegram.ts';
@@ -114,6 +115,10 @@ async function startServer() {
 
   app.all('/api/pdf-certificates', (req, res) => {
     void handlePdfCertificatesRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/store', (req, res) => {
+    void handleStoreRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/portal-og-cache', (req, res) => {

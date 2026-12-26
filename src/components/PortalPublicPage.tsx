@@ -37,6 +37,7 @@ interface PortalPublicPageProps {
   onOpenStudentLogin: () => void;
   onInstantEnterStudent?: (student: { id: string; name: string }) => Promise<void> | void;
   onBackToHome?: () => void;
+  onOpenStore?: () => void;
   highlightedProgramSlug?: string;
   initialShareMode?: 'access' | 'register' | null;
   initialLang?: SupportedLang | null;
@@ -46,6 +47,7 @@ export default function PortalPublicPage({
   onOpenStudentLogin,
   onInstantEnterStudent,
   onBackToHome,
+  onOpenStore,
   highlightedProgramSlug,
   initialShareMode = null,
   initialLang = null,
@@ -141,6 +143,7 @@ export default function PortalPublicPage({
           setRegOpen(true);
         }}
         onOpenProgramRequest={(item) => setProgramRequestItem(item)}
+        onOpenStore={onOpenStore ? () => onOpenStore() : undefined}
         highlightedProgramSlug={highlightedProgramSlug}
       />
 

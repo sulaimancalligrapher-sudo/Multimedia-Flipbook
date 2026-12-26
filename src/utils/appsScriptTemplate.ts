@@ -19,6 +19,13 @@ import {
   APPS_SCRIPT_PDF_INIT,
   APPS_SCRIPT_PDF_POST_HANDLERS,
 } from './appsScriptPdfCertificates';
+import {
+  APPS_SCRIPT_STORE_CONSTANTS,
+  APPS_SCRIPT_STORE_GET_HANDLERS,
+  APPS_SCRIPT_STORE_HELPERS,
+  APPS_SCRIPT_STORE_INIT,
+  APPS_SCRIPT_STORE_POST_HANDLERS,
+} from './appsScriptStoreModule';
 
 export const APPS_SCRIPT_MANIFEST_SNIPPET = `{
   "timeZone": "Asia/Riyadh",
@@ -79,6 +86,7 @@ const WRITING_AR_REWARDS_SHEET = 'AR Rewards';
 ${APPS_SCRIPT_MARKING_CONSTANTS}
 ${APPS_SCRIPT_PORTAL_CONSTANTS}
 ${APPS_SCRIPT_PDF_CONSTANTS}
+${APPS_SCRIPT_STORE_CONSTANTS}
 
 const TELEGRAM_CONFIG_HEADERS = ['key', 'value', 'updatedAt'];
 const TELEGRAM_USERS_HEADERS = ['studentId', 'studentName', 'chatId', 'telegramUsername', 'enabled', 'linkedAt', 'updatedAt'];
@@ -1619,6 +1627,7 @@ function doGet(e) {
 ${APPS_SCRIPT_MARKING_GET_HANDLERS}
 ${APPS_SCRIPT_PORTAL_GET_HANDLERS}
 ${APPS_SCRIPT_PDF_GET_HANDLERS}
+${APPS_SCRIPT_STORE_GET_HANDLERS}
     return jsonResponse({ success: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -1667,9 +1676,10 @@ function doPost(e) {
 ${APPS_SCRIPT_MARKING_INIT}
 ${APPS_SCRIPT_PORTAL_INIT}
 ${APPS_SCRIPT_PDF_INIT}
+${APPS_SCRIPT_STORE_INIT}
       return jsonResponse({
         success: true,
-        message: 'تم تجهيز كل الأوراق بنجاح بنفس هيكل spoke-2 (كلمات، answers 3، الدروس، answers 1، تصحيح_الواجبات، إعدادات_التصحيح، إعدادات_PDF)'
+        message: 'تم تجهيز كل الأوراق بنجاح بنفس هيكل spoke-2 (بما فيها إعدادات_PDF وأوراق متجر_*)'
       });
     }
 
@@ -3232,6 +3242,7 @@ ${APPS_SCRIPT_PDF_INIT}
 ${APPS_SCRIPT_MARKING_POST_HANDLERS}
 ${APPS_SCRIPT_PORTAL_POST_HANDLERS}
 ${APPS_SCRIPT_PDF_POST_HANDLERS}
+${APPS_SCRIPT_STORE_POST_HANDLERS}
     return jsonResponse({ success: false, error: 'Unknown POST action: ' + action });
   } catch (err) {
     return jsonResponse({ success: false, error: String(err) });
@@ -3855,5 +3866,6 @@ function readAllWritingSubjectsGS(ss) {
 ${APPS_SCRIPT_MARKING_HELPERS}
 ${APPS_SCRIPT_PORTAL_HELPERS}
 ${APPS_SCRIPT_PDF_HELPERS}
+${APPS_SCRIPT_STORE_HELPERS}
 `;
 }
