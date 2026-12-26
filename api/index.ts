@@ -10,6 +10,7 @@ import { handleMarkingRequest } from './_marking.js';
 import { handleMatchingRequest } from './_matching.js';
 import { handleOgPreview, handlePortalOgCache } from './_ogShared.js';
 import { handlePortalRequest } from './_portal.js';
+import { handlePdfCertificatesRequest } from './_pdfCertificates.js';
 import { handlePronunciationRequest } from './_pronunciation.js';
 import { handleScheduleRequest } from './_schedule.js';
 import { handleWritingRequest } from './_writing.js';
@@ -113,6 +114,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (route === 'portal') {
     await handlePortalRequest(req, res);
+    return;
+  }
+  if (route === 'pdf-certificates') {
+    await handlePdfCertificatesRequest(req, res);
     return;
   }
   if (route === 'portal-og-cache') {

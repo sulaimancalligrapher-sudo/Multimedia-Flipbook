@@ -2885,6 +2885,7 @@ export default function AdminWorkspace({
             <ReportsCertificatesAdminTab
               adminToken={adminToken}
               siteTitle={siteSettings.siteTitle}
+              courseSchedule={courseSchedule ?? undefined}
               onSessionExpired={handleSessionExpired}
             />
           </Suspense>
