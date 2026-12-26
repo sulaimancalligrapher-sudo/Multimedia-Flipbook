@@ -1394,7 +1394,7 @@ export async function verifyStoreSubscriberInSheets(
   const localAddr = getLocalSubscriberAddress(cleanId);
   const localUsedCount = countSubscriberDiscountOrders(getLocalStoreData().orders, cleanId);
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
-  if (url.startsWith('http')) {
+  if ((url.startsWith('http') || url.startsWith('/'))) {
     try {
       const res = await callGoogleSheetsPost(url, {
         action: 'verify_store_subscriber',
@@ -1485,7 +1485,7 @@ export async function fetchStoreDataFromSheets(
   needsScriptUpdate?: boolean;
 }> {
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
-  if (url.startsWith('http')) {
+  if ((url.startsWith('http') || url.startsWith('/'))) {
     try {
       const res = await callGoogleSheetsPost(url, {
         action: 'get_store_data',
@@ -1523,7 +1523,7 @@ export async function saveStoreDataToSheets(
   saveLocalStoreData(normalized);
 
   const url = (webhookUrl || '').trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return { success: true, message: 'تم حفظ بيانات المتجر محلياً (أضف رابط Google Sheets لمزامنة السحابة).' };
   }
 
@@ -1753,7 +1753,7 @@ export async function createStoreOrderInSheets(
   }
 
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
-  if (url.startsWith('http')) {
+  if ((url.startsWith('http') || url.startsWith('/'))) {
     try {
       const res = await callGoogleSheetsPost(url, {
         action: 'create_store_order',
@@ -1881,7 +1881,7 @@ export async function updateStoreOrderStatusInSheets(
   saveLocalStoreData({ ...local, orders: nextOrders });
 
   const url = (webhookUrl || '').trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return { success: true, message: 'تم تحديث حالة الطلب محلياً.' };
   }
   const res = await callGoogleSheetsPost(url, {
@@ -1908,7 +1908,7 @@ export async function updateStoreOrderVisibilityInSheets(
   saveLocalStoreData({ ...local, orders: nextOrders });
 
   const url = (webhookUrl || '').trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return { success: true, message: isHidden ? 'تم إخفاء الطلب محلياً.' : 'تم إظهار الطلب محلياً.' };
   }
   const res = await callGoogleSheetsPost(url, {
@@ -1936,7 +1936,7 @@ export async function deleteStoreOrderInSheets(
   saveLocalStoreData({ ...local, orders: local.orders.filter((o) => o.id !== orderId) });
 
   const url = (webhookUrl || '').trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return { success: true, message: 'تم حذف الطلب محلياً.' };
   }
   const res = await callGoogleSheetsPost(url, {
@@ -1978,7 +1978,7 @@ export async function updateStoreOrderAdminDiscountInSheets(
   saveLocalStoreData({ ...local, orders: nextOrders });
 
   const url = (webhookUrl || '').trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return { success: true, updatedOrder: updatedLocal, message: 'تم حفظ الخصم الإداري محلياً.' };
   }
   const res = await callGoogleSheetsPost(url, {
@@ -2025,7 +2025,7 @@ export async function addStoreExpenseInSheets(
   saveLocalStoreData({ ...local, expenses: [rec, ...(local.expenses || [])] });
 
   const url = (webhookUrl || '').trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return { success: true, expense: rec, message: 'تم تسجيل المصروف محلياً.' };
   }
   const res = await callGoogleSheetsPost(url, {
@@ -2050,7 +2050,7 @@ export async function deleteStoreExpenseInSheets(
   });
 
   const url = (webhookUrl || '').trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return { success: true, message: 'تم حذف المصروف محلياً.' };
   }
   const res = await callGoogleSheetsPost(url, {
@@ -2075,7 +2075,7 @@ export async function trackStoreOrderInSheets(
   }
 
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
-  if (url.startsWith('http')) {
+  if ((url.startsWith('http') || url.startsWith('/'))) {
     try {
       const res = await callGoogleSheetsPost(url, {
         action: 'track_store_order',
@@ -2140,7 +2140,7 @@ export async function submitStoreProgramEnrollmentToSheets(
 
   const localReqId = `ENR-${Date.now().toString().slice(-6)}`;
 
-  if (url.startsWith('http')) {
+  if ((url.startsWith('http') || url.startsWith('/'))) {
     try {
       const res = await callGoogleSheetsPost(url, {
         action: 'submit_store_program_enrollment',
@@ -2250,7 +2250,7 @@ export async function sendStoreInvoiceToTelegram(
   message: string;
 }> {
   const url = (webhookUrl || DEFAULT_WEBHOOK_URL).trim();
-  if (!url.startsWith('http')) {
+  if (!(url.startsWith('http') || url.startsWith('/'))) {
     return {
       success: false,
       message: 'يرجى ضبط رابط Google Sheets أولاً لإرسال الفاتورة عبر بوت تيليجرام.',

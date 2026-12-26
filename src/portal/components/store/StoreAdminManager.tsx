@@ -538,7 +538,7 @@ export const StoreAdminManager: React.FC<StoreAdminManagerProps> = ({
 
   // Silent live orders auto-sync every 25s while panel is open and tab is visible
   useEffect(() => {
-    if (!webhookUrl || !webhookUrl.trim().startsWith('http')) return;
+    if (!webhookUrl || !(webhookUrl.trim().startsWith('http') || webhookUrl.trim().startsWith('/'))) return;
     let active = true;
 
     const silentSyncOrders = async () => {

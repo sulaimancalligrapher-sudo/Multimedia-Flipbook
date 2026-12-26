@@ -123,7 +123,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   // Auto-sync fresh store catalog, banners & subscriber discount settings when entering Store or returning to tab
   useEffect(() => {
     const cleanUrl = (webhookUrl || '').trim();
-    if (!cleanUrl.startsWith('http')) return;
+    if (!(cleanUrl.startsWith('http') || cleanUrl.startsWith('/'))) return;
     let cancelled = false;
 
     const refreshStoreNow = () => {

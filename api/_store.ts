@@ -117,6 +117,7 @@ export async function handleStoreRequest(req: ApiRequest, res: ApiResponse): Pro
       if (!isAdmin) {
         payload.includeOrders = false;
         payload.includeExpenses = false;
+        payload.includeAdminData = false;
       }
     }
     try {
