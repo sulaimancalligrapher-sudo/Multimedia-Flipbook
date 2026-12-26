@@ -97,6 +97,37 @@ export async function callGoogleSheetsPost(
   }
 }
 
+export async function callStoreApiPost(
+  _webhookUrl: string | undefined,
+  payload: Record<string, unknown>
+): Promise<Record<string, any>> {
+  try {
+    const res = await fetch('/api/store', {
+      method: 'POST',
+      headers: getPortalAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (res.status === 401 && data.reauthRequired && portalAuth.onSessionExpired) {
+      portalAuth.onSessionExpired();
+    }
+    if (!res.ok || data.success === false) {
+      return {
+        ...data,
+        success: false,
+        data,
+        error: String(data.error || `HTTP ${res.status}`),
+      };
+    }
+    return { ...data, success: true, data };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'تعذر الاتصال بخادم المتجر المحلي.',
+    };
+  }
+}
+
 export async function fetchIDRegistrantsDetailed(
   _webhookUrl?: string
 ): Promise<{ success: boolean; registrants: StudentRegistrant[]; error?: string }> {

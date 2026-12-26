@@ -2938,6 +2938,7 @@ export default function AdminWorkspace({
           >
             <StoreAdminTab
               adminToken={adminToken}
+              courseSchedule={courseSchedule}
               onSessionExpired={handleSessionExpired}
               onOpenStorefront={() => {
                 if (onNavigateStore) {

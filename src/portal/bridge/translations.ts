@@ -3,6 +3,19 @@ import { callGoogleSheetsPost } from './portalApi';
 
 export type SupportedLang = 'ar' | 'en' | 'th';
 
+export const LANGUAGE_OPTIONS: Array<{
+  code: SupportedLang;
+  label: string;
+  nativeName: string;
+  shortLabel: string;
+  flag: string;
+  dir: 'rtl' | 'ltr';
+}> = [
+  { code: 'ar', label: 'العربية', nativeName: 'العربية', shortLabel: 'AR', flag: '🇸🇦', dir: 'rtl' },
+  { code: 'th', label: 'ไทย', nativeName: 'ไทย', shortLabel: 'TH', flag: '🇹🇭', dir: 'ltr' },
+  { code: 'en', label: 'English', nativeName: 'English', shortLabel: 'EN', flag: '🇬🇧', dir: 'ltr' },
+];
+
 export interface TranslationItem {
   key: string;
   ar: string;

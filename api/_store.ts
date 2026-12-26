@@ -17,17 +17,26 @@ function getQueryParam(req: ApiRequest, key: string): string {
 const ADMIN_POST_ACTIONS = new Set([
   'save_store_data',
   'update_store_order_status',
+  'update_store_order_visibility',
   'delete_store_order',
+  'update_store_order_admin_discount',
+  'add_store_expense',
+  'delete_store_expense',
   'get_store_admin_data',
 ]);
 
 const PUBLIC_POST_ACTIONS = new Set([
+  'get_store_data',
+  'verify_store_subscriber',
   'create_store_order',
   'track_store_order',
+  'send_store_invoice_telegram',
+  'submit_store_program_enrollment',
 ]);
 
 /**
- * Proxy for the online calligraphy tools & programs Store (exact spoke-2 متجر_* sheets, no POS/accounting).
+ * Proxy for the full original online Store & Program Marketing system
+ * (exact spoke-2 متجر_* sheets including متجر_المصروفات and عناوين_المشتركين; NO POS/barcode/thermal).
  */
 export async function handleStoreRequest(req: ApiRequest, res: ApiResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
@@ -37,11 +46,11 @@ export async function handleStoreRequest(req: ApiRequest, res: ApiResponse): Pro
     if (action === 'get_store_admin_data') {
       const admin = verifyAdminToken(req);
       if (!admin) {
-        res.status(401).json({ success: false, error: 'انتهت جلسة الإدارة. يرجى تسجيل الدخول مجدداً.' });
+        res.status(401).json({ success: false, reauthRequired: true, error: 'انتهت جلسة الإدارة. يرجى تسجيل الدخول مجدداً.' });
         return;
       }
       try {
-        const result = await callOwnAppsScriptGet('get_store_data', { includeOrders: '1' });
+        const result = await callOwnAppsScriptGet('get_store_data', { includeOrders: '1', includeExpenses: '1' });
         res.status(200).json(result);
       } catch (err) {
         res.status(502).json({
@@ -81,13 +90,13 @@ export async function handleStoreRequest(req: ApiRequest, res: ApiResponse): Pro
   if (ADMIN_POST_ACTIONS.has(action)) {
     const admin = verifyAdminToken(req);
     if (!admin) {
-      res.status(401).json({ success: false, error: 'انتهت جلسة الإدارة. يرجى تسجيل الدخول مجدداً.' });
+      res.status(401).json({ success: false, reauthRequired: true, error: 'انتهت جلسة الإدارة. يرجى تسجيل الدخول مجدداً.' });
       return;
     }
     try {
       const result = await callOwnAppsScriptPost(
         action === 'get_store_admin_data'
-          ? { action: 'get_store_data', includeOrders: true }
+          ? { action: 'get_store_data', includeOrders: true, includeExpenses: true }
           : body
       );
       res.status(result.success === false ? 400 : 200).json(result);
@@ -101,13 +110,22 @@ export async function handleStoreRequest(req: ApiRequest, res: ApiResponse): Pro
   }
 
   if (PUBLIC_POST_ACTIONS.has(action)) {
+    const payload = { ...body };
+    // Never leak admin orders or expenses on unauthenticated get_store_data calls
+    if (action === 'get_store_data') {
+      const isAdmin = Boolean(verifyAdminToken(req));
+      if (!isAdmin) {
+        payload.includeOrders = false;
+        payload.includeExpenses = false;
+      }
+    }
     try {
-      const result = await callOwnAppsScriptPost(body);
+      const result = await callOwnAppsScriptPost(payload);
       res.status(result.success === false ? 400 : 200).json(result);
     } catch (err) {
       res.status(502).json({
         success: false,
-        error: err instanceof Error ? err.message : 'تعذر إرسال الطلب إلى Google Sheets.',
+        error: err instanceof Error ? err.message : 'تعذر تنفيذ طلب المتجر عبر Google Sheets.',
       });
     }
     return;
