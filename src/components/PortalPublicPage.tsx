@@ -4,6 +4,7 @@ import type {
   PortalContentItem,
   PortalPublicData,
   RegistrationQuestion,
+  StudentRegistrant,
 } from '../portal/bridge/types';
 import type { SupportedLang } from '../portal/bridge/translations';
 import {
@@ -41,6 +42,8 @@ interface PortalPublicPageProps {
   highlightedProgramSlug?: string;
   initialShareMode?: 'access' | 'register' | null;
   initialLang?: SupportedLang | null;
+  activeStudent?: StudentRegistrant | null;
+  onLogoutStudent?: () => void;
 }
 
 export default function PortalPublicPage({
@@ -51,6 +54,8 @@ export default function PortalPublicPage({
   highlightedProgramSlug,
   initialShareMode = null,
   initialLang = null,
+  activeStudent,
+  onLogoutStudent,
 }: PortalPublicPageProps) {
   const [lang, setLang] = useState<SupportedLang>(() => readInitialPortalLang(initialLang));
   const [portalData, setPortalData] = useState<PortalPublicData>(() => getLocalPortalData());
@@ -145,6 +150,8 @@ export default function PortalPublicPage({
         onOpenProgramRequest={(item) => setProgramRequestItem(item)}
         onOpenStore={onOpenStore ? () => onOpenStore() : undefined}
         highlightedProgramSlug={highlightedProgramSlug}
+        activeStudent={activeStudent}
+        onLogoutStudent={onLogoutStudent}
       />
 
       {onBackToHome && (

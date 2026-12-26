@@ -30,10 +30,13 @@ import {
   ShieldCheck,
   GalleryHorizontalEnd,
   LayoutList,
+  LogOut,
+  UserCheck,
 } from 'lucide-react';
 import {
   PortalContentItem,
   PortalPublicData,
+  StudentRegistrant,
   PortalSectionType,
   PortalSocialChannel,
   PortalSocialIconKey,
@@ -94,6 +97,8 @@ interface PublicPortalViewProps {
   onOpenStudentLogin: () => void;
   onOpenStore?: (toastMsg?: string) => void;
   highlightedProgramSlug?: string;
+  activeStudent?: StudentRegistrant | null;
+  onLogoutStudent?: () => void;
 }
 
 const PROGRAM_FORMAT_UI_KEYS: Record<StoreTrainingFormat, string> = {
@@ -208,6 +213,8 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
   onOpenStudentLogin: _onOpenStudentLogin,
   onOpenStore,
   highlightedProgramSlug,
+  activeStudent,
+  onLogoutStudent,
 }) => {
   const dir = currentLang === 'ar' ? 'rtl' : 'ltr';
   const { settings, items } = portalData;
@@ -2184,6 +2191,37 @@ export const PublicPortalView: React.FC<PublicPortalViewProps> = ({
           </div>
         </div>
       </header>
+
+      {/* Logged-in Subscriber Identity Bar */}
+      {activeStudent?.id && (
+        <div className="bg-emerald-50/90 border-b border-emerald-200/80 px-4 sm:px-6 py-2">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-extrabold text-emerald-950">
+              <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                {currentLang === 'en'
+                  ? 'Welcome'
+                  : currentLang === 'th'
+                    ? 'ยินดีต้อนรับ'
+                    : 'مرحباً'}{' '}
+                {activeStudent.name} · #{activeStudent.id}
+              </span>
+            </div>
+            {onLogoutStudent && (
+              <button
+                type="button"
+                onClick={onLogoutStudent}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold transition-colors cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>
+                  {currentLang === 'en' ? 'Logout' : currentLang === 'th' ? 'ออกจากระบบ' : 'خروج'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="flex-1">{orderedSections.map((sec) => renderSection(sec.key))}</main>

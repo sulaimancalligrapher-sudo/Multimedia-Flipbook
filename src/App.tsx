@@ -1010,6 +1010,17 @@ export default function App() {
 
   // Public Storefront route (?page=store or /store)
   if (route.view === 'store') {
+    const activeStudentObj = subscriber
+      ? {
+          id: subscriber.id,
+          name: subscriber.name,
+          programId: subscriber.programId,
+          classroomId: subscriber.classroomId,
+          preferredLang: subscriber.preferredLang,
+          photoUrl: subscriber.photoUrl,
+          status: 'مفعّل',
+        }
+      : null;
     return (
       <Suspense
         fallback={
@@ -1022,6 +1033,8 @@ export default function App() {
           onNavigatePortal={() => navigate('/?page=portal')}
           onNavigateLibrary={() => navigate('/')}
           initialLang={route.lang || undefined}
+          activeStudent={activeStudentObj}
+          onLogoutStudent={subscriber ? handleSubscriberLogout : undefined}
         />
       </Suspense>
     );
@@ -1029,6 +1042,17 @@ export default function App() {
 
   // Public Portal & Self-Registration route (?page=portal — previewable anytime)
   if (route.view === 'portal') {
+    const activeStudentObj = subscriber
+      ? {
+          id: subscriber.id,
+          name: subscriber.name,
+          programId: subscriber.programId,
+          classroomId: subscriber.classroomId,
+          preferredLang: subscriber.preferredLang,
+          photoUrl: subscriber.photoUrl,
+          status: 'مفعّل',
+        }
+      : null;
     return (
       <Suspense
         fallback={
@@ -1047,6 +1071,8 @@ export default function App() {
           highlightedProgramSlug={route.sub || undefined}
           initialShareMode={route.shareMode}
           initialLang={route.lang}
+          activeStudent={activeStudentObj}
+          onLogoutStudent={subscriber ? handleSubscriberLogout : undefined}
         />
       </Suspense>
     );

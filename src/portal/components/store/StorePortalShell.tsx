@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Globe,
   LogIn,
+  LogOut,
   Menu,
   PackageSearch,
   ShieldCheck,
@@ -68,6 +69,7 @@ interface StorePortalShellProps {
   onBackToPortal: () => void;
   onOpenStage1Registration: (programTitle?: string) => void;
   onOpenStudentLogin: () => void;
+  onLogoutStudent?: () => void;
 }
 
 export const StorePortalShell: React.FC<StorePortalShellProps> = ({
@@ -88,6 +90,7 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
   onBackToPortal,
   onOpenStage1Registration,
   onOpenStudentLogin,
+  onLogoutStudent,
 }) => {
   const [fallbackLang, setFallbackLang] = useState<SupportedLang>('ar');
   const activeLang: SupportedLang = lang || fallbackLang;
@@ -572,15 +575,29 @@ export const StorePortalShell: React.FC<StorePortalShellProps> = ({
       {activeStudent?.id && (
         <div className="bg-emerald-50/90 border-b border-emerald-200/80 px-4 sm:px-6 py-2">
           <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 font-extrabold text-emerald-950">
-              <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>
-                {tUi('subscriber_welcome_prefix')} {activeStudent.name} · #{activeStudent.id}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="flex items-center gap-2 font-extrabold text-emerald-950">
+                <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  {tUi('subscriber_welcome_prefix')} {activeStudent.name} · #{activeStudent.id}
+                </span>
+              </div>
+              <span className="text-[11px] font-bold text-emerald-800">
+                {tUi('subscriber_welcome_verified_note')}
               </span>
             </div>
-            <span className="text-[11px] font-bold text-emerald-800">
-              {tUi('subscriber_welcome_verified_note')}
-            </span>
+            {onLogoutStudent && (
+              <button
+                type="button"
+                onClick={onLogoutStudent}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold transition-colors cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>
+                  {activeLang === 'en' ? 'Logout' : activeLang === 'th' ? 'ออกจากระบบ' : 'خروج'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}

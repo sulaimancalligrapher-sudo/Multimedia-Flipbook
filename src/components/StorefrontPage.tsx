@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { DEFAULT_WEBHOOK_URL } from '../portal/bridge/portalApi';
-import type { PortalPublicData, StorePublicData } from '../portal/bridge/types';
+import type { PortalPublicData, StorePublicData, StudentRegistrant } from '../portal/bridge/types';
 import type { SupportedLang } from '../portal/bridge/translations';
 import {
   fetchPortalDataFromSheets,
@@ -33,12 +33,16 @@ interface StorefrontPageProps {
   onNavigatePortal: () => void;
   onNavigateLibrary: () => void;
   initialLang?: SupportedLang;
+  activeStudent?: StudentRegistrant | null;
+  onLogoutStudent?: () => void;
 }
 
 export default function StorefrontPage({
   onNavigatePortal,
   onNavigateLibrary,
   initialLang,
+  activeStudent,
+  onLogoutStudent,
 }: StorefrontPageProps) {
   const [lang, setLang] = useState<SupportedLang>(() => readInitialLang(initialLang));
   const [storeData, setStoreData] = useState<StorePublicData>(() => getLocalStoreData());
@@ -109,6 +113,8 @@ export default function StorefrontPage({
       onBackToPortal={onNavigatePortal}
       onOpenStage1Registration={() => onNavigatePortal()}
       onOpenStudentLogin={onNavigateLibrary}
+      activeStudent={activeStudent}
+      onLogoutStudent={onLogoutStudent}
     />
   );
 }
